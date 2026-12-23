@@ -12,7 +12,7 @@ data-encoding = "2.11.1"
 earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
 getrandom = "0.4.4"
 iroh = "1.7.0"
-postcard = "1.2.0"
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1.45"

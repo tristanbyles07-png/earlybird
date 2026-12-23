@@ -10,7 +10,8 @@ blake3 = "1.8.9"
 data-encoding = "2.11.1"
 getrandom = "0.4.4"
 iroh-base = { version = "1.7.0", features = ["key"] }
-postcard = { version = "1.2.0", features = ["use-std"] }
+# Without the default feature, which pulls in an old `heapless` with known unsoundness; we don't use it.
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 
