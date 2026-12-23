@@ -206,6 +206,21 @@ click and type in the app; see `GPUI_KIT_DRIVER` in the gpui-kit documentation.
 Such a build never opens a microphone or speakers: in voice it talks in a made-up
 voice. It never looks at your screen either: it can only share a test pattern.
 
+## Publish a new version
+
+Raise the version numbers in the `Cargo.toml` files, then build a copy that does
+not carry your user folder's path inside it (setting `RUSTFLAGS` replaces the
+flags in `.cargo/config.toml`, so the C runtime flag is repeated):
+
+```powershell
+$env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=~"
+cargo build --release -p earlybird --target-dir target/dist
+python scripts/third_party_licenses.py
+gh release create v0.1.1 target/dist/release/earlybird.exe THIRD_PARTY_LICENSES.txt
+```
+
+Use the new version number in the last line.
+
 ## Layout
 
 - `crates/earlybird-core`: identities, signed events, permissions, storage
