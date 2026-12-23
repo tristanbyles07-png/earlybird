@@ -1,0 +1,58 @@
+# Privacy and security
+
+Earlybird is young and **has not had an independent security review**. This page says what it protects, and what it
+does not.
+
+- **On a server**, messages are encrypted on the way between two computers and
+  signed by their author. Every member keeps a readable copy.
+- **Private and group messages** are end-to-end encrypted: only the people in the
+  conversation can read them. If someone is offline, people you both share a
+  server with may hold a locked copy for up to 30 days. They cannot read it, but
+  can see who wrote to whom, when, and roughly how much. There is no forward
+  secrecy: whoever gets your identity key and a copy of a conversation can read
+  all of it.
+- **Shared files** go straight from your computer to whoever fetches them,
+  encrypted on the way. Anyone who can read the message can fetch them, for as
+  long as they stay where they are and you are online.
+- **Your activity** (the game you have open, the music you play) is only shown if
+  you turn it on.
+- **Voice** goes between the people in a channel, encrypted on the way and
+  through the same relays as messages when they cannot connect directly. It is
+  never recorded or stored. Each person sends their voice to every other one, so
+  it suits a handful of friends rather than a crowd.
+- **Shared screens** go straight to the people watching, encrypted on the way,
+  and are not recorded. Anyone in your voice channel can watch. If two computers
+  cannot connect directly, the picture goes through iroh's public relays, which
+  are [rate-limited](https://docs.iroh.computer/relays/rate-limiting), so it may
+  stutter or not arrive.
+- Incoming sound is decoded by a machine translation of the Opus library into
+  Rust that uses `unsafe` code. Only members in your channel can send it audio.
+  Pictures are decoded by Windows' own H.264 decoder, and only from the person
+  you chose to watch.
+- **Your identity key** is encrypted on disk by Windows (DPAPI) for your Windows
+  account on this PC, so someone who copies your data folder cannot act as you.
+  This does not stop a program running under your account, which can ask Windows
+  for the key just as Earlybird does. Reinstalling Windows, or having an
+  administrator reset your password, can make the key unreadable for good: keep a
+  backup.
+- **A backup** is you, for anyone who has both it and its passphrase. There is no
+  way to cancel a backup or replace a stolen key.
+- **Other things on disk** are not encrypted, including the messages of servers and
+  the pictures you have. Anyone who copies your data folder can read them. Private
+  messages are stored locked, and need your identity key to open.
+- **Who sees what:** to find each other, apps use public relays and address
+  lookup run by the makers of [iroh](https://www.iroh.computer). They can see who
+  connects to whom and when, not what is said. People you connect to can see your
+  IP address.
+- **Invites** work for 7 days for anyone who has one. Send them only to people you
+  trust. A short code is the key to a locked note in iroh's public address book.
+  Whoever runs the book sees that a note was left and from where, not what it says.
+- **Profile photos and banners** are kept, unencrypted, by everyone you share a
+  server with. Each is re-made from your file before it is sent, so notes hidden in
+  the file, such as where a photo was taken, stay with you.
+- **Copies stay made:** deleting, kicking or banning stops well-behaved copies
+  from showing or sending things. It cannot erase what someone already received.
+- There are no limits yet on how much a member can send, so a hostile member
+  could fill your disk.
+- The app may ask your router to open a port (UPnP) so friends can reach you
+  directly.

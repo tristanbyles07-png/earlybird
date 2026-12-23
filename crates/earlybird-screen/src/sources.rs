@@ -34,11 +34,8 @@ pub enum Source {
 impl Source {
     pub fn name(&self) -> String {
         match self {
-            Source::Screen { number, main: true, width, height, .. } => {
-                format!("Screen {number} (main) · {width}×{height}")
-            }
-            Source::Screen { number, width, height, .. } => format!("Screen {number} · {width}×{height}"),
-            Source::Window { title, minimized: true, .. } => format!("{title} (minimized)"),
+            Source::Screen { number, main: true, .. } => format!("Screen {number} (main)"),
+            Source::Screen { number, .. } => format!("Screen {number}"),
             Source::Window { title, .. } => title.clone(),
             Source::Pattern => "Test pattern".into(),
         }

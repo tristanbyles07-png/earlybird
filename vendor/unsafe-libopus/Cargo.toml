@@ -1,0 +1,25 @@
+# unsafe-libopus 0.2.0 from crates.io with one mistake corrected. See CHANGES.md.
+[package]
+edition = "2021"
+name = "unsafe-libopus"
+version = "0.2.0"
+authors = ["DCNick3"]
+description = "libopus transpiled to rust by c2rust"
+readme = "README.md"
+license = "BSD-3-Clause"
+repository = "https://github.com/DCNick3/unsafe-libopus"
+publish = false
+
+[dependencies]
+arrayref = "0.3.7"
+hex = { version = "0.4.3", optional = true }
+num-complex = "0.4.1"
+num-traits = "0.2.16"
+
+[features]
+ent-dump = ["hex"]
+
+# Cargo silences these by itself for libraries it downloads. The code is a machine's, and stays as published.
+[lints.rust]
+warnings = "allow"
+dangerous_implicit_autorefs = "allow"

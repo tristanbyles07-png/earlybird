@@ -13,3 +13,4 @@ cpal = "0.18.2"
 sonora = "0.3.0"
 # libopus, the reference Opus codec, translated to Rust (no C toolchain).
 unsafe-libopus = "0.2.0"
+windows = { version = "0.62.2", features = ["Win32_System_Threading"] }

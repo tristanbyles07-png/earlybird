@@ -2,15 +2,17 @@
 //! be driven step by step.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::f32::consts::TAU;
 
 use anyhow::{Result, ensure};
 use sonora::config::{
-    AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel,
+    AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, MaxProcessingRate, NoiseSuppression,
+    NoiseSuppressionLevel, Pipeline,
 };
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::codec::{Decoder, Encoder};
-use crate::jitter::{Jitter, Slot};
+use crate::jitter::{Jitter, MAX_CONCEALED, Slot};
 use crate::{FRAME, MAX_PACKET, PeerId, SAMPLE_RATE};
 
 /// 10 ms at 48 kHz, the piece the audio processing works in.
@@ -19,15 +21,81 @@ const BLOCK: usize = 480;
 const GATE_LEVEL: f32 = 0.0056;
 /// ...and stays open this many frames after it drops (300 ms).
 const GATE_HOLD: u32 = 15;
+/// Frames from before it opened that are sent too, so first syllables are not clipped. A listener waits for this many
+/// and one more before playing, so they cost no delay.
+const LEAD_IN: usize = 2;
+/// While a sound of our own plays, the microphone may be hearing just that. Those are bass notes, with next to nothing
+/// above this pitch (Hz), where speech always has something...
+const SPEECH_ABOVE: f32 = 1500.0;
+/// ...so there has to be this much up there for the mic to open, by itself and as a share of the whole. The limits come
+/// from simulated calls with recorded speech: higher ones cut into words, lower ones let the sounds through.
+const SPEECH_LEVEL: f32 = 0.0025;
+const SPEECH_SHARE: f32 = 0.02;
+/// How many frames after it was mixed the last of our own sound may still reach the microphone (500 ms). Wireless
+/// speakers are slow.
+const OWN_HOLD: u32 = 25;
 /// Loudness that marks someone as speaking, and for how many frames.
 const SPEAKING_LEVEL: f32 = 0.01;
 const SPEAKING_HOLD: u32 = 10;
 /// Most people decoded at once.
 const MAX_PEERS: usize = 64;
 
-struct Remote {
+/// How long sound takes to come up from nothing, per channel (5 ms).
+const FADE_IN: usize = 240;
+
+/// Sound arriving from one place: put in order, decoded, and joined up so that it comes and goes without clicks.
+struct Incoming {
     jitter: Jitter,
     decoder: Decoder,
+    channels: usize,
+    /// How far up it was at the end of the last frame, from 0 to 1.
+    volume: f32,
+    /// Frames made up in a row.
+    made_up: u32,
+}
+
+impl Incoming {
+    fn new(decoder: Decoder, channels: usize) -> Self {
+        Self { jitter: Jitter::default(), decoder, channels, volume: 0.0, made_up: 0 }
+    }
+
+    /// Puts the next 20 ms into `out`. False if there is nothing to hear.
+    fn next(&mut self, out: &mut [f32]) -> bool {
+        let slot = self.jitter.pop();
+        self.made_up = if slot == Slot::Conceal { self.made_up + 1 } else { 0 };
+        let decoded = match &slot {
+            Slot::Packet(packet) => self.decoder.decode(Some(packet), false, out),
+            Slot::Recover(packet) => self.decoder.decode(Some(packet), true, out),
+            Slot::Conceal => self.decoder.decode(None, false, out),
+            Slot::Silence => {
+                self.volume = 0.0;
+                return false;
+            }
+        };
+        // A damaged packet is simply not heard.
+        if decoded.is_err() {
+            self.volume = 0.0;
+            return false;
+        }
+        // One made-up frame passes for real. More would drone, so someone cut off has faded out by the last of them.
+        let (end, over) = match self.made_up {
+            0 | 1 => (1.0, FADE_IN),
+            n => (1.0 - n.min(MAX_CONCEALED) as f32 / MAX_CONCEALED as f32, FRAME),
+        };
+        if (self.volume, end) != (1.0, 1.0) {
+            for (n, moment) in out.chunks_exact_mut(self.channels).enumerate() {
+                let along = ((n + 1) as f32 / over as f32).min(1.0);
+                let volume = self.volume + (end - self.volume) * along;
+                moment.iter_mut().for_each(|sample| *sample *= volume);
+            }
+            self.volume = end;
+        }
+        true
+    }
+}
+
+struct Remote {
+    sound: Incoming,
     speaking: u32,
 }
 
@@ -38,15 +106,22 @@ pub struct Engine {
     raw: Vec<f32>,
     /// Processed samples building up to one frame.
     frame: Vec<f32>,
-    /// The last frame not sent, in case the next one opens the mic.
-    held: Option<(u32, Box<[f32; FRAME]>)>,
+    /// The last frames not sent, in case the next one opens the mic.
+    held: VecDeque<(u32, Box<[f32; FRAME]>)>,
     open_for: u32,
     encoder: Encoder,
     number: u32,
     sending: bool,
     peers: HashMap<PeerId, Remote>,
     /// The sound of a screen being watched, kept apart from voices as it is stereo.
-    screen: Option<(Jitter, Decoder)>,
+    screen: Option<Incoming>,
+    /// Soundboard sounds (stereo) still to be mixed in. They are treated as someone's voice is.
+    board: VecDeque<f32>,
+    /// Sounds of our own (stereo), such as the one for someone joining, still to be mixed in.
+    own: VecDeque<f32>,
+    /// For how many more frames the microphone may be hearing one of those.
+    own_for: u32,
+    treble: HighPass,
     /// Mixed stereo sound waiting to be played.
     mixed: VecDeque<f32>,
     muted: bool,
@@ -55,6 +130,49 @@ pub struct Engine {
 
 fn level(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+}
+
+/// Lets through what is above a pitch, and 24 dB less with each octave below it (a fourth-order Butterworth filter).
+struct HighPass {
+    stages: [HighPassStage; 2],
+}
+
+struct HighPassStage {
+    /// How much of the sample now and two before, how much of the one between, and how much of the last two results.
+    gains: [f32; 4],
+    /// The last two samples, and the last two results.
+    before: [f32; 4],
+}
+
+impl HighPass {
+    fn new(pitch: f32) -> Self {
+        let (sin, cos) = (TAU * pitch / SAMPLE_RATE as f32).sin_cos();
+        let stage = |sharpness: f32| {
+            let alpha = sin / (2.0 * sharpness);
+            let gains = [(1.0 + cos) / 2.0, -(1.0 + cos), 2.0 * cos, alpha - 1.0].map(|gain| gain / (1.0 + alpha));
+            HighPassStage { gains, before: [0.0; 4] }
+        };
+        Self { stages: [stage(0.5412), stage(1.3066)] }
+    }
+
+    fn run(&mut self, samples: &mut [f32]) {
+        for HighPassStage { gains: [outer, middle, last, earlier], before } in &mut self.stages {
+            for sample in &mut *samples {
+                let [x1, x2, y1, y2] = *before;
+                let y = *outer * (*sample + x2) + *middle * x1 + *last * y1 + *earlier * y2;
+                *before = [*sample, x1, y, y1];
+                *sample = y;
+            }
+        }
+    }
+}
+
+/// Mixes a sound into one that is still to be played.
+fn add_to(waiting: &mut VecDeque<f32>, sound: &[f32]) {
+    if waiting.len() < sound.len() {
+        waiting.resize(sound.len(), 0.0);
+    }
+    waiting.iter_mut().zip(sound).for_each(|(already, sample)| *already += sample);
 }
 
 /// Leaves quiet sound alone and bends loud sums so they never clip harshly.
@@ -71,6 +189,8 @@ impl Engine {
     /// `capture_rate` is the microphone's sample rate.
     pub fn new(capture_rate: u32) -> Result<Self> {
         let config = Config {
+            // Left alone, it would drop everything above 16 kHz.
+            pipeline: Pipeline { maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz, ..Default::default() },
             high_pass_filter: Some(HighPassFilter::default()),
             echo_canceller: Some(EchoCanceller::default()),
             noise_suppression: Some(NoiseSuppression { level: NoiseSuppressionLevel::High, ..Default::default() }),
@@ -87,13 +207,17 @@ impl Engine {
             capture_rate: SAMPLE_RATE,
             raw: Vec::new(),
             frame: Vec::with_capacity(FRAME),
-            held: None,
+            held: VecDeque::new(),
             open_for: 0,
             encoder: Encoder::voice()?,
             number: 0,
             sending: false,
             peers: HashMap::new(),
             screen: None,
+            board: VecDeque::new(),
+            own: VecDeque::new(),
+            own_for: 0,
+            treble: HighPass::new(SPEECH_ABOVE),
             mixed: VecDeque::new(),
             muted: false,
             deafened: false,
@@ -122,7 +246,7 @@ impl Engine {
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         if muted {
-            self.held = None;
+            self.held.clear();
             self.open_for = 0;
         }
     }
@@ -135,7 +259,7 @@ impl Engine {
     pub(crate) fn stop_capture(&mut self) {
         self.raw.clear();
         self.frame.clear();
-        self.held = None;
+        self.held.clear();
         self.open_for = 0;
         self.sending = false;
     }
@@ -174,20 +298,31 @@ impl Engine {
         // from a loss.
         let number = self.number;
         self.number = self.number.wrapping_add(1);
-        self.open_for = if level(&frame[..]) > GATE_LEVEL { GATE_HOLD } else { self.open_for.saturating_sub(1) };
+        let talking = level(&frame[..]) > GATE_LEVEL && !self.only_our_own_sound(&frame);
+        self.open_for = if talking { GATE_HOLD } else { self.open_for.saturating_sub(1) };
         let open = self.open_for > 0 && !self.muted;
+        self.sending = open;
         if open {
-            // The moment before goes too, so first syllables are not clipped.
-            if !self.sending
-                && let Some((number, before)) = self.held.take()
-            {
+            for (number, before) in self.held.drain(..) {
                 packets.push((number, self.encoder.encode(&before[..])?));
             }
             packets.push((number, self.encoder.encode(&frame[..])?));
+        } else if !self.muted {
+            if self.held.len() == LEAD_IN {
+                self.held.pop_front();
+            }
+            self.held.push_back((number, frame));
         }
-        self.sending = open;
-        self.held = (!open && !self.muted).then_some((number, frame));
         Ok(())
+    }
+
+    /// Whether all there is in a frame from the microphone may be one of our own sounds, coming out of the speakers.
+    fn only_our_own_sound(&mut self, frame: &[f32; FRAME]) -> bool {
+        // Always run, so that it has settled by the time it matters.
+        let mut treble = *frame;
+        self.treble.run(&mut treble);
+        self.own_for = self.own_for.saturating_sub(1);
+        self.own_for > 0 && level(&treble) < SPEECH_LEVEL.max(SPEECH_SHARE * level(frame))
     }
 
     /// Takes a packet from someone in the call.
@@ -200,10 +335,10 @@ impl Engine {
                 return;
             }
             let Ok(decoder) = Decoder::voice() else { return };
-            self.peers.insert(from, Remote { jitter: Jitter::default(), decoder, speaking: 0 });
+            self.peers.insert(from, Remote { sound: Incoming::new(decoder, 1), speaking: 0 });
         }
         if let Some(remote) = self.peers.get_mut(&from) {
-            remote.jitter.push(number, packet);
+            remote.sound.jitter.push(number, packet);
         }
     }
 
@@ -214,11 +349,21 @@ impl Engine {
         }
         if self.screen.is_none() {
             let Ok(decoder) = Decoder::music() else { return };
-            self.screen = Some((Jitter::default(), decoder));
+            self.screen = Some(Incoming::new(decoder, 2));
         }
-        if let Some((jitter, _)) = &mut self.screen {
-            jitter.push(number, packet);
+        if let Some(screen) = &mut self.screen {
+            screen.jitter.push(number, packet);
         }
+    }
+
+    /// Plays a sound of our own (48 kHz stereo) along with everyone. One that is still playing carries on under it.
+    pub fn play(&mut self, sound: &[f32]) {
+        add_to(&mut self.own, sound);
+    }
+
+    /// Plays a soundboard sound (48 kHz stereo). Unlike ours, the others hear it too, so it is kept out of our microphone.
+    pub fn play_board(&mut self, sound: &[f32]) {
+        add_to(&mut self.board, sound);
     }
 
     /// Fills `out` (48 kHz stereo, left and right in turn) with everyone mixed together.
@@ -236,14 +381,7 @@ impl Engine {
         let mut frame = [0.0; FRAME];
         for remote in self.peers.values_mut() {
             remote.speaking = remote.speaking.saturating_sub(1);
-            let decoded = match remote.jitter.pop() {
-                Slot::Packet(packet) => remote.decoder.decode(Some(&packet), false, &mut frame),
-                Slot::Recover(packet) => remote.decoder.decode(Some(&packet), true, &mut frame),
-                Slot::Conceal => remote.decoder.decode(None, false, &mut frame),
-                Slot::Silence => continue,
-            };
-            // A damaged packet is simply not heard.
-            if decoded.is_err() {
+            if !remote.sound.next(&mut frame) {
                 continue;
             }
             if level(&frame) > SPEAKING_LEVEL {
@@ -253,26 +391,33 @@ impl Engine {
         }
         // Voices in the middle, under the screen's sound if one is playing.
         let mut stereo = [0.0; FRAME * 2];
-        if let Some((jitter, decoder)) = &mut self.screen {
-            let decoded = match jitter.pop() {
-                Slot::Packet(packet) => decoder.decode(Some(&packet), false, &mut stereo),
-                Slot::Recover(packet) => decoder.decode(Some(&packet), true, &mut stereo),
-                Slot::Conceal => decoder.decode(None, false, &mut stereo),
-                Slot::Silence => Ok(()),
-            };
-            if decoded.is_err() {
-                stereo = [0.0; FRAME * 2];
+        if let Some(screen) = &mut self.screen
+            && !screen.next(&mut stereo)
+        {
+            stereo = [0.0; FRAME * 2];
+        }
+        if !self.own.is_empty() && !self.deafened {
+            self.own_for = OWN_HOLD;
+        }
+        let mut others = [0.0; FRAME];
+        for ((pair, voice), others) in stereo.as_chunks_mut::<2>().0.iter_mut().zip(sum).zip(&mut others) {
+            for sample in pair {
+                let own = self.own.pop_front().unwrap_or(0.0);
+                let board = self.board.pop_front().unwrap_or(0.0);
+                if self.deafened {
+                    *sample = 0.0;
+                    continue;
+                }
+                let theirs = *sample + voice + board;
+                *others += soften(theirs) / 2.0;
+                *sample = soften(theirs + own);
             }
         }
-        for (pair, voice) in stereo.as_chunks_mut::<2>().0.iter_mut().zip(sum) {
-            pair.iter_mut().for_each(|sample| *sample = if self.deafened { 0.0 } else { soften(*sample + voice) });
-        }
-        // The processing has to hear what we play to take it out of the mic.
-        for block in stereo.as_chunks::<{ BLOCK * 2 }>().0 {
-            let mut mono = [0.0; BLOCK];
-            mono.iter_mut().zip(block.as_chunks::<2>().0).for_each(|(one, [left, right])| *one = (left + right) / 2.0);
+        // The processing has to hear what we play to take it out of the mic. It does not get to hear our own sounds: given
+        // those, it also takes out much of what we say meanwhile, even on headphones. The gate deals with them.
+        for block in others.as_chunks::<BLOCK>().0 {
             let mut unused = [0.0; BLOCK];
-            self.processing.process_render_f32(&[&mono], &mut [&mut unused])?;
+            self.processing.process_render_f32(&[block], &mut [&mut unused])?;
         }
         self.mixed.extend(stereo);
         Ok(())

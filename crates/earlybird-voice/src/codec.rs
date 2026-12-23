@@ -1,16 +1,22 @@
-//! Opus. This is the only file in the project with unsafe code.
+//! Opus, through its C-style interface.
 
 use std::ptr::{self, NonNull};
 
 use anyhow::{Result, bail, ensure};
 use unsafe_libopus::{
-    OPUS_APPLICATION_AUDIO, OPUS_APPLICATION_VOIP, OPUS_OK, OPUS_SET_BITRATE_REQUEST, OPUS_SET_INBAND_FEC_REQUEST,
-    OPUS_SET_PACKET_LOSS_PERC_REQUEST, OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE, OpusDecoder, OpusEncoder,
+    OPUS_APPLICATION_AUDIO, OPUS_OK, OPUS_SET_BITRATE_REQUEST, OPUS_SET_COMPLEXITY_REQUEST, OpusDecoder, OpusEncoder,
     opus_decode_float, opus_decoder_create, opus_decoder_destroy, opus_encode_float, opus_encoder_create,
     opus_encoder_ctl, opus_encoder_destroy,
 };
 
 use crate::{FRAME, MAX_PACKET, SAMPLE_RATE};
+
+/// Bits a second for a voice. Friends connect straight to each other, so there is no server to spare: this is about
+/// where more stops making a measurable difference.
+const VOICE_BITRATE: i32 = 256_000;
+/// The largest packet we make. One that does not fit a single network packet, which can be as small as 1,200 bytes with
+/// everything around it, would not be sent at all.
+pub(crate) const MAX_SENT: usize = 1_000;
 
 pub struct Encoder {
     state: NonNull<OpusEncoder>,
@@ -23,10 +29,23 @@ unsafe impl Send for Encoder {}
 impl Encoder {
     /// For one person's voice, one channel.
     pub fn voice() -> Result<Self> {
+        // Meant for music, and so for keeping sound as it is. The setting meant for voices rebuilds them from a model.
+        let mut encoder = Self::create(1, OPUS_APPLICATION_AUDIO)?;
+        encoder.set(OPUS_SET_BITRATE_REQUEST, VOICE_BITRATE)?;
+        encoder.set(OPUS_SET_COMPLEXITY_REQUEST, 10)?;
+        Ok(encoder)
+    }
+
+    /// How version 0.1.0 encoded voices, to check that we play them well.
+    #[cfg(test)]
+    pub fn voice_of_0_1_0() -> Result<Self> {
+        use unsafe_libopus::{
+            OPUS_APPLICATION_VOIP, OPUS_SET_INBAND_FEC_REQUEST, OPUS_SET_PACKET_LOSS_PERC_REQUEST,
+            OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE,
+        };
         let mut encoder = Self::create(1, OPUS_APPLICATION_VOIP)?;
         encoder.set(OPUS_SET_BITRATE_REQUEST, 32_000)?;
         encoder.set(OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE)?;
-        // Each packet carries a rough copy of the one before, to cover losses.
         encoder.set(OPUS_SET_INBAND_FEC_REQUEST, 1)?;
         encoder.set(OPUS_SET_PACKET_LOSS_PERC_REQUEST, 10)?;
         Ok(encoder)
@@ -57,11 +76,11 @@ impl Encoder {
     /// Encodes 20 ms: `FRAME` samples for each channel, interleaved.
     pub fn encode(&mut self, frame: &[f32]) -> Result<Vec<u8>> {
         ensure!(frame.len() == FRAME * self.channels, "not 20 ms of sound");
-        let mut packet = vec![0u8; MAX_PACKET];
+        let mut packet = vec![0u8; MAX_SENT];
         // SAFETY: the input holds `FRAME` samples per channel, as checked, and the output is as long as we say.
         let length = unsafe {
             let size = FRAME as i32;
-            opus_encode_float(self.state.as_ptr(), frame.as_ptr(), size, packet.as_mut_ptr(), MAX_PACKET as i32)
+            opus_encode_float(self.state.as_ptr(), frame.as_ptr(), size, packet.as_mut_ptr(), MAX_SENT as i32)
         };
         ensure!(length > 0, "cannot encode audio ({length})");
         packet.truncate(length as usize);

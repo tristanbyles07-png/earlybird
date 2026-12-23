@@ -1,34 +1,53 @@
 //! Keeps one connection to each member who is online and passes events along.
 //!
 //! Lock order: `peers`, then `told`, then `node`. `voice` and `screen` are each
-//! taken on their own or after `peers`. None is held across an await.
+//! taken on their own or after `peers`, and so is `files`. None is held across an await.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bytes::Bytes;
-use earlybird_core::{Action, Invite, Key, Node, SecretKey, ServerId, SignedEvent, VideoFrame};
-use iroh::endpoint::{Connection, PortmapperConfig, RecvStream, RelayMode, presets};
+use earlybird_core::{
+    Checked, CheckedLetters, EventId, FriendCard, FriendCode, Invite, Key, LeftInvite, Node, PictureId, SecretKey,
+    ServerId, ShareId, SignedEvent, Ticket, TicketKind, VideoFrame,
+};
+use iroh::endpoint::{
+    Connection, PortmapperConfig, QuicTransportConfig, RecvStream, RelayMode, SendStream, VarInt, presets,
+};
 use iroh::{Endpoint, EndpointAddr, PublicKey};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
+use crate::book::Book;
+use crate::files::{self, DownloadState, Stopped};
 use crate::screen::{Listing, Watcher, read_header, read_picture, write_pictures};
-use crate::voice::{Datagram, PRESENCE_LIFETIME, Presence, VoiceSpot, both_members};
+use crate::voice::{Datagram, PRESENCE_LIFETIME, Presence, STATUS_LIFETIME, VoiceSpot, both_members, on_board};
 use crate::wire::{Frame, Want, read_frame, write_frame};
-use crate::{AudioQueues, Command, Reach, Shared, Update, lock};
+use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Reach, Shared, Update, lock, picture};
 
 const ALPN: &[u8] = b"earlybird/1";
+/// Bytes on their way on one stream.
+const STREAM_WINDOW: VarInt = VarInt::from_u32(4 * 1024 * 1024);
 const TICK: Duration = Duration::from_secs(1);
 /// How often someone watching a screen says so, and how much has arrived.
 const WATCH_TICK: Duration = Duration::from_millis(100);
 /// How often to ask everyone again, in case something was missed.
 const RESYNC_TICKS: u32 = 30;
+/// How often to repeat our status.
+const STATUS_TICKS: u32 = 5;
+/// How often invites and our friend code are left again. The address book keeps them for days.
+const INVITE_TICKS: u32 = 60 * 60;
+const BOOK_TIMEOUT: Duration = Duration::from_secs(15);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_DIAL_WAIT: Duration = Duration::from_secs(60);
 const BATCH_BYTES: usize = 512 * 1024;
+/// Most shared folders sent to one person at once, and fetched in all.
+const MAX_SENDING: usize = 4;
+const MAX_FETCHING: usize = 4;
+/// Most pictures fetched at once.
+const MAX_FETCHES: usize = 3;
 
 struct Peer {
     frames: mpsc::UnboundedSender<Frame>,
@@ -39,8 +58,11 @@ struct Peer {
     invites: BTreeMap<ServerId, Invite>,
     /// Servers we have asked them about.
     asked: BTreeSet<ServerId>,
+    /// Letters we have handed them.
+    sent: BTreeSet<EventId>,
 }
 
+/// Something tried again after a while, longer after each failure.
 #[derive(Default)]
 struct Dial {
     busy: bool,
@@ -48,14 +70,33 @@ struct Dial {
     not_before: Option<Instant>,
 }
 
+impl Dial {
+    fn is_due(&self) -> bool {
+        !self.busy && self.not_before.is_none_or(|at| Instant::now() >= at)
+    }
+
+    fn failed(&mut self) {
+        self.busy = false;
+        self.failures += 1;
+        let wait = Duration::from_secs(1 << self.failures.min(6)).min(MAX_DIAL_WAIT);
+        self.not_before = Some(Instant::now() + wait);
+    }
+}
+
+/// Nobody gets to play sounds faster than this.
+const SOUNDS_APART: Duration = Duration::from_millis(400);
+
 struct Hub {
     shared: Arc<Shared>,
     endpoint: Endpoint,
+    book: Book,
     reach: Reach,
     me: Key,
     updates: async_channel::Sender<Update>,
     peers: Mutex<HashMap<Key, Peer>>,
     dials: Mutex<HashMap<Key, Dial>>,
+    /// Pictures we have asked for.
+    fetches: Mutex<HashMap<PictureId, Dial>>,
     serial: AtomicU64,
     /// Who we have told that we are in voice.
     told: Mutex<BTreeSet<Key>>,
@@ -89,14 +130,27 @@ pub(crate) fn run(
                 return;
             }
         };
+        let book = match reach {
+            Reach::Internet => Book::public(&endpoint),
+            Reach::ThisComputer => Ok(Book::folder()),
+        };
+        let book = match book {
+            Ok(book) => book,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        };
         let hub = Arc::new(Hub {
             shared,
             endpoint,
+            book,
             reach,
             me,
             updates,
             peers: Mutex::default(),
             dials: Mutex::default(),
+            fetches: Mutex::default(),
             serial: AtomicU64::new(0),
             told: Mutex::default(),
             heard: audio.heard,
@@ -135,7 +189,9 @@ async fn bind(secret: SecretKey, reach: Reach) -> Result<Endpoint> {
             .bind_addr("127.0.0.1:0")?
             .portmapper_config(PortmapperConfig::Disabled),
     };
-    Ok(builder.secret_key(secret).alpns(vec![ALPN.to_vec()]).bind().await?)
+    // So that a shared folder can fill a fast line to someone far away.
+    let transport = QuicTransportConfig::builder().stream_receive_window(STREAM_WINDOW).build();
+    Ok(builder.secret_key(secret).alpns(vec![ALPN.to_vec()]).transport_config(transport).bind().await?)
 }
 
 impl Hub {
@@ -162,7 +218,11 @@ impl Hub {
             tokio::select! {
                 _ = watch_tick.tick() => self.send_watch(),
                 command = commands.recv() => match command {
-                    Ok(Command::Publish { server, events }) => self.publish(server, &events, None),
+                    Ok(Command::Publish { server, events }) => {
+                        self.publish(server, &events, None);
+                        self.tend();
+                    }
+                    Ok(Command::Letters) => self.deliver(),
                     Ok(Command::Resync) => {
                         lock(&self.dials).values_mut().for_each(|d| d.not_before = None);
                         self.hello_all();
@@ -171,6 +231,13 @@ impl Hub {
                     Ok(Command::Voice) => {
                         self.announce();
                         self.changed();
+                    }
+                    Ok(Command::Status) => {
+                        self.tell_status();
+                        self.changed();
+                    }
+                    Ok(Command::Sound(sound)) => {
+                        tokio::spawn(self.clone().send_sound(sound));
                     }
                     Ok(Command::Share { share, pictures }) => {
                         tokio::spawn(self.clone().send_pictures(share, pictures));
@@ -187,13 +254,66 @@ impl Hub {
                         self.send_to(key, &Datagram::Unwatch);
                         self.changed();
                     }
+                    Ok(Command::LeaveInvite { server, answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.leave_invite(server).await);
+                        });
+                    }
+                    Ok(Command::ReadInvite { text, answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.read_invite(text).await);
+                        });
+                    }
+                    Ok(Command::FriendCode { fresh, answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.friend_code(fresh).await);
+                        });
+                    }
+                    Ok(Command::AskFriend { text, words, answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.ask_friend(text, &words).await);
+                        });
+                    }
+                    Ok(Command::Friend(key)) => self.settle_with(key),
+                    Ok(Command::Looks) => {
+                        let friends: Vec<Key> = lock(&self.shared.node).friends().map(|friend| friend.key).collect();
+                        friends.iter().for_each(|key| self.tell_friend(key));
+                        tokio::spawn(self.clone().leave_card_again());
+                    }
+                    Ok(Command::Files) => {
+                        self.fetch_files();
+                        let _ = self.updates.try_send(Update::Files);
+                    }
+                    Ok(Command::ClearParts { what, into, busy }) => {
+                        tokio::spawn(async move {
+                            let _still = busy.lock().await;
+                            let _ = tokio::task::spawn_blocking(move || files::clear_parts(&what, &into)).await;
+                        });
+                    }
                     Ok(Command::Stop) | Err(_) => break,
                 },
                 _ = tick.tick() => {
                     *lock(&self.shared.address) = Some(self.address());
                     self.dial_missing();
+                    self.fetch_pictures();
                     self.check_voice();
+                    self.tend();
+                    self.fetch_files();
+                    if lock(&self.shared.files).count() {
+                        let _ = self.updates.try_send(Update::Files);
+                    }
+                    if ticks.is_multiple_of(INVITE_TICKS) {
+                        tokio::spawn(self.clone().leave_invites_again());
+                    }
                     ticks = ticks.wrapping_add(1);
+                    if ticks.is_multiple_of(STATUS_TICKS) {
+                        self.tell_status();
+                        self.forget_statuses();
+                    }
                     if ticks.is_multiple_of(RESYNC_TICKS) {
                         self.hello_all();
                     }
@@ -208,6 +328,141 @@ impl Hub {
         lock(&self.shared.voice).mine = None;
         self.announce();
         let _ = tokio::time::timeout(Duration::from_secs(2), self.endpoint.close()).await;
+    }
+
+    /// Leaves a short invite, or the one we left not long ago.
+    async fn leave_invite(&self, server: ServerId) -> Result<String> {
+        let recent = lock(&self.shared.node).recent_invite(&server);
+        let left = match recent {
+            Some(left) => left,
+            None => {
+                let invite = lock(&self.shared.node).invite(server, INVITE_LIFETIME_MS)?;
+                let ticket = tokio::task::spawn_blocking(|| Ticket::new(TicketKind::Invite)).await??;
+                let left = LeftInvite {
+                    text: ticket.text(),
+                    server,
+                    issued_ms: invite.issued_ms,
+                    expires_ms: invite.expires_ms,
+                    secret: ticket.secret().to_bytes(),
+                    note: ticket.seal(&invite)?,
+                };
+                lock(&self.shared.node).add_left_invite(left.clone())?;
+                left
+            }
+        };
+        self.leave(&left).await?;
+        Ok(left.text)
+    }
+
+    async fn leave(&self, left: &LeftInvite) -> Result<()> {
+        self.leave_note(&SecretKey::from_bytes(&left.secret), &left.note).await
+    }
+
+    async fn leave_note(&self, secret: &SecretKey, note: &str) -> Result<()> {
+        let address = self.address();
+        let left = self.book.leave(secret, note, &address);
+        tokio::time::timeout(BOOK_TIMEOUT, left).await.context("the address book did not answer, are you online?")?
+    }
+
+    /// Leaves our friend code, with the name we go by now.
+    async fn friend_code(&self, fresh: bool) -> Result<String> {
+        let old = lock(&self.shared.node).friend_code();
+        let (old, new) = tokio::task::spawn_blocking(move || {
+            let old = old.map(|code| Ticket::parse(TicketKind::Friend, &code.text)).transpose()?;
+            let new = (fresh || old.is_none()).then(|| Ticket::new(TicketKind::Friend)).transpose()?;
+            anyhow::Ok((old, new))
+        })
+        .await??;
+        if let Some(new) = &new {
+            lock(&self.shared.node).set_friend_code(&FriendCode { text: new.text(), proof: new.proof() })?;
+            // Nothing that anyone can open.
+            if let Some(old) = &old
+                && let Err(error) = self.leave_note(old.secret(), "-").await
+            {
+                tracing::debug!("the old friend code could not be taken away: {error:#}");
+            }
+        }
+        let ticket = new.or(old).context("no friend code")?;
+        let name = lock(&self.shared.node).display_name().context("choose your name first")?;
+        self.leave_note(ticket.secret(), &ticket.seal_card(&FriendCard::new(self.me, &name))?).await?;
+        Ok(ticket.text())
+    }
+
+    /// If we have ever given out a friend code.
+    async fn leave_card_again(self: Arc<Self>) {
+        if lock(&self.shared.node).friend_code().is_none() {
+            return;
+        }
+        if let Err(error) = self.friend_code(false).await {
+            tracing::debug!("the friend code could not be left again: {error:#}");
+        }
+    }
+
+    async fn ask_friend(self: Arc<Self>, text: String, words: &str) -> Result<Key> {
+        let ticket = tokio::task::spawn_blocking(move || Ticket::parse(TicketKind::Friend, &text)).await??;
+        let (note, address) =
+            self.read_note(&ticket).await?.context("nobody has that friend code. Check each letter, or ask again")?;
+        let FriendCard { key, name } = ticket.open_card(&note)?;
+        {
+            let mut node = lock(&self.shared.node);
+            node.ask_friend(key, &name, Some(ticket.proof()), words)?;
+            if let Some(address) = address {
+                node.set_peer_hint(&key, &postcard::to_stdvec(&address)?)?;
+            }
+        }
+        // There may be an attempt under way to where they were before.
+        if !lock(&self.peers).contains_key(&key) {
+            lock(&self.dials).entry(key).or_default().busy = true;
+            tokio::spawn(self.clone().dial(key));
+        }
+        self.settle_with(key);
+        Ok(key)
+    }
+
+    /// Tells someone how things stand with them, now or once we meet.
+    fn settle_with(self: &Arc<Self>, key: Key) {
+        self.tell_friend(&key);
+        // As a friend they may have things for us, and we for them.
+        self.hello(key);
+        self.deliver();
+        if let Some(dial) = lock(&self.dials).get_mut(&key) {
+            dial.not_before = None;
+        }
+        self.dial_missing();
+        self.changed();
+    }
+
+    fn tell_friend(&self, key: &Key) {
+        let peers = lock(&self.peers);
+        let Some(peer) = peers.get(key) else { return };
+        if let Some(said) = lock(&self.shared.node).friend_news_for(key) {
+            let _ = peer.frames.send(Frame::Friend(said));
+        }
+    }
+
+    /// Now and then, as the address book forgets.
+    async fn leave_invites_again(self: Arc<Self>) {
+        let all = lock(&self.shared.node).left_invites();
+        for left in all {
+            if let Err(error) = self.leave(&left).await {
+                tracing::debug!("an invite could not be left again: {error:#}");
+            }
+        }
+        self.leave_card_again().await;
+    }
+
+    async fn read_note(&self, ticket: &Ticket) -> Result<Option<(String, Option<EndpointAddr>)>> {
+        let read = self.book.read(ticket.secret().public());
+        tokio::time::timeout(BOOK_TIMEOUT, read).await.context("the address book did not answer, are you online?")?
+    }
+
+    async fn read_invite(&self, text: String) -> Result<InviteCode> {
+        let ticket = tokio::task::spawn_blocking(move || Ticket::parse(TicketKind::Invite, &text)).await??;
+        let missing = "no such invite. Check each letter, or ask for a new one: they last 7 days";
+        let (note, address) = self.read_note(&ticket).await?.context(missing)?;
+        let invite = ticket.open(&note)?;
+        let address = address.map_or_else(|| PublicKey::from_bytes(&invite.issuer).map(EndpointAddr::new), Ok)?;
+        Ok(InviteCode { invite, address })
     }
 
     fn address(&self) -> EndpointAddr {
@@ -228,7 +483,7 @@ impl Hub {
     fn dial_missing(self: &Arc<Self>) {
         let targets = {
             let node = lock(&self.shared.node);
-            let mut targets = node.known_members();
+            let mut targets = node.to_reach();
             targets.extend(node.pending_invites().iter().map(|i| i.issuer));
             targets
         };
@@ -238,7 +493,7 @@ impl Hub {
             }
             let mut dials = lock(&self.dials);
             let dial = dials.entry(key).or_default();
-            if dial.busy || dial.not_before.is_some_and(|at| Instant::now() < at) {
+            if !dial.is_due() {
                 continue;
             }
             dial.busy = true;
@@ -260,17 +515,125 @@ impl Hub {
         {
             let mut dials = lock(&self.dials);
             let dial = dials.entry(key).or_default();
-            dial.busy = false;
             if connection.is_some() {
                 *dial = Dial::default();
             } else {
-                dial.failures += 1;
-                let wait = Duration::from_secs(1 << dial.failures.min(6)).min(MAX_DIAL_WAIT);
-                dial.not_before = Some(Instant::now() + wait);
+                dial.failed();
             }
         }
         if let Some(connection) = connection {
             self.serve(connection, true).await;
+        }
+    }
+
+    /// Asks for the pictures we lack, of those who are online and may have them.
+    fn fetch_pictures(self: &Arc<Self>) {
+        let missing = lock(&self.shared.node).missing_pictures();
+        let mut fetches = lock(&self.fetches);
+        fetches.retain(|id, fetch| fetch.busy || missing.iter().any(|(wanted, _)| wanted == id));
+        let mut busy = fetches.values().filter(|fetch| fetch.busy).count();
+        for (id, holders) in missing {
+            let peers: Vec<Connection> = {
+                let peers = lock(&self.peers);
+                holders.iter().filter_map(|key| Some(peers.get(key)?.connection.clone())).collect()
+            };
+            let fetch = fetches.entry(id).or_default();
+            if busy >= MAX_FETCHES || peers.is_empty() || !fetch.is_due() {
+                continue;
+            }
+            // Whose it is first, then the others in turn.
+            let connection = peers[fetch.failures as usize % peers.len()].clone();
+            fetch.busy = true;
+            busy += 1;
+            tokio::spawn(self.clone().fetch_picture(id, connection));
+        }
+    }
+
+    async fn fetch_picture(self: Arc<Self>, id: PictureId, connection: Connection) {
+        let result = picture::fetch(connection, id).await;
+        let result = result.and_then(|data| lock(&self.shared.node).add_picture(&data));
+        if let Err(error) = &result {
+            tracing::debug!("a picture did not arrive: {error:#}");
+            lock(&self.fetches).entry(id).or_default().failed();
+        } else {
+            lock(&self.fetches).remove(&id);
+            self.changed();
+        }
+    }
+
+    /// Starts the downloads that wait for someone who is here now.
+    fn fetch_files(self: &Arc<Self>) {
+        let peers = lock(&self.peers);
+        let mut board = lock(&self.shared.files);
+        let mut running = board.fetches.values().filter(|fetch| fetch.run.is_some()).count();
+        let due: Vec<_> =
+            board.fetches.iter().filter(|(_, f)| f.is_due()).map(|(id, f)| (*id, f.download.from)).collect();
+        for (id, from) in due {
+            let Some(peer) = peers.get(&from).filter(|_| running < MAX_FETCHING) else { continue };
+            running += 1;
+            board.runs += 1;
+            let number = board.runs;
+            let run = tokio::spawn(self.clone().fetch_one(id, number, peer.connection.clone()));
+            if let Some(fetch) = board.fetches.get_mut(&id) {
+                fetch.run = Some((number, run.abort_handle()));
+            }
+        }
+    }
+
+    async fn fetch_one(self: Arc<Self>, id: ShareId, number: u64, connection: Connection) {
+        // Unless it was stopped in the meantime.
+        let mine = |fetch: &&mut files::Fetch| fetch.run.as_ref().is_some_and(|(run, _)| *run == number);
+        let job = lock(&self.shared.files).fetches.get_mut(&id).filter(mine).map(|fetch| fetch.job());
+        let Some(job) = job else { return };
+        let keep = |contents: &Arc<earlybird_core::share::Contents>| {
+            if let Some(fetch) = lock(&self.shared.files).fetches.get_mut(&id) {
+                fetch.contents = Some(contents.clone());
+            }
+        };
+        let result = files::fetch(connection, job, keep).await;
+        {
+            let mut board = lock(&self.shared.files);
+            let Some(fetch) = board.fetches.get_mut(&id).filter(mine) else { return };
+            fetch.stop();
+            match result {
+                Ok(missed) => {
+                    (fetch.download.state, fetch.download.missed) = (DownloadState::Done, missed);
+                    fetch.contents = None;
+                }
+                Err(Stopped::Failed(why)) => fetch.download.state = DownloadState::Failed(why),
+                Err(Stopped::Lost(error)) => {
+                    tracing::debug!("a download stopped: {error:#}");
+                    fetch.failures += 1;
+                    let wait = Duration::from_secs(1 << fetch.failures.min(5));
+                    fetch.not_before = Some(Instant::now() + wait);
+                }
+            }
+        }
+        if let Err(error) = self.shared.save_downloads() {
+            tracing::warn!("cannot note down a download: {error:#}");
+        }
+        let _ = self.updates.try_send(Update::Files);
+    }
+
+    /// Answers someone who asks for a folder or file we share.
+    async fn send_files(
+        self: Arc<Self>,
+        to: Key,
+        connection: Connection,
+        send: SendStream,
+        mut recv: RecvStream,
+        _permit: OwnedSemaphorePermit,
+    ) {
+        let Ok(id) = picture::read_request(&mut recv).await else { return };
+        let _sending = Sending::new(&self.shared, id, to);
+        let root = || lock(&self.shared.node).share_for(&to, &id);
+        let list = || lock(&self.shared.node).share_contents(&id);
+        let in_call = || {
+            let voice = lock(&self.shared.voice);
+            voice.mine.is_some() || voice.others.contains_key(&to)
+        };
+        if let Err(error) = files::serve(&connection, send, &mut recv, root, list, in_call).await {
+            tracing::debug!("stopped sending a share: {error:#}");
         }
     }
 
@@ -308,8 +671,31 @@ impl Hub {
                 }
             }
         });
+        let pictures = tokio::spawn({
+            let (hub, connection) = (self.clone(), connection.clone());
+            async move {
+                let shares = Arc::new(Semaphore::new(MAX_SENDING));
+                // One at a time, so nobody can make us read out many at once.
+                while let Ok((send, mut recv)) = connection.accept_bi().await {
+                    let Ok(id) = picture::read_request(&mut recv).await else { continue };
+                    if id == files::FILES {
+                        if let Ok(permit) = shares.clone().try_acquire_owned() {
+                            tokio::spawn(hub.clone().send_files(key, connection.clone(), send, recv, permit));
+                        }
+                        continue;
+                    }
+                    let data = {
+                        let node = lock(&hub.shared.node);
+                        node.may_have_picture(&key, &id).then(|| node.picture(&id)).flatten()
+                    };
+                    let _ = picture::answer(send, data).await;
+                }
+            }
+        });
         self.hello(key);
+        self.tell_friend(&key);
         self.announce();
+        self.deliver();
         while let Ok(frame) = read_frame(&mut recv).await {
             if let Err(error) = self.handle(key, frame) {
                 tracing::warn!("ignored something from a peer: {error:#}");
@@ -318,8 +704,11 @@ impl Hub {
         writer.abort();
         datagrams.abort();
         screens.abort();
+        pictures.abort();
         connection.close(0u32.into(), b"done");
         self.unregister(key, serial);
+        // Whoever is left may hold what is for them.
+        self.deliver();
     }
 
     /// Keeps one connection per peer. When both sides dialed at once, both keep
@@ -339,7 +728,15 @@ impl Hub {
             old.connection.close(0u32.into(), b"replaced");
         }
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
-        let peer = Peer { frames, connection, dialer, serial, invites: BTreeMap::new(), asked: BTreeSet::new() };
+        let peer = Peer {
+            frames,
+            connection,
+            dialer,
+            serial,
+            invites: BTreeMap::new(),
+            asked: BTreeSet::new(),
+            sent: BTreeSet::new(),
+        };
         peers.insert(key, peer);
         lock(&self.shared.online).insert(key);
         self.changed();
@@ -352,6 +749,7 @@ impl Hub {
             peers.remove(&key);
             lock(&self.shared.online).remove(&key);
             lock(&self.shared.voice).others.remove(&key);
+            lock(&self.shared.status).others.remove(&key);
             lock(&self.told).remove(&key);
             {
                 let mut screen = lock(&self.shared.screen);
@@ -395,6 +793,9 @@ impl Hub {
         peer.asked.extend(wants.iter().map(|w| w.server));
         let address = postcard::to_stdvec(&self.address()).unwrap_or_default();
         let _ = peer.frames.send(Frame::Hello { address, wants });
+        if node.contacts().contains(&key) {
+            let _ = peer.frames.send(Frame::Talks(node.talk_counts(&key)));
+        }
     }
 
     fn handle(&self, from: Key, frame: Frame) -> Result<()> {
@@ -402,6 +803,91 @@ impl Hub {
             Frame::Hello { address, wants } => self.on_hello(from, address, wants),
             Frame::Events { server, events } => self.on_events(from, server, events),
             Frame::Peers(hints) => self.on_peers(hints),
+            Frame::Talks(counts) => {
+                if lock(&self.shared.node).check_counts(&from, &counts)? {
+                    if let Some(peer) = lock(&self.peers).get_mut(&from) {
+                        peer.sent.clear();
+                    }
+                    self.deliver();
+                }
+                Ok(())
+            }
+            Frame::Letters(letters) => {
+                // The slow part, without holding on to the node.
+                let letters = CheckedLetters::new(letters);
+                let (got, new) = lock(&self.shared.node).take_letters(from, letters)?;
+                if let Some(peer) = lock(&self.peers).get(&from).filter(|_| !got.is_empty()) {
+                    let _ = peer.frames.send(Frame::Got(got));
+                }
+                if new {
+                    self.deliver();
+                    self.changed();
+                }
+                Ok(())
+            }
+            Frame::Got(ids) => {
+                lock(&self.shared.node).letters_arrived(&from, &ids)?;
+                self.changed();
+                Ok(())
+            }
+            Frame::Friend(said) => {
+                let (result, friends) = {
+                    let mut node = lock(&self.shared.node);
+                    let before = node.is_friend(&from);
+                    let result = node.take_friending(from, said)?;
+                    (result, !before && node.is_friend(&from))
+                };
+                if let Some(reply) = result.reply
+                    && let Some(peer) = lock(&self.peers).get(&from)
+                {
+                    let _ = peer.frames.send(Frame::Friend(reply));
+                }
+                if friends {
+                    self.hello(from);
+                    self.deliver();
+                    self.tell_status();
+                }
+                if let Some(news) = result.news {
+                    let _ = self.updates.try_send(Update::Friend(from, news));
+                }
+                if result.changed {
+                    self.changed();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Lets people into private channels, or puts them out, where their roles have changed or run out.
+    fn tend(&self) {
+        match lock(&self.shared.node).tend_channels() {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(error) => tracing::warn!("cannot tend the private channels: {error:#}"),
+        }
+        self.deliver();
+        self.changed();
+    }
+
+    /// Hands everyone connected the letters we have for them, and those they can hold for people who are away.
+    fn deliver(&self) {
+        let mut peers = lock(&self.peers);
+        let online: BTreeSet<Key> = peers.keys().copied().collect();
+        let node = lock(&self.shared.node);
+        for (key, peer) in peers.iter_mut() {
+            let (mut batch, mut size) = (Vec::new(), 0);
+            for (id, letter) in node.letters_for(key, &online, &peer.sent) {
+                peer.sent.insert(id);
+                size += letter.event.bytes.len() + letter.to.len() * 32 + 100;
+                batch.push(letter);
+                if size >= BATCH_BYTES {
+                    let _ = peer.frames.send(Frame::Letters(std::mem::take(&mut batch)));
+                    size = 0;
+                }
+            }
+            if !batch.is_empty() {
+                let _ = peer.frames.send(Frame::Letters(batch));
+            }
         }
     }
 
@@ -410,11 +896,14 @@ impl Hub {
         {
             let mut peers = lock(&self.peers);
             let Some(peer) = peers.get_mut(&from) else { return Ok(()) };
-            let node = lock(&self.shared.node);
-            let mut trusted = node.known_members().contains(&from);
+            let mut node = lock(&self.shared.node);
+            let mut trusted = node.to_reach().contains(&from);
             for want in wants {
                 if node.may_sync(&want.server, &from, want.invite.as_ref()) {
                     trusted = true;
+                    if node.heard_count(&want.server, &want.have)? {
+                        self.changed();
+                    }
                     if let Some(invite) = want.invite {
                         peer.invites.insert(want.server, invite);
                     }
@@ -439,24 +928,39 @@ impl Hub {
     }
 
     fn on_events(&self, from: Key, server: ServerId, events: Vec<SignedEvent>) -> Result<()> {
+        // Whether we asked them for these, or else whether they may tell us.
+        let welcome = |peer: &Peer, node: &Node| {
+            let we_asked = node.pending_invite(&server).is_some_and(|i| i.issuer == from);
+            let they_may =
+                || node.my_servers().contains(&server) && node.may_sync(&server, &from, peer.invites.get(&server));
+            (we_asked || they_may()).then_some(we_asked)
+        };
+        {
+            let peers = lock(&self.peers);
+            let Some(peer) = peers.get(&from) else { return Ok(()) };
+            if welcome(peer, &lock(&self.shared.node)).is_none() {
+                return Ok(());
+            }
+        }
+        // The slow part. The screen would wait for it, if we held on to the node meanwhile.
+        let last = size_of(&events) < BATCH_BYTES;
+        let events = Checked::all(events);
         let result = {
             let peers = lock(&self.peers);
             let Some(peer) = peers.get(&from) else { return Ok(()) };
             let mut node = lock(&self.shared.node);
-            let we_asked = node.pending_invite(&server).is_some_and(|i| i.issuer == from);
-            let they_may =
-                node.my_servers().contains(&server) && node.may_sync(&server, &from, peer.invites.get(&server));
-            if !(we_asked || they_may) {
-                return Ok(());
-            }
-            node.ingest(server, events)?
+            let Some(we_asked) = welcome(peer, &node) else { return Ok(()) };
+            node.ingest(server, events, we_asked && last)?
         };
         if !result.new.is_empty() {
             self.publish(server, &result.new, Some(from));
+            self.tend();
             self.changed();
         }
-        if let Some(join) = result.joined {
-            self.publish(server, &[join], None);
+        if !result.ours.is_empty() {
+            self.publish(server, &result.ours, None);
+        }
+        if result.joined {
             let _ = self.updates.try_send(Update::Joined(server));
             self.changed();
             self.hello_all();
@@ -510,7 +1014,12 @@ impl Hub {
     fn check_voice(&self) {
         let mine = lock(&self.shared.voice).mine;
         if let Some(spot) = mine
-            && !both_members(&lock(&self.shared.node), &spot.server, &self.me)
+            && !{
+                let node = lock(&self.shared.node);
+                // Whoever is in a channel for an event may stay when that is over, but not once it is removed.
+                let there = node.server(&spot.server).is_some_and(|s| s.channel(&spot.channel).is_some());
+                there && both_members(&node, &spot.server, &self.me)
+            }
         {
             lock(&self.shared.voice).mine = None;
             self.changed();
@@ -591,6 +1100,24 @@ impl Hub {
                 let Some(spot) = self.listening_to(&from, channel) else { return };
                 if both_members(&lock(&self.shared.node), &spot.server, &from) {
                     let _ = self.heard.try_send((from, number, packet));
+                }
+            }
+            Datagram::Status(status) => {
+                if !lock(&self.shared.node).people().contains(&from) {
+                    return;
+                }
+                let status = status.tidy();
+                let before = lock(&self.shared.status).others.insert(from, (status.clone(), Instant::now()));
+                if before.map(|(status, _)| status).unwrap_or_default() != status {
+                    self.changed();
+                }
+            }
+            Datagram::Sound { channel, sound, number } => {
+                let Some(spot) = self.listening_to(&from, channel) else { return };
+                let node = lock(&self.shared.node);
+                if both_members(&node, &spot.server, &from) && on_board(&node, &spot.server, &sound) {
+                    drop(node);
+                    self.play_sound(from, sound, number);
                 }
             }
             Datagram::Sharing { channel, share } => {
@@ -744,6 +1271,56 @@ impl Hub {
         (mine.tag() == channel && mine.same_channel(&theirs)).then_some(mine)
     }
 
+    /// Tells everyone connected what we are doing. Those who come later hear it the next time.
+    fn tell_status(&self) {
+        let status = encode(&Datagram::Status(lock(&self.shared.status).mine.clone()));
+        let peers = lock(&self.peers);
+        let known = lock(&self.shared.node).people();
+        for (_, peer) in peers.iter().filter(|(key, _)| known.contains(*key)) {
+            let _ = peer.connection.send_datagram(status.clone());
+        }
+    }
+
+    fn forget_statuses(&self) {
+        let mut board = lock(&self.shared.status);
+        let before = board.others.len();
+        board.others.retain(|_, (_, heard)| heard.elapsed() < STATUS_LIFETIME);
+        let changed = board.others.len() != before;
+        drop(board);
+        if changed {
+            self.changed();
+        }
+    }
+
+    /// Has a soundboard sound played here, unless it is one we were already told of or too soon after their last.
+    fn play_sound(&self, from: Key, sound: PictureId, number: u32) -> bool {
+        let last = &mut lock(&self.shared.voice).sounds;
+        if last.get(&from).is_some_and(|(before, at)| *before == number || at.elapsed() < SOUNDS_APART) {
+            return false;
+        }
+        last.insert(from, (number, Instant::now()));
+        let _ = self.updates.try_send(Update::Sound(sound));
+        true
+    }
+
+    /// Plays a soundboard sound to our channel, ourselves included.
+    async fn send_sound(self: Arc<Self>, sound: PictureId) {
+        let mut number = [0; 4];
+        let Some(spot) = lock(&self.shared.voice).mine else { return };
+        if getrandom::fill(&mut number).is_err() {
+            return;
+        }
+        let number = u32::from_le_bytes(number);
+        if !self.play_sound(self.me, sound, number) {
+            return;
+        }
+        let datagram = Datagram::Sound { channel: spot.tag(), sound, number };
+        for _ in 0..3 {
+            self.tell_voice(&datagram);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    }
+
     /// Sends our audio to everyone in the same channel who can hear.
     fn send_audio(&self, number: u32, packet: Vec<u8>) {
         let (spot, listeners) = {
@@ -785,7 +1362,7 @@ impl Hub {
             // Someone these events removed still needs to hear about it.
             let removal: Vec<_> = events
                 .iter()
-                .filter(|e| matches!(e.verify(), Ok(b) if matches!(b.action, Action::Remove { member, .. } if member == *key)))
+                .filter(|e| e.verify().is_ok_and(|b| b.action.removal().is_some_and(|removal| removal.member == *key)))
                 .cloned()
                 .collect();
             if !removal.is_empty() {
@@ -795,12 +1372,39 @@ impl Hub {
     }
 }
 
+/// Notes that someone is fetching something from us, for as long as it is kept.
+struct Sending {
+    shared: Arc<Shared>,
+    what: (ShareId, Key),
+}
+
+impl Sending {
+    fn new(shared: &Arc<Shared>, id: ShareId, to: Key) -> Self {
+        lock(&shared.files).sending.push((id, to));
+        Self { shared: shared.clone(), what: (id, to) }
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let sending = &mut lock(&self.shared.files).sending;
+        if let Some(at) = sending.iter().position(|one| *one == self.what) {
+            sending.swap_remove(at);
+        }
+    }
+}
+
 fn encode(datagram: &Datagram) -> Bytes {
     postcard::to_stdvec(datagram).map(Bytes::from).unwrap_or_default()
 }
 
-/// Sends events in batches. An empty list is still sent: it tells someone
-/// joining that they now have everything.
+fn size_of(events: &[SignedEvent]) -> usize {
+    events.iter().map(|e| e.bytes.len() + e.sig.len()).sum()
+}
+
+/// Sends events in batches. Only the last is smaller than `BATCH_BYTES`, and it
+/// is sent even when empty: it tells someone joining that they now have
+/// everything.
 fn send_events(frames: &mpsc::UnboundedSender<Frame>, server: ServerId, events: Vec<SignedEvent>) {
     let mut batch = Vec::new();
     let mut size = 0;

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use data_encoding::BASE64URL_NOPAD;
-use earlybird_core::{Invite, Key, ServerId, SignedEvent, VersionVector};
+use earlybird_core::{EventId, Friending, Invite, Key, Letter, ServerId, SignedEvent, TalkId, VersionVector};
 use iroh::EndpointAddr;
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,14 @@ pub(crate) enum Frame {
     },
     /// How to reach other members.
     Peers(Vec<(Key, Vec<u8>)>),
+    /// How many events of the other side's we have, for each conversation with them.
+    Talks(Vec<(TalkId, u64)>),
+    /// Events of conversations, for them or for them to hold.
+    Letters(Vec<Letter>),
+    /// The letters that arrived.
+    Got(Vec<EventId>),
+    /// About being friends.
+    Friend(Friending),
 }
 
 pub(crate) async fn write_frame(send: &mut SendStream, frame: &Frame) -> Result<()> {

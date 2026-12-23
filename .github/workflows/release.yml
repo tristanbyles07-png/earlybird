@@ -1,0 +1,56 @@
+# Builds earlybird.exe for a tag such as v0.2.0, and leaves it in a draft release to be tried and published by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.100.1 # the same as in ci.yml
+
+jobs:
+  build:
+    name: Build and draft
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # to make the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version and find what changed
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $manifest = Get-Content Cargo.toml -Raw
+          if ($manifest -notmatch "(?m)^version = `"$([regex]::Escape($version))`"") {
+            throw "Cargo.toml does not say version $version"
+          }
+          $changes = Get-Content CHANGELOG.md -Raw
+          $section = [regex]::Match($changes, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
+          if (-not $section.Success) { throw "CHANGELOG.md has no section for $version" }
+          $section.Groups[1].Value.Trim() | Out-File notes.md -Encoding utf8
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+
+      # Setting RUSTFLAGS replaces the flags in .cargo/config.toml, so the C runtime flag is repeated.
+      - name: Build
+        run: |
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=~"
+          cargo build --release --locked -p earlybird
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = "target/release/earlybird.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  earlybird.exe" | Out-File earlybird.exe.sha256 -Encoding ascii
+          gh release create $env:GITHUB_REF_NAME $exe earlybird.exe.sha256 THIRD_PARTY_LICENSES.txt `
+            --draft --verify-tag --title "Earlybird $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file notes.md

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
-use gpui_kit::{Hsla, hsla};
+use gpui_kit::{Hsla, rgb};
 
 pub fn local(ms: u64) -> DateTime<Local> {
     Local.timestamp_millis_opt(ms as i64).earliest().unwrap_or_default()
@@ -7,6 +7,15 @@ pub fn local(ms: u64) -> DateTime<Local> {
 
 pub fn time(ms: u64) -> String {
     local(ms).format("%H:%M").to_string()
+}
+
+/// When something was said, for beside a name.
+pub fn moment(ms: u64) -> String {
+    let at = local(ms);
+    match day_label(at.date_naive()).as_str() {
+        day @ ("Today" | "Yesterday") => format!("{day} at {}", time(ms)),
+        _ => at.format("%-d %b %Y, %H:%M").to_string(),
+    }
 }
 
 pub fn day_label(day: NaiveDate) -> String {
@@ -34,10 +43,13 @@ pub fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
+/// Colours that white letters are easy to read on.
+const COLOURS: [u32; 10] =
+    [0x5865F2, 0x2D7D46, 0x0F7C78, 0x1F75B8, 0x8E4EC6, 0xBF3B80, 0xC8393C, 0xB3541E, 0x916410, 0x5C6779];
+
 /// A steady colour for a key or id, so people are easy to tell apart.
 pub fn colour(bytes: &[u8; 32]) -> Hsla {
-    let hue = u16::from_le_bytes([bytes[0], bytes[1]]) % 360;
-    hsla(f32::from(hue) / 360., 0.42, 0.46, 1.)
+    rgb(COLOURS[usize::from(bytes[0]) % COLOURS.len()]).into()
 }
 
 pub fn hex(bytes: &[u8]) -> String {

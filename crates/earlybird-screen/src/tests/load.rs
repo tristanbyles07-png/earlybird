@@ -22,7 +22,7 @@ use crate::pattern::Pattern;
 
 const SIZE: (u32, u32) = (1920, 1080);
 const FPS: u32 = 60;
-/// The most the app offers, in bits a second.
+/// Somewhat more than the app uses at this size, in bits a second.
 const BITRATE: u32 = 10_000_000;
 const WATCHERS: usize = 5;
 

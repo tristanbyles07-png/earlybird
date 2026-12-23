@@ -1,13 +1,59 @@
 //! What the chat shows, worked out from a server's state. No drawing here.
 
 use chrono::NaiveDate;
-use earlybird_core::{EventId, Key, Role, ServerState};
+use earlybird_core::{
+    AssetKind, EventId, Friend, Key, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
+};
 use gpui_kit::SharedString;
 
 use crate::format::local;
+use crate::roles::{self, Sight, Tint};
 
 /// Messages from one person closer together than this share one header.
 const GROUP_MS: u64 = 5 * 60 * 1000;
+
+/// Someone, as others see them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Who {
+    pub key: Key,
+    pub name: SharedString,
+    pub pictures: Pictures,
+    /// The colours of their role, where that is known.
+    pub tint: Option<Tint>,
+}
+
+impl Who {
+    pub fn on(state: &ServerState, key: &Key) -> Self {
+        Self {
+            key: *key,
+            name: state.name_of(key).into(),
+            pictures: state.pictures_of(key),
+            tint: roles::tint_of(state, key),
+        }
+    }
+
+    pub fn me(node: &Node) -> Self {
+        let name = node.display_name().unwrap_or_default().into();
+        Self { key: node.me(), name, pictures: node.my_pictures(), tint: None }
+    }
+
+    pub fn befriended(friend: &Friend) -> Self {
+        Self { key: friend.key, name: friend.look.name.clone().into(), pictures: friend.look.pictures, tint: None }
+    }
+
+    /// Going by `server` if it knows them, then by any other we share with them, or by what they told us as a friend.
+    pub fn find(node: &Node, server: Option<ServerId>, key: &Key) -> Option<Self> {
+        if *key == node.me() {
+            return Some(Self::me(node));
+        }
+        let on = |ids: Vec<ServerId>| {
+            let mut states = ids.into_iter().filter_map(|id| node.server(&id));
+            states.find(|state| state.names.contains_key(key)).map(|state| Self::on(state, key))
+        };
+        let friend = || node.friend(key).map(Self::befriended);
+        on(server.into_iter().chain(node.my_servers()).collect()).or_else(friend).or_else(|| on(node.talks()))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
@@ -21,14 +67,15 @@ pub enum Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageRow {
     pub id: EventId,
-    pub author: Key,
-    pub name: SharedString,
-    pub badge: Option<&'static str>,
+    pub author: Who,
+    pub rank: Option<Rank>,
     pub ts: u64,
     pub text: SharedString,
     pub edited: bool,
-    /// Who is being answered and the start of what they said.
-    pub reply: Option<(SharedString, SharedString)>,
+    /// Who is being answered and the start of what they said. Nobody, if that message is gone.
+    pub replies: Vec<(Option<Who>, SharedString)>,
+    /// The thread that started here: which, what it is called, and how much was said in it.
+    pub thread: Option<(EventId, SharedString, usize)>,
     pub reactions: Vec<(SharedString, usize, bool)>,
     /// Shown under the previous message's name.
     pub grouped: bool,
@@ -36,22 +83,28 @@ pub struct MessageRow {
     pub can_delete: bool,
 }
 
-pub fn badge(role: Option<Role>) -> Option<&'static str> {
-    match role {
-        Some(Role::Owner) => Some("Owner"),
-        Some(Role::Admin) => Some("Admin"),
-        _ => None,
-    }
+/// A message in words alone, with the names of the emoji and stickers in it.
+pub fn in_words(text: &str) -> String {
+    let word = |piece: Piece| match piece {
+        Piece::Text(text) => text.to_owned(),
+        Piece::Custom(custom) if custom.kind == AssetKind::Sticker => format!("[{}]", custom.name),
+        Piece::Custom(custom) => format!(":{}:", custom.name),
+        Piece::Shared(shared) if shared.folder => format!("[folder {}]", shared.name),
+        Piece::Shared(shared) => format!("[file {}]", shared.name),
+    };
+    pieces(text).into_iter().map(word).collect()
 }
 
-fn preview(text: &str) -> String {
+pub fn preview(text: &str) -> String {
+    let text = &in_words(text);
     let line = text.lines().next().unwrap_or_default();
     let short: String = line.chars().take(90).collect();
     if short.len() < line.len() || text.lines().count() > 1 { format!("{short}…") } else { short }
 }
 
 /// The newest `limit` messages of a channel, with day markers.
-pub fn rows(state: &ServerState, channel: &EventId, me: &Key, limit: usize) -> Vec<Row> {
+pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, limit: usize) -> Vec<Row> {
+    let me = &node.me();
     let messages = state.messages(channel);
     let hidden = messages.len().saturating_sub(limit);
     let mut rows = Vec::with_capacity(messages.len() - hidden + 8);
@@ -60,31 +113,33 @@ pub fn rows(state: &ServerState, channel: &EventId, me: &Key, limit: usize) -> V
     } else if let Some(c) = state.channels.iter().find(|c| c.id == *channel) {
         rows.push(Row::Start(c.name.clone().into()));
     }
-    let am_admin = state.role_of(me) >= Some(Role::Admin);
+    let may_delete = roles::may(node, sight, &state.id, Power::Messages);
     let mut previous: Option<(Key, u64, NaiveDate)> = None;
     for message in &messages[hidden..] {
         let day = local(message.ts).date_naive();
         if previous.is_none_or(|(_, _, d)| d != day) {
             rows.push(Row::Day(day));
         }
-        let reply = message.reply_to.map(|id| match state.message(&id) {
-            Some(m) => (state.name_of(&m.author).into(), preview(&m.text).into()),
-            None => (SharedString::default(), "Deleted message".into()),
-        });
-        let grouped = reply.is_none()
+        let reply = |id: &EventId| match state.message(id) {
+            Some(m) => (Some(Who::on(state, &m.author)), preview(&m.text).into()),
+            None => (None, "Deleted message".into()),
+        };
+        let replies: Vec<_> = message.replies.iter().map(reply).collect();
+        let thread = state.thread_of(&message.id);
+        let grouped = replies.is_empty()
             && previous.is_some_and(|(author, ts, d)| {
                 author == message.author && d == day && message.ts.saturating_sub(ts) < GROUP_MS
             });
         previous = Some((message.author, message.ts, day));
         rows.push(Row::Message(Box::new(MessageRow {
             id: message.id,
-            author: message.author,
-            name: state.name_of(&message.author).into(),
-            badge: badge(state.role_of(&message.author)),
+            author: Who::on(state, &message.author),
+            rank: state.rank_of(&message.author),
             ts: message.ts,
             text: message.text.clone().into(),
             edited: message.edited,
-            reply,
+            replies,
+            thread: thread.map(|t| (t.id, t.name.clone().into(), state.messages(&t.id).len())),
             reactions: message
                 .reactions
                 .iter()
@@ -92,7 +147,7 @@ pub fn rows(state: &ServerState, channel: &EventId, me: &Key, limit: usize) -> V
                 .collect(),
             grouped,
             mine: message.author == *me,
-            can_delete: message.author == *me || am_admin,
+            can_delete: message.author == *me || may_delete,
         })));
     }
     rows
@@ -122,7 +177,6 @@ pub fn parts(text: &str) -> Vec<(bool, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use earlybird_core::Node;
     use tempfile::TempDir;
 
     use super::*;
@@ -134,13 +188,12 @@ mod tests {
         node.set_display_name("Ada").unwrap();
         let (server, _) = node.create_server("Friends").unwrap();
         let channel = node.server(&server).unwrap().channels[0].id;
-        let me = node.me();
         let first = node.post(server, channel, "one", None).unwrap().id();
         node.post(server, channel, "two", None).unwrap();
         node.post(server, channel, "three", Some(first)).unwrap();
         let state = node.server(&server).unwrap();
 
-        let all = rows(state, &channel, &me, 100);
+        let all = rows(&node, state, None, &channel, 100);
         assert!(matches!(&all[0], Row::Start(name) if name == "general"));
         assert!(matches!(all[1], Row::Day(_)));
         let messages: Vec<_> = all
@@ -151,10 +204,11 @@ mod tests {
             })
             .collect();
         assert_eq!(messages.iter().map(|m| m.grouped).collect::<Vec<_>>(), [false, true, false]);
-        assert_eq!(messages[2].reply.as_ref().unwrap().1, "one");
-        assert_eq!(messages[0].badge, Some("Owner"));
+        assert_eq!(messages[2].replies[0].1, "one");
+        assert_eq!(messages[0].rank, Some(Rank::Owner));
+        assert_eq!((messages[0].author.name.as_ref(), messages[0].author.pictures), ("Ada", Pictures::default()));
 
-        let newest = rows(state, &channel, &me, 1);
+        let newest = rows(&node, state, None, &channel, 1);
         assert_eq!(newest[0], Row::Earlier(2));
         assert_eq!(newest.len(), 3);
     }

@@ -1,22 +1,28 @@
 //! Screen sharing: capturing a screen or window, encoding it with Windows' H.264 encoder (on the graphics card when it
 //! can), and showing someone else's stream in its own window.
 
+mod activity;
 mod capture;
 mod d3d;
 mod decoder;
 mod encoder;
 mod mf;
 mod pattern;
+mod preview;
 mod share;
 mod sound;
+mod sound_file;
 mod sources;
 mod viewer;
 
 #[cfg(test)]
 mod tests;
 
+pub use activity::{game, music};
 pub use earlybird_core::VideoFrame;
-pub use share::{Share, ShareSettings, ShareStats, send_size};
+pub use preview::{Picture, Preview, glimpses};
+pub use share::{Quality, Share, ShareSettings, ShareStats, sharpness};
+pub use sound_file::read_sound;
 pub use sources::{Source, sources};
 pub use viewer::{Viewer, ViewerStats};
 

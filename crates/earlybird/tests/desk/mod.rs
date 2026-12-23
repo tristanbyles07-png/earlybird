@@ -1,0 +1,224 @@
+//! Opens copies of the app and uses them as a person would: finding things by what they are called, clicking, typing
+//! and taking pictures of the window. The copies keep to a folder of their own and to this computer. They are built
+//! with the `driver` feature, so they never open a microphone or look at the screen.
+#![allow(dead_code)] // Each test uses some of it.
+
+use std::cell::{Cell, RefCell};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+/// Waits until something has happened.
+pub fn until(what: &str, mut happened: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !happened() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("ok   {what}");
+}
+
+pub fn pause(milliseconds: u64) {
+    std::thread::sleep(Duration::from_millis(milliseconds));
+}
+
+/// Something found in a window: where it is, and what it is called.
+pub struct Found {
+    pub label: String,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// One running copy of the app. It is closed when this is dropped.
+pub struct Desk {
+    name: String,
+    size: (u32, u32),
+    pipe: RefCell<BufReader<File>>,
+    process: RefCell<Child>,
+    pictures: PathBuf,
+    taken: Cell<u32>,
+    _data: TempDir,
+}
+
+impl Desk {
+    /// Opens a copy, with a window of `size`. Its pictures go to `target/tmp/<test>/<name>-…png`.
+    pub fn open(test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        let data = TempDir::new().unwrap();
+        let pictures = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+        std::fs::create_dir_all(&pictures).unwrap();
+        let log = File::create(pictures.join(format!("{name}.log"))).unwrap();
+        let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
+        let process = Command::new(env!("CARGO_BIN_EXE_earlybird"))
+            .env("EARLYBIRD_DATA_DIR", data.path())
+            .env("EARLYBIRD_LOCAL_ONLY", "1")
+            .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
+            .env("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1))
+            .envs(settings.iter().map(|(key, value)| (key, value)))
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut opened = None;
+        until(&format!("{name}'s window opens"), || {
+            opened = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\{pipe}")).ok();
+            opened.is_some()
+        });
+        Self {
+            name: name.to_owned(),
+            size,
+            pipe: RefCell::new(BufReader::new(opened.unwrap())),
+            process: RefCell::new(process),
+            pictures,
+            taken: Cell::new(0),
+            _data: data,
+        }
+    }
+
+    fn ask(&self, command: &str) -> std::io::Result<Value> {
+        let mut pipe = self.pipe.borrow_mut();
+        pipe.get_mut().write_all(format!("{command}\n").as_bytes())?;
+        let mut line = String::new();
+        pipe.read_line(&mut line)?;
+        Ok(serde_json::from_str(&line)?)
+    }
+
+    /// Has the copy do something, which must work.
+    pub fn tell(&self, command: &str) -> Value {
+        let reply = self.ask(command).unwrap_or_else(|error| panic!("{} is gone: {command}: {error}", self.name));
+        assert_eq!(reply["ok"], true, "{}: {command}: {reply}", self.name);
+        reply
+    }
+
+    fn select(&self, selector: &str) -> Vec<Found> {
+        let reply = self.ask(&format!("find {selector}")).unwrap();
+        let elements = reply["elements"].as_array().cloned().unwrap_or_default();
+        let found = |element: &Value| {
+            let side = |name| element["bounds"][name].as_f64().unwrap();
+            Found {
+                label: element["label"].as_str().unwrap_or_default().to_owned(),
+                left: side("x"),
+                top: side("y"),
+                width: side("width"),
+                height: side("height"),
+            }
+        };
+        elements.iter().map(found).collect()
+    }
+
+    /// What has this id.
+    pub fn part(&self, id: &str) -> Option<Found> {
+        self.select(&format!("id:{id}")).pop()
+    }
+
+    /// Whether something is called exactly this.
+    pub fn shows(&self, label: &str) -> bool {
+        !self.select(&format!("label:{}", Value::from(label))).is_empty()
+    }
+
+    pub fn click(&self, label: &str) {
+        self.tell(&format!("click label:{}", Value::from(label)));
+    }
+
+    /// Clicks what has this id.
+    pub fn press(&self, id: &str) {
+        self.tell(&format!("click id:{id}"));
+    }
+
+    pub fn write(&self, text: &str) {
+        self.tell(&format!("type {text}"));
+    }
+
+    pub fn key(&self, keys: &str) {
+        self.tell(&format!("key {keys}"));
+    }
+
+    pub fn resize(&mut self, size: (u32, u32)) {
+        self.tell(&format!("resize {} {}", size.0, size.1));
+        self.size = size;
+    }
+
+    /// Takes a picture of the window, to be looked at later.
+    pub fn picture(&self, name: &str) -> Shot {
+        self.taken.set(self.taken.get() + 1);
+        let path = self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()));
+        self.tell(&format!("screenshot {}", path.display()));
+        let picture = image::open(&path).unwrap().to_rgb8();
+        Shot { scale: f64::from(picture.width()) / f64::from(self.size.0), picture }
+    }
+
+    /// The first page, where a name is asked for.
+    pub fn go_by(&self, name: &str) {
+        until(&format!("{name} is asked for a name"), || self.shows("Your name"));
+        self.click("Your name");
+        self.write(name);
+        self.key("enter");
+        until(&format!("{name} is home"), || self.shows("Create a server"));
+    }
+
+    /// Makes a server and brings `other` to it.
+    pub fn meet(&self, other: &Desk) {
+        self.click("Create or join");
+        until("they can choose", || self.part("add-create").is_some());
+        self.press("add-create");
+        pause(300);
+        self.write("Friends");
+        self.key("enter");
+        until("there is a server", || self.shows("Voice channel Lounge"));
+        pause(500);
+        self.click("Invite people");
+        until("there is an invite", || self.part("invite-code").is_some());
+        let code = self.part("invite-code").unwrap().label;
+        self.key("escape");
+        other.click("Create or join");
+        until("the other can choose", || other.part("add-join").is_some());
+        other.press("add-join");
+        pause(300);
+        other.write(&code);
+        other.key("enter");
+        until("the other has joined", || other.shows("Voice channel Lounge"));
+        pause(400);
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.ask("quit");
+        let mut process = self.process.borrow_mut();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while process.try_wait().is_ok_and(|ended| ended.is_none()) {
+            if Instant::now() > deadline {
+                println!("{} did not close by itself", self.name);
+                let _ = process.kill();
+                let _ = process.wait();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A picture of a window.
+pub struct Shot {
+    picture: image::RgbImage,
+    scale: f64,
+}
+
+impl Shot {
+    /// The colour at a part of the way across and down something, both from 0 to 1.
+    pub fn at(&self, found: &Found, across: f64, down: f64) -> [u8; 3] {
+        let x = (found.left + found.width * across) * self.scale;
+        let y = (found.top + found.height * down) * self.scale;
+        self.picture.get_pixel(x as u32, y as u32).0
+    }
+}
+
+pub fn alike(one: [u8; 3], other: [u8; 3]) -> bool {
+    one.iter().zip(other).all(|(a, b)| a.abs_diff(b) <= 12)
+}

@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use crate::devices::{Capture, Playback};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
-use crate::{Engine, PeerId, SAMPLE_RATE};
+use crate::{Chime, Engine, PeerId, SAMPLE_RATE, priority};
 
 /// 10 ms at 48 kHz.
 const BLOCK: usize = 480;
@@ -22,6 +22,8 @@ const MIN_BUFFER: usize = 4 * BLOCK;
 const MAX_BUFFER: usize = 12 * BLOCK;
 /// Capture and device delays on top of that, for the echo canceller's first guess.
 const OTHER_DELAY_MS: usize = 20;
+/// A chime that could not be played by now, for want of speakers, is old news.
+const CHIME_KEEPS: Duration = Duration::from_secs(1);
 
 /// Where sound comes from and goes to.
 pub enum Audio {
@@ -49,6 +51,10 @@ struct Control {
     status: Mutex<Status>,
     /// The sound of our shared screen (48 kHz stereo, left and right in turn), while we share with sound.
     sharing: Mutex<Option<Receiver<Vec<f32>>>>,
+    /// Chimes to play, and when each was asked for.
+    chimes: Mutex<Vec<(Instant, Vec<f32>)>>,
+    /// The same for soundboard sounds.
+    board: Mutex<Vec<(Instant, Vec<f32>)>>,
 }
 
 /// Where the sound that goes with screen sharing comes from and goes to.
@@ -90,6 +96,7 @@ impl Session {
             move || match Engine::new(SAMPLE_RATE) {
                 Ok(engine) => {
                     let _ = ready.send(Ok(()));
+                    priority::ahead_of_the_rest();
                     run(engine, audio, &control, &incoming, &outgoing, &screen);
                 }
                 Err(error) => {
@@ -111,6 +118,20 @@ impl Session {
 
     pub fn status(&self) -> Status {
         lock(&self.control.status).clone()
+    }
+
+    /// Plays a chime along with the call, for us alone. `volume` is from 0 to 1.
+    pub fn chime(&self, chime: Chime, volume: f32) {
+        let mut chimes = lock(&self.control.chimes);
+        chimes.retain(|(asked, _)| asked.elapsed() < CHIME_KEEPS);
+        chimes.push((Instant::now(), chime.samples(volume)));
+    }
+
+    /// Plays a soundboard sound (48 kHz stereo) along with the call.
+    pub fn play_board(&self, sound: Vec<f32>) {
+        let mut board = lock(&self.control.board);
+        board.retain(|(asked, _)| asked.elapsed() < CHIME_KEEPS);
+        board.push((Instant::now(), sound));
     }
 
     /// Sends the sound of our shared screen (48 kHz stereo) alongside, until given `None`.
@@ -186,6 +207,18 @@ fn run(
             }
         }
         let mut wanted = io.wanted(&mut engine);
+        if wanted > 0 {
+            for (asked, sound) in std::mem::take(&mut *lock(&control.chimes)) {
+                if asked.elapsed() < CHIME_KEEPS {
+                    engine.play(&sound);
+                }
+            }
+            for (asked, sound) in std::mem::take(&mut *lock(&control.board)) {
+                if asked.elapsed() < CHIME_KEEPS {
+                    engine.play_board(&sound);
+                }
+            }
+        }
         while wanted > 0 {
             if let Err(error) = engine.render(&mut block) {
                 problem = Some(format!("{error:#}"));

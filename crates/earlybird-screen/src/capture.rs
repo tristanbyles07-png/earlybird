@@ -1,5 +1,4 @@
-//! Pictures of a screen or window from Windows Graphics Capture, straight into graphics memory. While it runs,
-//! Windows draws a yellow border around what is being captured.
+//! Pictures of a screen or window from Windows Graphics Capture, straight into graphics memory.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +8,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind,
+    GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -46,8 +46,21 @@ pub struct Captured<'a> {
     pub size: (u32, u32),
 }
 
+/// Asks Windows to leave out the yellow border it draws around what is captured. Windows 10 always draws it, and
+/// others may refuse; the pictures are the same either way.
+fn hide_border(session: &GraphicsCaptureSession) {
+    // Windows may ask the person first, so the answer is not waited for.
+    let session = session.clone();
+    let _ = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless).and_then(|answer| {
+        answer.when(move |_| {
+            let _ = session.SetIsBorderRequired(false);
+        })
+    });
+}
+
 impl Capture {
-    pub fn new(gpu: &Gpu, source: &Source) -> Result<Self> {
+    /// With `quietly`, only if Windows can leave out the border it draws around what is captured.
+    pub fn new(gpu: &Gpu, source: &Source, quietly: bool) -> Result<Self> {
         if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
             bail!("this version of Windows cannot capture the screen (it needs Windows 10, version 1903 or newer)");
         }
@@ -80,6 +93,10 @@ impl Capture {
             flag.store(true, Ordering::Relaxed);
             Ok(())
         }))?;
+        if quietly {
+            session.IsBorderRequired().context("this version of Windows always draws a border")?;
+        }
+        hide_border(&session);
         session.StartCapture().context("Windows would not start capturing")?;
         Ok(Self { device, pool, session, size, arrived, closed, window, newest: None })
     }

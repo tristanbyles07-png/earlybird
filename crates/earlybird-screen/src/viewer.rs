@@ -27,10 +27,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
-use crate::VideoFrame;
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::decoder::{Decoder, Picture};
 use crate::mf::Media;
+use crate::{VideoFrame, sharpness};
 
 const CLASS: PCWSTR = w!("EarlybirdViewer");
 
@@ -208,8 +208,9 @@ fn watch(
             if stats.width > 0 {
                 let rate = crate::rate_text(stats.bitrate);
                 window.set_title(&format!(
-                    "{title} · {}×{} · {} fps · {rate} · H.264",
-                    stats.width, stats.height, stats.fps
+                    "{title} · {} · {} fps · {rate}",
+                    sharpness((stats.width, stats.height)),
+                    stats.fps
                 ));
             }
             measured = (Instant::now(), 0, 0);

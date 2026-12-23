@@ -1,0 +1,112 @@
+//! The friends page, used by two people in two real windows on this computer.
+//!
+//! `cargo test -p earlybird --features driver --test friends -- --ignored --nocapture`
+
+mod desk;
+
+use desk::{Desk, pause, until};
+
+const SIZE: (u32, u32) = (1280, 800);
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn two_people_become_friends() {
+    let ada = Desk::open("friends", "ada", SIZE, &[]);
+    let mut bo = Desk::open("friends", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.picture("start");
+
+    bo.click("Add a friend");
+    until("Bo has a friend code", || bo.part("friend-code").is_some());
+    let code = bo.part("friend-code").unwrap().label;
+    assert!(code.starts_with("Earlybird/@") && code.len() == 20, "{code}");
+    bo.picture("code");
+
+    ada.click("Add a friend");
+    until("Ada can add someone", || ada.part("friend-code").is_some());
+    // The keyboard is in the box already.
+    ada.write("Earlybird/@KJEvSVbhk");
+    ada.key("enter");
+    until("a wrong code is refused", || {
+        ada.part("asked").is_some_and(|said| said.label.contains("nobody has that friend code"))
+    });
+    ada.key("ctrl-a");
+    ada.write(&code);
+    ada.key("tab");
+    ada.write("hi, it is me");
+    ada.key("enter");
+    until("Ada's request is sent", || ada.part("asked").is_some_and(|said| said.label.contains("Bo")));
+    ada.picture("asked");
+    ada.click("Pending");
+    until("Ada waits", || ada.shows("Cancel the request to Bo"));
+    ada.picture("waiting");
+
+    until("Bo is asked", || bo.shows("Conversation Ada") || bo.part("tab-pending").is_some());
+    bo.click("Friends");
+    until("Bo can answer", || bo.shows("Accept Ada") && bo.shows("Ignore Ada"));
+    pause(600);
+    bo.picture("answer");
+    bo.click("Ignore Ada");
+    until("Bo can still change their mind", || !bo.shows("Ignore Ada") && bo.shows("Accept Ada"));
+    bo.click("Accept Ada");
+    until("nobody waits any more", || !bo.shows("Accept Ada"));
+    bo.click("Online");
+    until("Bo has a friend", || bo.shows("Friend Ada"));
+    ada.click("Online");
+    until("Ada has a friend", || ada.shows("Friend Bo"));
+    pause(600);
+    ada.picture("friends");
+
+    // No server is needed to write.
+    ada.click("Friend Bo");
+    pause(400);
+    ada.write("hello Bo");
+    ada.key("enter");
+    until("it reaches Bo", || bo.shows("Conversation Ada"));
+    ada.picture("conversation");
+    ada.click("Notes to self");
+    pause(300);
+    ada.write("buy flour");
+    ada.key("enter");
+    pause(300);
+    assert!(!ada.shows("Conversation Notes to self"), "the notes should be listed once");
+
+    // Small windows have room for everything.
+    bo.resize((900, 560));
+    bo.click("Add friend");
+    pause(400);
+    bo.picture("small");
+    let button = bo.part("tab-add").unwrap();
+    assert!(button.left + button.width <= 900., "the tabs do not fit");
+    bo.resize(SIZE);
+
+    ada.click("Home");
+    ada.click("All");
+    until("Ada finds Bo's profile", || ada.shows("Profile of Bo"));
+    ada.click("Profile of Bo");
+    until("they can be removed", || ada.shows("Remove friend"));
+    ada.picture("profile");
+    ada.click("Remove friend");
+    until("Ada is asked first", || ada.shows("Remove"));
+    ada.key("enter");
+    until("Ada has no friends", || !ada.shows("Friend Bo"));
+    bo.click("All");
+    until("nor has Bo", || !bo.shows("Friend Ada"));
+
+    // People on the same server need no code.
+    ada.meet(&bo);
+    ada.click("Home");
+    ada.click("Add friend");
+    until("Ada is offered Bo", || ada.shows("Add Bo"));
+    pause(300);
+    ada.picture("known");
+    ada.click("Add Bo");
+    until("Ada has asked", || !ada.shows("Add Bo"));
+    bo.click("Home");
+    bo.click("Friends");
+    until("Bo is asked again", || bo.shows("Accept Ada"));
+    bo.click("Accept Ada");
+    ada.click("Online");
+    until("friends once more", || ada.shows("Friend Bo"));
+}

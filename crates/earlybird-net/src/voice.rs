@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use earlybird_core::{EventId, Key, Node, ServerId};
+use earlybird_core::{AssetKind, EventId, Key, Node, PictureId, ServerId};
 use serde::{Deserialize, Serialize};
 
 /// How long after the last word of it someone is taken to still be there.
@@ -44,6 +44,57 @@ pub(crate) enum Datagram {
         number: u32,
         packet: Vec<u8>,
     },
+    /// Someone in the channel plays a soundboard sound, which everyone has already. Sent a few times over, with a number
+    /// of its own to know them by, as datagrams get lost.
+    Sound {
+        channel: [u8; 8],
+        sound: PictureId,
+        number: u32,
+    },
+    /// What its sender wants others to know they are doing. Sent to everyone connected, now and then.
+    Status(Status),
+}
+
+/// What someone says they are doing. It is never stored, and gone soon after they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// In their own words.
+    pub words: String,
+    pub playing: Option<String>,
+    pub listening: Option<String>,
+}
+
+impl Status {
+    /// Longest any part of it may be.
+    const MAX_CHARS: usize = 100;
+
+    /// Cut to length, without anything that cannot be shown.
+    pub(crate) fn tidy(self) -> Self {
+        let tidy = |text: String| -> String {
+            text.chars().filter(|c| !c.is_control()).take(Self::MAX_CHARS).collect::<String>().trim().to_owned()
+        };
+        let some = |text: Option<String>| text.map(tidy).filter(|text| !text.is_empty());
+        Self { words: tidy(self.words), playing: some(self.playing), listening: some(self.listening) }
+    }
+
+    /// The part to show where there is room for one line.
+    pub fn line(&self) -> Option<String> {
+        if !self.words.is_empty() {
+            return Some(self.words.clone());
+        }
+        let playing = self.playing.as_ref().map(|game| format!("Playing {game}"));
+        playing.or_else(|| self.listening.as_ref().map(|song| format!("♪ {song}")))
+    }
+}
+
+/// How long someone's status lasts without hearing it again.
+pub(crate) const STATUS_LIFETIME: Duration = Duration::from_secs(25);
+
+/// Ours, and what others last said of themselves.
+#[derive(Default)]
+pub(crate) struct StatusBoard {
+    pub mine: Status,
+    pub others: BTreeMap<Key, (Status, Instant)>,
 }
 
 /// Where someone is talking, and whether they can be heard or hear.
@@ -85,6 +136,13 @@ pub(crate) struct Presence {
 pub(crate) struct VoiceBoard {
     pub mine: Option<VoiceSpot>,
     pub others: BTreeMap<Key, Presence>,
+    /// The last soundboard sound from each person, and when it came.
+    pub sounds: BTreeMap<Key, (u32, Instant)>,
+}
+
+/// Whether `sound` is on the server's soundboard.
+pub(crate) fn on_board(node: &Node, server: &ServerId, sound: &PictureId) -> bool {
+    node.server(server).is_some_and(|s| s.assets_of(AssetKind::Sound).any(|asset| asset.file == *sound))
 }
 
 /// Whether `key` and we are both members of `server`.

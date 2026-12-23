@@ -1,14 +1,33 @@
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod app;
+mod automod;
+mod channels;
 mod chat;
+mod chimes;
 mod dialogs;
+mod emoji;
+mod events;
+mod extras;
+mod files;
 mod format;
+mod friends;
+mod gallery;
+mod golive;
+mod home;
 mod members;
 mod model;
+mod part;
+mod pictures;
+mod profile;
+mod roles;
 mod screen;
+mod settings;
 mod sidebar;
+mod status;
+mod talks;
 mod theme;
 mod voice;
 
@@ -48,7 +67,7 @@ impl Render for StartError {
             .gap_2()
             .p_6()
             .child(Label::new("Earlybird could not start"))
-            .child(Label::new(self.0.clone()))
+            .child(div().max_w(px(560.)).text_center().child(self.0.clone()))
     }
 }
 
@@ -62,6 +81,7 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(true, cx);
+        cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
             KeyBinding::new("alt-down", NextChannel, None),

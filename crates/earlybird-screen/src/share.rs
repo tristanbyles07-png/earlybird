@@ -1,5 +1,5 @@
-//! The sharing side: a thread that captures a screen or window, fits it into at most 1920×1080, encodes it and hands
-//! the pictures on.
+//! The sharing side: a thread that captures a screen or window, fits it into the size chosen, encodes it and hands the
+//! pictures on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -27,11 +27,64 @@ const AT_LEAST_EVERY: Duration = Duration::from_secs(1);
 const RESIZE_SETTLES: Duration = Duration::from_millis(500);
 const PATTERN_SIZE: (u32, u32) = (1280, 720);
 
+/// How sharp a share is, named as video sites do: by the lines of a wide screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Quality {
+    P720,
+    P1080,
+    P1440,
+}
+
+impl Quality {
+    pub const ALL: [Self; 3] = [Self::P720, Self::P1080, Self::P1440];
+
+    pub fn lines(self) -> u32 {
+        match self {
+            Self::P720 => 720,
+            Self::P1080 => 1080,
+            Self::P1440 => 1440,
+        }
+    }
+
+    /// The most a picture may have on its long side and its short one.
+    fn room(self) -> (u32, u32) {
+        (self.lines() * 16 / 9, self.lines())
+    }
+
+    /// Bits per second that keep it sharp when a lot moves.
+    pub fn bitrate(self, fps: u32) -> u32 {
+        let (calm, fast) = match self {
+            Self::P720 => (3, 5),
+            Self::P1080 => (6, 8),
+            Self::P1440 => (10, 14),
+        };
+        (if fps > 30 { fast } else { calm }) * 1_000_000
+    }
+
+    /// The sharpest that a source of this size can fill.
+    pub fn best_for(size: (u32, u32)) -> Self {
+        let fills = |quality: &Self| {
+            let (long, short) = quality.room();
+            size.0.max(size.1) >= long || size.0.min(size.1) >= short
+        };
+        Self::ALL.into_iter().rev().find(fills).unwrap_or(Self::P720)
+    }
+}
+
+/// What to call pictures of this size, such as "1080p".
+pub fn sharpness(size: (u32, u32)) -> String {
+    let (long, short) = (size.0.max(size.1), size.0.min(size.1));
+    let named = Quality::ALL.into_iter().find(|quality| {
+        let room = quality.room();
+        (long == room.0 && short <= room.1) || (short == room.1 && long <= room.0)
+    });
+    format!("{}p", named.map_or(short, Quality::lines))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShareSettings {
     pub fps: u32,
-    /// Bits per second.
-    pub bitrate: u32,
+    pub quality: Quality,
 }
 
 /// What is being sent, measured over the last second.
@@ -145,7 +198,7 @@ fn run(
     match (|| -> Result<_> {
         let media = Media::start()?;
         let gpu = Gpu::new()?;
-        let input = Input::open(&gpu, &source, settings.fps)?;
+        let input = Input::open(&gpu, &source, settings.fps, false)?;
         let pipeline = Pipeline::new(&gpu, input.size(), settings)?;
         Ok((media, gpu, input, pipeline))
     })() {
@@ -224,7 +277,7 @@ fn share(
         }
 
         // Rebuild the encoder when the shared thing has settled at a different size.
-        if pipeline.output != send_size(pipeline.content) {
+        if pipeline.output != send_size(pipeline.content, settings.quality) {
             let since = *resized_since.get_or_insert(now);
             if now - since >= RESIZE_SETTLES {
                 pipeline.rebuild(gpu, settings)?;
@@ -247,23 +300,25 @@ fn share(
     Ok(())
 }
 
-/// The size to send a source at: at most 1920 on the long side and 1080 on the short one, the same shape, even sides.
-pub fn send_size(source: (u32, u32)) -> (u32, u32) {
+/// The size to send a source at: no larger than the quality allows or than it is, the same shape, even sides.
+fn send_size(source: (u32, u32), quality: Quality) -> (u32, u32) {
     let (width, height) = (f64::from(source.0.max(1)), f64::from(source.1.max(1)));
-    let scale = (1920.0 / width.max(height)).min(1080.0 / width.min(height)).min(1.0);
+    let (long, short) = quality.room();
+    let scale = (f64::from(long) / width.max(height)).min(f64::from(short) / width.min(height)).min(1.0);
     let even = |side: f64| (side * scale).round() as u32 / 2 * 2;
     // Encoders refuse tiny pictures; small windows are padded with black instead.
     (even(width).max(160), even(height).max(96))
 }
 
 /// Where pictures come from.
-enum Input {
+pub(crate) enum Input {
     Live(Capture),
     Pattern { pattern: Box<Pattern>, texture: ID3D11Texture2D, count: u64, due: Instant, interval: Duration },
 }
 
 impl Input {
-    fn open(gpu: &Gpu, source: &Source, fps: u32) -> Result<Self> {
+    /// With `quietly`, only if Windows draws nothing around what is captured.
+    pub fn open(gpu: &Gpu, source: &Source, fps: u32, quietly: bool) -> Result<Self> {
         Ok(match source {
             Source::Pattern => {
                 let (width, height) = PATTERN_SIZE;
@@ -275,7 +330,7 @@ impl Input {
                     interval: Duration::from_secs(1) / fps.max(1),
                 }
             }
-            _ => Input::Live(Capture::new(gpu, source)?),
+            _ => Input::Live(Capture::new(gpu, source, quietly)?),
         })
     }
 
@@ -286,11 +341,11 @@ impl Input {
         }
     }
 
-    fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         matches!(self, Input::Live(capture) if capture.closed())
     }
 
-    fn wait(&mut self, patience: Duration) {
+    pub fn wait(&mut self, patience: Duration) {
         match self {
             Input::Live(capture) => capture.wait(patience),
             Input::Pattern { due, .. } => {
@@ -300,14 +355,14 @@ impl Input {
         }
     }
 
-    fn has_new(&self) -> bool {
+    pub fn has_new(&self) -> bool {
         match self {
             Input::Live(capture) => capture.has_new(),
             Input::Pattern { due, .. } => Instant::now() >= *due,
         }
     }
 
-    fn take<T>(&mut self, gpu: &Gpu, with: impl FnOnce(Captured<'_>) -> Result<T>) -> Result<Option<T>> {
+    pub fn take<T>(&mut self, gpu: &Gpu, with: impl FnOnce(Captured<'_>) -> Result<T>) -> Result<Option<T>> {
         match self {
             Input::Live(capture) => capture.take(with),
             Input::Pattern { pattern, texture, count, due, interval } => {
@@ -346,11 +401,16 @@ struct Pipeline {
 
 impl Pipeline {
     fn new(gpu: &Gpu, content: (u32, u32), settings: ShareSettings) -> Result<Self> {
-        let output = send_size(content);
+        let output = send_size(content, settings.quality);
         let pictures = (0..4).map(|_| gpu.texture(output.0, output.1, DXGI_FORMAT_NV12)).collect::<Result<Vec<_>>>()?;
         let encoder = Encoder::new(
             gpu,
-            EncoderSettings { width: output.0, height: output.1, fps: settings.fps, bitrate: settings.bitrate },
+            EncoderSettings {
+                width: output.0,
+                height: output.1,
+                fps: settings.fps,
+                bitrate: settings.quality.bitrate(settings.fps),
+            },
         )?;
         Ok(Self { content, last: None, converter: None, output, pictures, newest: None, encoder })
     }
@@ -403,15 +463,40 @@ impl Pipeline {
 
 #[cfg(test)]
 mod tests {
-    use super::send_size;
+    use super::Quality::{P720, P1080, P1440};
+    use super::{Quality, send_size, sharpness};
 
     #[test]
-    fn pictures_are_sent_at_up_to_full_hd() {
-        assert_eq!(send_size((1920, 1080)), (1920, 1080));
-        assert_eq!(send_size((2560, 1440)), (1920, 1080));
-        assert_eq!(send_size((3440, 1440)), (1920, 804));
-        assert_eq!(send_size((1080, 1920)), (1080, 1920));
-        assert_eq!(send_size((801, 601)), (800, 600));
-        assert_eq!(send_size((40, 30)), (160, 96));
+    fn pictures_are_as_large_as_was_chosen_at_most() {
+        assert_eq!(send_size((1920, 1080), P1080), (1920, 1080));
+        assert_eq!(send_size((2560, 1440), P1080), (1920, 1080));
+        assert_eq!(send_size((2560, 1440), P1440), (2560, 1440));
+        assert_eq!(send_size((3840, 2160), P1440), (2560, 1440));
+        assert_eq!(send_size((1920, 1080), P720), (1280, 720));
+        // Never larger than it is.
+        assert_eq!(send_size((1920, 1080), P1440), (1920, 1080));
+        assert_eq!(send_size((3440, 1440), P1080), (1920, 804));
+        assert_eq!(send_size((1080, 1920), P1080), (1080, 1920));
+        assert_eq!(send_size((801, 601), P720), (800, 600));
+        assert_eq!(send_size((40, 30), P720), (160, 96));
+    }
+
+    #[test]
+    fn sizes_go_by_their_usual_names() {
+        assert_eq!(sharpness((1920, 1080)), "1080p");
+        assert_eq!(sharpness((1920, 804)), "1080p");
+        assert_eq!(sharpness((1080, 1920)), "1080p");
+        assert_eq!(sharpness((2560, 1440)), "1440p");
+        assert_eq!(sharpness((1280, 720)), "720p");
+        assert_eq!(sharpness((800, 600)), "600p");
+    }
+
+    #[test]
+    fn a_screen_offers_what_it_can_fill() {
+        assert_eq!(Quality::best_for((1920, 1080)), P1080);
+        assert_eq!(Quality::best_for((1920, 1200)), P1080);
+        assert_eq!(Quality::best_for((3440, 1440)), P1440);
+        assert_eq!(Quality::best_for((3840, 2160)), P1440);
+        assert_eq!(Quality::best_for((1366, 768)), P720);
     }
 }

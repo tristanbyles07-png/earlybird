@@ -1,14 +1,19 @@
 //! Voice chat: microphone to Opus packets, and packets back to sound.
 //! Nothing here knows about the network; packets go in and come out.
 
+mod board;
+mod chime;
 mod codec;
 mod devices;
 mod engine;
 mod jitter;
+mod priority;
 mod screen_sound;
 mod session;
 mod synth;
 
+pub use board::{MAX_BOARD_SECONDS, pack_sound, unpack_sound};
+pub use chime::{Chime, play_alone};
 pub use devices::{DeviceInfo, input_devices, output_devices};
 pub use engine::Engine;
 pub use session::{Audio, ScreenLinks, Session, Status};
