@@ -1,0 +1,22 @@
+[package]
+name = "earlybird"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Lets tests click and type inside the app (debug builds only; see GPUI_KIT_DRIVER).
+driver = ["gpui-kit/driver"]
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
+earlybird-net = { version = "0.1.0", path = "../earlybird-net" }
+earlybird-screen = { version = "0.1.0", path = "../earlybird-screen" }
+earlybird-voice = { version = "0.1.0", path = "../earlybird-voice" }
+gpui-kit = "1.1.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

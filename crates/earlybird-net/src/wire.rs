@@ -1,0 +1,75 @@
+//! What travels between two copies, and the invite text people pass around.
+
+use anyhow::{Context, Result, ensure};
+use data_encoding::BASE64URL_NOPAD;
+use earlybird_core::{Invite, Key, ServerId, SignedEvent, VersionVector};
+use iroh::EndpointAddr;
+use iroh::endpoint::{RecvStream, SendStream};
+use serde::{Deserialize, Serialize};
+
+const MAX_FRAME: usize = 8 * 1024 * 1024;
+const INVITE_PREFIX: &str = "earlybird:";
+
+/// "Here is what I have of this server; send me the rest."
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Want {
+    pub server: ServerId,
+    pub have: VersionVector,
+    /// Shown by someone the other side may not know as a member yet.
+    pub invite: Option<Invite>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum Frame {
+    Hello {
+        address: Vec<u8>,
+        wants: Vec<Want>,
+    },
+    Events {
+        server: ServerId,
+        events: Vec<SignedEvent>,
+    },
+    /// How to reach other members.
+    Peers(Vec<(Key, Vec<u8>)>),
+}
+
+pub(crate) async fn write_frame(send: &mut SendStream, frame: &Frame) -> Result<()> {
+    let bytes = postcard::to_stdvec(frame)?;
+    ensure!(bytes.len() <= MAX_FRAME, "too much to send at once");
+    send.write_all(&(bytes.len() as u32).to_le_bytes()).await?;
+    send.write_all(&bytes).await?;
+    Ok(())
+}
+
+pub(crate) async fn read_frame(recv: &mut RecvStream) -> Result<Frame> {
+    let mut length = [0; 4];
+    recv.read_exact(&mut length).await?;
+    let length = u32::from_le_bytes(length) as usize;
+    ensure!(length <= MAX_FRAME, "the other side sent too much at once");
+    let mut bytes = vec![0; length];
+    recv.read_exact(&mut bytes).await?;
+    Ok(postcard::from_bytes(&bytes)?)
+}
+
+/// What one person copies and sends to a friend.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InviteCode {
+    pub invite: Invite,
+    /// Where to find whoever made the invite.
+    pub address: EndpointAddr,
+}
+
+impl InviteCode {
+    pub fn encode(&self) -> Result<String> {
+        Ok(format!("{INVITE_PREFIX}{}", BASE64URL_NOPAD.encode(&postcard::to_stdvec(self)?)))
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        // Chat apps like to wrap long lines.
+        let text: String = text.split_whitespace().collect();
+        let body = text.strip_prefix(INVITE_PREFIX).context("that is not an Earlybird invite")?;
+        let damaged = "the invite is incomplete or damaged";
+        let bytes = BASE64URL_NOPAD.decode(body.as_bytes()).context(damaged)?;
+        postcard::from_bytes(&bytes).context(damaged)
+    }
+}

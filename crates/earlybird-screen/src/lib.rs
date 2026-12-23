@@ -1,0 +1,30 @@
+//! Screen sharing: capturing a screen or window, encoding it with Windows' H.264 encoder (on the graphics card when it
+//! can), and showing someone else's stream in its own window.
+
+mod capture;
+mod d3d;
+mod decoder;
+mod encoder;
+mod mf;
+mod pattern;
+mod share;
+mod sound;
+mod sources;
+mod viewer;
+
+#[cfg(test)]
+mod tests;
+
+pub use earlybird_core::VideoFrame;
+pub use share::{Share, ShareSettings, ShareStats, send_size};
+pub use sources::{Source, sources};
+pub use viewer::{Viewer, ViewerStats};
+
+/// A bitrate for people: "6.1 Mbit/s", or "40 kbit/s" when small, as for a still picture.
+pub fn rate_text(bits_per_second: u64) -> String {
+    if bits_per_second < 1_000_000 {
+        format!("{} kbit/s", bits_per_second / 1000)
+    } else {
+        format!("{:.1} Mbit/s", bits_per_second as f64 / 1e6)
+    }
+}

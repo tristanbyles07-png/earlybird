@@ -1,0 +1,99 @@
+// No console window behind the app in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod chat;
+mod dialogs;
+mod format;
+mod members;
+mod model;
+mod screen;
+mod sidebar;
+mod theme;
+mod voice;
+
+use std::path::PathBuf;
+
+use earlybird_net::{Client, Reach};
+use gpui_kit::component::TitleBar;
+use gpui_kit::component::label::Label;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+actions!(
+    earlybird,
+    [QuickSwitch, NextChannel, PreviousChannel, ToggleMembers, OpenSettings, ToggleMute, ToggleDeafen, ToggleShare]
+);
+
+/// Where this copy keeps its identity and messages.
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("EARLYBIRD_DATA_DIR") {
+        return dir.into();
+    }
+    let base = std::env::var_os("APPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from);
+    base.join("Earlybird")
+}
+
+/// Shown when the app cannot start, such as when it is already open.
+struct StartError(SharedString);
+
+impl Render for StartError {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_6()
+            .child(Label::new("Earlybird could not start"))
+            .child(Label::new(self.0.clone()))
+    }
+}
+
+fn main() {
+    let dir = data_dir();
+    let reach = match std::env::var_os("EARLYBIRD_LOCAL_ONLY") {
+        Some(_) => Reach::ThisComputer,
+        None => Reach::Internet,
+    };
+    let client = Client::start(&dir, reach);
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+        gpui_kit::init(cx);
+        theme::apply(true, cx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-k", QuickSwitch, None),
+            KeyBinding::new("alt-down", NextChannel, None),
+            KeyBinding::new("alt-up", PreviousChannel, None),
+            KeyBinding::new("ctrl-u", ToggleMembers, None),
+            KeyBinding::new("ctrl-,", OpenSettings, None),
+            KeyBinding::new("ctrl-shift-m", ToggleMute, None),
+            KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
+            KeyBinding::new("ctrl-shift-s", ToggleShare, None),
+        ]);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
+            window_min_size: Some(size(px(900.), px(560.))),
+            titlebar: Some(TitlebarOptions { title: Some("Earlybird".into()), ..TitleBar::title_bar_options() }),
+            ..TitleBar::window_options()
+        };
+        match client {
+            Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| app::Earlybird::new(client, dir, reach, window, cx))
+            })
+            .detach_and_log_err(cx),
+            Err(error) => {
+                gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| StartError(format!("{error:#}").into())))
+                    .detach_and_log_err(cx)
+            }
+        }
+        cx.activate(true);
+    });
+}
