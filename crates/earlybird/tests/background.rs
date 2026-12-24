@@ -1,0 +1,182 @@
+//! Going on without a window: closing it, what is said meanwhile, and coming back. The icon by the clock and Windows'
+//! notifications are left out: a copy under test writes to its log what it would have shown.
+
+mod desk;
+
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use desk::{Desk, pause, until};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_CLOSE, WM_COMMAND,
+};
+use windows::core::w;
+
+const SIZE: (u32, u32) = (1100, 760);
+/// What can be chosen from the icon.
+const QUIT: usize = 2;
+
+/// As the cross in the corner does.
+fn close(desk: &Desk) {
+    unsafe { PostMessageW(Some(desk.window("Earlybird")), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+}
+
+/// Whether someone is listed in a call. They start and stop speaking all the time.
+fn lists(desk: &Desk, label: &str) -> bool {
+    desk.shows(label) || desk.shows(&format!("{label}, speaking"))
+}
+
+fn is_hidden(desk: &Desk) -> bool {
+    desk.windows_called(|called| called == "Earlybird").is_empty()
+}
+
+/// Says something to what is behind the icon of this copy, and of no other.
+fn by_the_clock(desk: &Desk, message: u32, word: usize) {
+    let mut found: Option<HWND> = None;
+    loop {
+        found = Some(unsafe { FindWindowExW(None, found, w!("EarlybirdBackground"), None) }.unwrap());
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(found.unwrap(), Some(&mut owner)) };
+        if owner == desk.process_id() {
+            return unsafe { PostMessageW(found, message, WPARAM(word), LPARAM(0)) }.unwrap();
+        }
+    }
+}
+
+/// Clicks the newest notification.
+fn click_notice(desk: &Desk) {
+    by_the_clock(desk, WM_APP + 3, 0);
+}
+
+/// Starts the program once more, with what `desk` keeps.
+fn start_again(data: &Path, word: Option<&str>) -> std::process::Child {
+    let mut again = Command::new(env!("CARGO_BIN_EXE_earlybird"));
+    again.env("EARLYBIRD_DATA_DIR", data).env("EARLYBIRD_LOCAL_ONLY", "1").args(word).spawn().unwrap()
+}
+
+fn keep_running(desk: &Desk) {
+    desk.key("ctrl-,");
+    until("there are settings", || desk.shows("While you are away"));
+    desk.click("While you are away");
+    until("it can be chosen", || desk.shows("Keep running when the window is closed"));
+    pause(300);
+    desk.picture("settings");
+    desk.press("keep-running");
+    until("there is a crow by the clock", || desk.said("tray: Earlybird"));
+    desk.key("escape");
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn it_goes_on_without_a_window() {
+    let bo = Desk::open("background", "bo", SIZE, &[]);
+    bo.go_by("Bo");
+    let ada = Desk::open("background", "ada", SIZE, &[]);
+    ada.go_by("Ada");
+    ada.meet(&bo);
+    keep_running(&ada);
+
+    // The first time, it says what closing does.
+    close(&ada);
+    until("it explains", || ada.part("keep-running").is_some() && ada.part("quit-instead").is_some());
+    pause(300);
+    ada.picture("explained");
+    assert!(!is_hidden(&ada));
+    ada.press("keep-running");
+    until("the window has gone", || is_hidden(&ada));
+    assert!(!ada.ended());
+
+    // Bo writes. Nobody has read it, and nothing is drawn.
+    pause(500);
+    let drawn = ada.drawn().len();
+    bo.go_to("Friends");
+    bo.click("Message #general");
+    bo.write("are you there?");
+    bo.key("enter");
+    until("Ada is told", || ada.said("notice: Bo in #general, Friends | are you there?"));
+    until("the crow shows it", || ada.said("tray: Earlybird: 1 new"));
+    pause(500);
+    assert_eq!(ada.drawn().len(), drawn, "it draws what nobody sees");
+
+    // Bo calls.
+    bo.click("Voice channel Lounge");
+    until("Ada hears of the call", || ada.said("notice: Bo is in Lounge | There is a call on Friends."));
+
+    // A click on it leads there.
+    click_notice(&ada);
+    until("the window is back", || !is_hidden(&ada));
+    until("with what was said", || ada.shows("Bo: are you there?"));
+
+    // In a call, closing ends it.
+    ada.click("Voice channel Lounge");
+    until("they talk", || lists(&bo, "Ada in voice"));
+    close(&ada);
+    until("it is only hidden", || is_hidden(&ada));
+    until("Ada has left the call", || !lists(&bo, "Ada in voice"));
+    ada_comes_back(&ada);
+
+    // Quitting ends it, and Bo hears that at once.
+    close(&ada);
+    until("it is hidden again", || is_hidden(&ada));
+    by_the_clock(&ada, WM_COMMAND, QUIT);
+    until("the program ends", || ada.ended());
+    let start = Instant::now();
+    until("Bo sees her leave", || bo.sees_away("Ada", "Bo"));
+    assert!(start.elapsed() < Duration::from_secs(2), "she left without a word");
+}
+
+fn ada_comes_back(ada: &Desk) {
+    by_the_clock(ada, WM_APP, 0);
+    until("it comes forward", || !is_hidden(ada));
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_second_start_brings_the_first_forward() {
+    let ada = Desk::open("background", "cy", SIZE, &[]);
+    ada.go_by("Cy");
+    keep_running(&ada);
+    close(&ada);
+    until("it explains", || ada.part("keep-running").is_some());
+    ada.press("keep-running");
+    until("the window has gone", || is_hidden(&ada));
+
+    // Windows starting it changes nothing.
+    assert!(start_again(ada.data(), Some("--hidden")).wait().unwrap().success());
+    pause(500);
+    assert!(is_hidden(&ada));
+    assert!(start_again(ada.data(), None).wait().unwrap().success());
+    until("the first comes forward", || !is_hidden(&ada));
+
+    // Started by Windows, there is no window until it is asked for.
+    by_the_clock(&ada, WM_COMMAND, QUIT);
+    until("it ends", || ada.ended());
+    let ada = Desk::open_hidden(ada.close(), "background", "cy-hidden", SIZE);
+    until("there is a crow", || ada.said("tray: Earlybird"));
+    pause(1500);
+    assert!(is_hidden(&ada));
+    ada_comes_back(&ada);
+    until("Cy is still Cy", || ada.shows("Create a server"));
+    ada.picture("from-hidden");
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn it_can_quit_instead() {
+    let ada = Desk::open("background", "di", SIZE, &[("EARLYBIRD_TEST_HELD_BACK", "yes".into())]);
+    ada.go_by("Di");
+    keep_running(&ada);
+    close(&ada);
+    until("it explains", || ada.part("quit-instead").is_some());
+    // It is gone before it can say that it was clicked.
+    ada.try_press("quit-instead");
+    until("it ends", || ada.ended());
+    // And from now on, closing does that.
+    let ada = Desk::open_with(ada.close(), "background", "di-again", SIZE, &[]);
+    until("Di is still Di", || ada.shows("Create a server"));
+    pause(500);
+    close(&ada);
+    until("it ends at once", || ada.ended());
+}

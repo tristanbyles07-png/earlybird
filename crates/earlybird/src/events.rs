@@ -15,6 +15,7 @@ use crate::app::Earlybird;
 use crate::design::{heading, is_skies, style};
 use crate::format::{day_label, local, time};
 use crate::model::Who;
+use crate::notices::{Notice, Target};
 use crate::pages::{self, Page, Place, head, note, part};
 use crate::skies::sky::{self, Scenery};
 use crate::skies::wire::{Seat, Wire, wire};
@@ -504,7 +505,7 @@ impl Earlybird {
     pub fn announce_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = now_ms();
         let before = std::mem::replace(&mut self.looked_at_events, now);
-        let found: Vec<(ServerId, String)> = {
+        let found: Vec<(ServerId, String, String)> = {
             let node = self.client.node();
             let me = node.me();
             let servers = node.my_servers();
@@ -514,16 +515,19 @@ impl Earlybird {
                 .filter(|(_, _, one)| one.going.contains(&me))
                 .filter_map(|(id, state, one)| {
                     let word = due(one.plan.starts, before, now)?;
-                    Some((id, format!("{} {word}, at {} ({})", one.plan.name, time(one.plan.starts), state.name)))
+                    let title = format!("{} {word}", one.plan.name);
+                    Some((id, title, format!("at {} ({})", time(one.plan.starts), state.name)))
                 })
                 .collect()
         };
-        for (server, message) in found {
+        for (server, title, when) in found {
             let app = cx.entity();
-            let note = Notification::info(message).autohide(false).on_click(move |_, window, cx| {
+            let note = Notification::info(format!("{title}, {when}")).autohide(false).on_click(move |_, window, cx| {
                 app.update(cx, |app, cx| app.open_page(Place::Server(server, Page::Events), window, cx));
             });
             window.push_notification(note, cx);
+            let tag = format!("event-{title}");
+            self.tell_if_away(Notice { tag, title, body: when, target: Target::Events(server) }, cx);
         }
     }
 }

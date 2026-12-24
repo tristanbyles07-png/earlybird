@@ -93,8 +93,30 @@ impl Desk {
         Self::start(program, Rc::new(TempDir::new().unwrap()), test, name, size, settings)
     }
 
+    /// The same as `open_with`, but as Windows starts it when someone signs in.
+    pub fn open_hidden(data: Rc<TempDir>, test: &str, name: &str, size: (u32, u32)) -> Self {
+        Self::start_with(Path::new(env!("CARGO_BIN_EXE_earlybird")), &["--hidden"], data, test, name, size, &[])
+    }
+
+    /// Where it keeps its things.
+    pub fn data(&self) -> &Path {
+        self.data.path()
+    }
+
     fn start(
         program: &Path,
+        data: Rc<TempDir>,
+        test: &str,
+        name: &str,
+        size: (u32, u32),
+        settings: &[(&str, String)],
+    ) -> Self {
+        Self::start_with(program, &[], data, test, name, size, settings)
+    }
+
+    fn start_with(
+        program: &Path,
+        words: &[&str],
         data: Rc<TempDir>,
         test: &str,
         name: &str,
@@ -107,6 +129,7 @@ impl Desk {
         let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
         let fixed = (size != (0, 0)).then(|| ("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1)));
         let process = Command::new(program)
+            .args(words)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
@@ -233,6 +256,11 @@ impl Desk {
     /// Clicks what has this id.
     pub fn press(&self, id: &str) {
         self.tell(&format!("click id:{id}"));
+    }
+
+    /// The same, for what closes the copy.
+    pub fn try_press(&self, id: &str) {
+        let _ = self.ask(&format!("click id:{id}"));
     }
 
     pub fn write(&self, text: &str) {

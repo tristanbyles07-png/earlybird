@@ -25,9 +25,16 @@ they change to this one too.
   start. Settings, under Voice and screen, has the lighter kind from before, and none at all
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
+- Closing the window leaves Earlybird running by the clock, as a small crow with a red dot when something is new. Click it to
+  come back, right-click it to quit. A call ends when you close the window. The first time, it asks whether you want this
+- Windows notifications while you are not in Earlybird: messages, a call that starts, friend requests, and events you said
+  you would come to. A click leads there. Choose which ones, and whether they show what was written
+- It can start with Windows, out of sight, once it is installed. That is off until you turn it on
+- All of this is in Settings, under While you are away
 
 ### Better
 
+- Opening Earlybird while it already runs brings its window forward, instead of saying that it cannot start
 - Your name, photo, status and friend code are on one page, instead of in pop-ups
 - AutoMod is called the message filter now, and says what it does
 - A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for

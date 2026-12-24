@@ -44,6 +44,10 @@ does not.
   the pictures you have. Anyone who copies your data folder can read them. Private
   messages are stored locked, and need your identity key to open. So is what you
   have half written, wherever that was.
+- **Windows notifications** show what was written, also in private conversations.
+  Windows keeps them in a list of its own, on this PC, until you have read the
+  message or quit Earlybird. In Settings, under While you are away, you can leave
+  the words out or turn notifications for messages off.
 - **Who sees what:** to find each other, apps use public relays and address
   lookup run by the makers of [iroh](https://www.iroh.computer). They can see who
   connects to whom and when, not what is said. People you connect to can see your

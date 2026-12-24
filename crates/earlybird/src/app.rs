@@ -21,6 +21,7 @@ use crate::format::hex;
 use crate::gallery::Gallery;
 use crate::memory::last_channel;
 use crate::model::{self, Row};
+use crate::notices::Noticed;
 use crate::pages::{Inside, Open, Place};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
@@ -121,6 +122,11 @@ pub struct Earlybird {
     /// Newer versions, and looking for them.
     pub updates: Entity<Updates>,
     watching: Task<()>,
+    /// Whether the window is out of sight, with Earlybird going on by the clock.
+    pub hidden: bool,
+    /// What is asked for there, or by a click on a notification.
+    pub outside_asks: Task<()>,
+    pub noticed: Noticed,
     /// When we last looked at what is about to start.
     pub looked_at_events: u64,
     /// Downloads under way when we last looked.
@@ -146,8 +152,17 @@ pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
 }
 
 impl Earlybird {
-    pub fn new(client: Client, data_dir: PathBuf, reach: Reach, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        client: Client,
+        data_dir: PathBuf,
+        reach: Reach,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self::empty(Rc::new(client), data_dir, reach, None, window, cx);
+        this.hidden = hidden;
+        this.settle_by_the_clock(window, cx);
         this.dress(window, cx);
         let follow = cx.observe_window_appearance(window, |this, window, cx| this.dress(window, cx));
         this.subscriptions.push(follow);
@@ -289,6 +304,9 @@ impl Earlybird {
             clockwork: Task::ready(()),
             updates: cx.new(|_| Updates::new(reach)),
             watching: Task::ready(()),
+            hidden: false,
+            outside_asks: Task::ready(()),
+            noticed: Noticed::default(),
             looked_at_events: now_ms(),
             arriving: BTreeSet::new(),
         }
@@ -465,6 +483,7 @@ impl Earlybird {
             app.always_move = always_move;
             app.refresh(window, cx);
         });
+        self.notice_news(cx);
         cx.notify();
     }
 
@@ -503,7 +522,8 @@ impl Earlybird {
     /// Whether there was anything new.
     fn mark_read(&self, window: &Window) -> bool {
         let Some((server, channel)) = self.server.zip(self.reading()) else { return false };
-        if !window.is_window_active() {
+        // Windows does not always tell a window that was hidden that it has lost the keyboard.
+        if self.hidden || !window.is_window_active() {
             return false;
         }
         let node = self.client.node();

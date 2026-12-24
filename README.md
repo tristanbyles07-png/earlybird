@@ -136,7 +136,6 @@ Ideas, not promises. [Say which one you want](https://github.com/tristanbyles07-
 - **In calls:** cameras, push-to-talk, and passing a stream on so that more people can watch
 - **Files:** friends who already have a file help to pass it on
 - **Add-ons:** small extras anyone can write and share, each allowed only what you agree to
-- **On the desktop:** Windows notifications, and staying in the tray
 - **Trust:** updates signed with a key kept off GitHub, and an independent security review
 
 The [roadmap](ROADMAP.md) has what is done and what was left out on purpose.

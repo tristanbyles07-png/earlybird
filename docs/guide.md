@@ -9,6 +9,7 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 - [Sharing files](#sharing-files)
 - [Voice](#voice)
 - [Screen sharing](#screen-sharing)
+- [While you are away](#while-you-are-away)
 - [Back up your identity](#back-up-your-identity-or-move-to-another-pc)
 - [Updates](#updates)
 - [Shortcuts](#shortcuts)
@@ -157,6 +158,27 @@ Sharing has been tried between copies on one computer with a made-up picture.
 Capturing a window, and capturing one program's sound, have been tested.
 Capturing a whole screen and its sound has not, and no real screen has crossed
 between two computers yet.
+
+## While you are away
+
+Closing the window does not end Earlybird. It waits by the clock as a small crow, so
+messages and files still reach you. Windows may keep the crow behind the little arrow
+there. Drag it out to always see it.
+
+- **Click the crow** to open the window again. Opening Earlybird from its icon does the same.
+- **Right-click it** to quit.
+- A **red dot** means there is something to read.
+- A **call ends** when you close the window, and so does your stream. To stay in a call,
+  minimise the window instead.
+
+While you are not in Earlybird, Windows tells you about messages, someone starting a call,
+friend requests, and events you said you would come to. Click one to go there. They make
+no sound, and those about messages go away once you have read them. If you never see any, they may
+be turned off in Windows. The settings page below says so.
+
+**Settings, under While you are away**, has all of it: which messages you hear about, whether
+what was written is shown, and whether closing the window quits instead. Once Earlybird is
+installed it can also start with Windows, out of sight.
 
 ## Back up your identity, or move to another PC
 

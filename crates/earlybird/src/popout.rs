@@ -31,7 +31,7 @@ pub struct Main {
 pub struct Outside {
     place: (ServerId, EventId),
     app: WeakEntity<Earlybird>,
-    window: AnyWindowHandle,
+    pub window: AnyWindowHandle,
 }
 
 /// What a conversation is called: a channel, or the people in it.
