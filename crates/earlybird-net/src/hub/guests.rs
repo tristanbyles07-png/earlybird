@@ -16,7 +16,7 @@ const PATIENCE: Duration = Duration::from_secs(40);
 
 impl Hub {
     /// Makes an invitation to the channel we are in.
-    pub(super) async fn invite_guest(&self) -> Result<String> {
+    pub(super) async fn invite_guest(self: Arc<Self>) -> Result<String> {
         let spot = lock(&self.shared.voice).mine.context("join a voice channel first")?;
         let name = {
             let node = lock(&self.shared.node);

@@ -25,7 +25,7 @@ fn a_theme_is_made_and_sent_to_a_friend() {
     let ada = Desk::open("looks", "ada", SIZE, &[to_folder]);
     ada.go_by("Ada");
     let page = |desk: &Desk, name: &str| {
-        let whole = desk::Found { label: String::new(), left: 0., top: 0., width: 1200., height: 780. };
+        let whole = desk::Found { width: 1200., height: 780., ..Default::default() };
         // Beside the pictures in the middle of the home page.
         desk.picture(name).at(&whole, 0.95, 0.9)
     };

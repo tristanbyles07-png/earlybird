@@ -22,6 +22,7 @@ mod home;
 mod install;
 mod looks;
 mod members;
+mod memory;
 mod model;
 mod part;
 mod pictures;
@@ -129,9 +130,12 @@ fn main() {
             }
         })
         .detach();
+        let (display_id, window_bounds) =
+            memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
-            window_min_size: Some(size(px(900.), px(560.))),
+            display_id,
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(memory::SMALLEST),
             titlebar: Some(TitlebarOptions { title: Some("Earlybird".into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };

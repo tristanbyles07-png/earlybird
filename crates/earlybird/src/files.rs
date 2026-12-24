@@ -197,6 +197,7 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
     let icon = if what.folder { IconName::Folder } else { IconName::File };
     div()
         .id(SharedString::from(hex(&id[..8])))
+        .role(Role::Article)
         .aria_label(format!("{}: {about}", what.name))
         .test_support()
         .my_1()
@@ -454,6 +455,7 @@ struct Offer {
     who: SharedString,
     listing: StopListing,
     found: Option<Result<Gathered>>,
+    focus: FocusHandle,
     _work: Task<()>,
 }
 
@@ -500,9 +502,60 @@ pub fn offer(app: &mut Earlybird, paths: Vec<PathBuf>, window: &mut Window, cx: 
                 cx.notify();
             });
         });
-        Offer { app, place, channel, who: who.into(), listing: StopListing(listing), found: None, _work: work }
+        let (who, listing, focus) = (who.into(), StopListing(listing), cx.focus_handle());
+        Offer { app, place, channel, who, listing, found: None, focus, _work: work }
     });
-    window.open_dialog(cx, move |dialog, _, _| dialog.title("Share").w(px(460.)).child(offer.clone()));
+    // The keyboard comes along once the pop-up is open, so that Enter shares it.
+    let focus = offer.read(cx).focus.clone();
+    window.defer(cx, move |window, cx| focus.focus(window, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        let on_enter = offer.clone();
+        dialog.title("Share").w(px(460.)).child(offer.clone()).on_ok(move |_, window, cx| {
+            on_enter.update(cx, |offer, cx| offer.share(window, cx));
+            false
+        })
+    });
+}
+
+/// After a key was pressed, gpui takes nothing to be under the pointer until the mouse moves. It does not count files held
+/// over the window as that, so they could not be dropped after writing. This moves the mouse to where they are.
+pub fn notice_files_held() -> impl IntoElement {
+    let listen = |_, (), window: &mut Window, _: &mut App| {
+        window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && window.last_input_was_keyboard() && cx.has_active_drag() {
+                let event = event.clone();
+                window.defer(cx, |window, cx| {
+                    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                });
+            }
+        });
+    };
+    canvas(|_, _, _| (), listen).absolute().size_0()
+}
+
+/// Tests have no hand to drag something over the window with, so two keys stand in: F9 holds what they share above the
+/// pointer, and F10 lets go of it there.
+#[cfg(feature = "driver")]
+pub fn stand_in_for_a_hand(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let let_go = match event.keystroke.key.as_str() {
+        "f9" => false,
+        "f10" => true,
+        _ => return,
+    };
+    window.defer(cx, move |window, cx| {
+        let position = window.mouse_position();
+        if let_go {
+            // Windows says once more where it is before it is dropped.
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending { position }), cx);
+            window.defer(cx, move |window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+            });
+        } else {
+            let dragged = std::env::var_os("EARLYBIRD_TEST_SHARE").map(PathBuf::from);
+            let paths = ExternalPaths(dragged.into_iter().collect());
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
+        }
+    });
 }
 
 impl Offer {
@@ -587,7 +640,7 @@ impl Render for Offer {
             }
         };
         let ready = matches!(self.found, Some(Ok(_)));
-        div().flex().flex_col().gap_4().child(body).child(
+        div().track_focus(&self.focus).flex().flex_col().gap_4().child(body).child(
             div()
                 .flex()
                 .justify_end()

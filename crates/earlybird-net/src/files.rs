@@ -3,7 +3,7 @@
 //! stopped, after a pause, a lost connection or a restart, and is not held up by many small files.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,13 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use earlybird_core::share::{Contents, Entry, MAX_CONTENTS_BYTES, PART, from_ms, open_shared, place};
+use earlybird_core::share::{
+    Contents, Entry, MAX_CONTENTS_BYTES, PART, from_ms, is_still, open_part, open_shared, place,
+};
 use earlybird_core::{Key, PictureId, ShareId, Shared};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedMutexGuard, mpsc};
 use tokio::task::{AbortHandle, spawn_blocking};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use crate::lock;
 
@@ -26,9 +28,9 @@ pub(crate) const FILES: PictureId = *b"earlybird/files/1...............";
 /// How long the other side may take to look up a share.
 const ANSWER: Duration = Duration::from_secs(30);
 const CHUNK: usize = 256 * 1024;
-/// The same, during a call.
-const PIECE: usize = 16 * 1024;
-/// Instead of the size of a chunk: this file is not there any more, or not as it was.
+/// Instead of the size of a chunk: that was all of it.
+const WHOLE: u32 = 0;
+/// The same: this file is not there any more, or not as it was.
 const MISSED: u32 = u32::MAX;
 /// Files asked for ahead of their arrival, so that small ones do not each take a trip there and back.
 const AHEAD: usize = 512;
@@ -159,6 +161,11 @@ impl Board {
             fetch.counted = done;
             fetch.speed = if fetch.speed == 0.0 { new } else { fetch.speed * 0.7 + new * 0.3 };
         }
+        self.busy()
+    }
+
+    /// Whether something is on its way, here or to someone else.
+    pub fn busy(&self) -> bool {
         !self.sending.is_empty() || self.fetches.values().any(|fetch| fetch.run.is_some())
     }
 
@@ -282,7 +289,7 @@ pub(crate) async fn fetch(
             let mut at = offset;
             let whole = loop {
                 match read_u32(&mut recv).await? {
-                    0 => break at == *bytes,
+                    WHOLE => break at == *bytes,
                     MISSED => break false,
                     size => {
                         at += u64::from(size);
@@ -383,15 +390,10 @@ fn write_to_disk(
     while let Some(write) = writes.blocking_recv() {
         match write {
             Order::Open { index, offset } => {
-                let Entry::File { path, .. } = &contents.entries[index] else { bail!("not a file") };
+                let Entry::File { path, bytes, .. } = &contents.entries[index] else { bail!("not a file") };
                 let part = part_of(&Job::place_of(what, into, path));
-                let start = || {
-                    let mut file = OpenOptions::new().create(true).truncate(false).write(true).open(&part)?;
-                    file.set_len(offset)?;
-                    file.seek(SeekFrom::End(0))?;
-                    std::io::Result::Ok(file)
-                };
-                let file = start().with_context(|| format!("cannot write {}", part.display()))?;
+                let file =
+                    open_part(&part, offset, *bytes).with_context(|| format!("cannot write {}", part.display()))?;
                 open = Some((file, index, offset));
             }
             Order::Data(data) => {
@@ -453,60 +455,14 @@ pub(crate) fn clear_parts(what: &Shared, into: &Path) {
     }
 }
 
-/// How fast to send, while a call is going on at either end: as fast as the way there takes without queueing up, which
-/// is what would make the call lag.
-struct Pace {
-    /// Bytes a second.
-    rate: f64,
-    /// The shortest trip there and back, without a queue: over the last while, and the one that is being measured.
-    best: Duration,
-    next_best: Duration,
-    since: Instant,
-}
-
-const SLOWEST: f64 = 64.0 * 1024.0;
-const QUEUEING: Duration = Duration::from_millis(30);
-
-impl Pace {
-    fn new(trip: Duration) -> Self {
-        Self { rate: 1024.0 * 1024.0, best: trip, next_best: trip, since: Instant::now() }
-    }
-
-    /// How long to wait after sending this much, given how long a trip takes now.
-    fn after(&mut self, bytes: usize, trip: Duration) -> Duration {
-        self.next_best = self.next_best.min(trip);
-        if self.since.elapsed() > Duration::from_secs(30) {
-            // The way there may have changed.
-            (self.best, self.next_best, self.since) = (self.next_best, trip, Instant::now());
-        }
-        self.best = self.best.min(trip);
-        let part = bytes as f64 / self.rate;
-        if trip > self.best + QUEUEING {
-            // Halved in a quarter of a second.
-            self.rate = (self.rate * (-2.8 * part).exp()).max(SLOWEST);
-        } else {
-            // Doubled in two.
-            self.rate *= (0.35 * part).exp();
-        }
-        Duration::from_secs_f64((bytes as f64 / self.rate).min(5.0))
-    }
-}
-
-/// How long a trip there and back takes now.
-fn trip(connection: &Connection) -> Duration {
-    connection.paths().iter().find(|path| path.is_selected()).map_or(Duration::ZERO, |path| path.rtt())
-}
-
 /// Hands out a share, for as long as `root` says where it is: only while they may have it.
 pub(crate) async fn serve(
-    connection: &Connection,
     mut send: SendStream,
     recv: &mut RecvStream,
     root: impl Fn() -> Option<PathBuf>,
     list: impl FnOnce() -> Result<Vec<u8>>,
-    in_call: impl Fn() -> bool,
 ) -> Result<()> {
-    // Messages, pictures of people and screens go first.
+    // Calls, messages, pictures of people and screens go first.
     send.set_priority(-2)?;
     let mut wants_list = [0];
     timeout(ANSWER, recv.read_exact(&mut wants_list)).await.context("no question")??;
@@ -520,11 +476,10 @@ pub(crate) async fn serve(
             return Ok(());
         }
     };
-    let mut pace = Pace::new(trip(connection));
     send.write_all(&[1]).await?;
     if wants_list == [1] {
         send.write_all(&(bytes.len() as u32).to_le_bytes()).await?;
-        write_paced(connection, &mut send, &bytes, &mut pace, &in_call).await?;
+        send.write_all(&bytes).await?;
     }
     let contents = spawn_blocking(move || Contents::read_own(&bytes)).await??;
     let mut asked = Instant::now();
@@ -560,16 +515,18 @@ pub(crate) async fn serve(
                     break;
                 }
             };
-            // Zero, at the end, says so.
-            send.write_all(&(data.len() as u32).to_le_bytes()).await?;
             if data.is_empty() {
+                // It is no good if someone wrote to it meanwhile.
+                let good = file.metadata().is_ok_and(|now| is_still(&now, total, changed));
+                send.write_all(&if good { WHOLE } else { MISSED }.to_le_bytes()).await?;
                 break;
             }
+            send.write_all(&(data.len() as u32).to_le_bytes()).await?;
             offset += data.len() as u64;
             let left = total - offset;
             // The next while this one is on its way.
             reading = spawn_blocking(move || read_some(file, left));
-            write_paced(connection, &mut send, &data, &mut pace, &in_call).await?;
+            send.write_all(&data).await?;
             if asked.elapsed() > Duration::from_secs(1) {
                 asked = Instant::now();
                 at = root().context("no longer shared")?;
@@ -582,54 +539,9 @@ pub(crate) async fn serve(
     Ok(())
 }
 
-/// Sends at full speed, or in small pieces at the pace a call allows.
-async fn write_paced(
-    connection: &Connection,
-    send: &mut SendStream,
-    data: &[u8],
-    pace: &mut Pace,
-    in_call: impl Fn() -> bool,
-) -> Result<()> {
-    if !in_call() {
-        send.write_all(data).await?;
-        return Ok(());
-    }
-    for piece in data.chunks(PIECE) {
-        send.write_all(piece).await?;
-        sleep(pace.after(piece.len(), trip(connection))).await;
-    }
-    Ok(())
-}
-
 /// The next chunk of a file with this much left, which is empty only at its end.
 fn read_some(mut file: File, left: u64) -> Result<(File, Vec<u8>)> {
     let mut data = vec![0; left.min(CHUNK as u64) as usize];
     file.read_exact(&mut data)?;
     Ok((file, data))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sending_makes_way_for_a_call() {
-        let ms = Duration::from_millis;
-        // A line that takes 1 MB a second, with 20 ms there and back when nothing queues.
-        let (line, mut queued) = (1_000_000.0, 0.0);
-        let mut pace = Pace::new(ms(20));
-        let (mut sent, mut time, mut worst) = (0.0, 0.0, 0.0f64);
-        while time < 60.0 {
-            let trip = ms(20) + Duration::from_secs_f64(queued / line);
-            let wait = pace.after(PIECE, trip).as_secs_f64();
-            queued = f64::max(queued + PIECE as f64 - wait * line, 0.0);
-            (sent, time) = (sent + PIECE as f64, time + wait);
-            if time > 5.0 {
-                worst = worst.max(queued / line);
-            }
-        }
-        let used = sent / time / line;
-        assert!(used > 0.6, "used only {used:.2} of the line");
-        assert!(worst < 0.35, "a call would lag by {worst:.2} s");
-    }
 }

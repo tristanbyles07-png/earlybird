@@ -2,12 +2,14 @@
 //! people until they say they have it. Whoever meets them first hands it over: its author, someone else in the talk, or
 //! a friend on a server they share, who holds a locked copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_CLOCK_SKEW_MS, Node};
+use super::Node;
+use super::sync::MAX_CLOCK_SKEW_MS;
+use crate::event::side_by_side;
 use crate::store::Store;
 use crate::talk::{About, CheckedTalk, Content, Inside, Talk, TalkBody, TalkId, TalkKind, pair_id};
 use crate::{Action, EventId, Key, Power, Rank, ServerId, ServerState, SignedEvent, now_ms};
@@ -32,8 +34,7 @@ pub struct CheckedLetters(Vec<(CheckedTalk, Vec<Key>)>);
 
 impl CheckedLetters {
     pub fn new(letters: Vec<Letter>) -> Self {
-        let check = |letter: Letter| Some((CheckedTalk::new(letter.event).ok()?, letter.to));
-        Self(letters.into_iter().filter_map(check).collect())
+        Self(side_by_side(letters, |letter| Some((CheckedTalk::new(letter.event).ok()?, letter.to))))
     }
 }
 
@@ -48,7 +49,7 @@ pub(crate) struct Held {
 pub(crate) struct Talks {
     all: BTreeMap<TalkId, Talk>,
     /// Which talk each event belongs to.
-    filed: BTreeMap<EventId, TalkId>,
+    filed: HashMap<EventId, TalkId>,
     /// Who has yet to say they have an event.
     pub(super) owed: BTreeMap<EventId, BTreeSet<Key>>,
     pub(super) held: BTreeMap<EventId, Held>,
@@ -70,8 +71,7 @@ impl Talks {
         let mut talks = Self::default();
         let mut found: BTreeMap<TalkId, Vec<CheckedTalk>> = BTreeMap::new();
         for event in store.talk_events()? {
-            // They were checked before they were stored, but that is quick enough to do again.
-            let Ok(event) = CheckedTalk::new(event) else { continue };
+            let Ok(event) = CheckedTalk::stored(event) else { continue };
             talks.filed.insert(event.id, event.body.talk);
             found.entry(event.body.talk).or_default().push(event);
         }
@@ -157,7 +157,7 @@ impl Node {
         }
         let names = self.server(&talk).map(|s| s.names.iter().map(|(key, name)| (*key, name.clone())).collect());
         about.names = names.unwrap_or_default();
-        self.say(talk, Inside::About(about))?;
+        self.say(talk, &Inside::About(about))?;
         Ok(())
     }
 
@@ -266,7 +266,7 @@ impl Node {
     }
 
     /// Says something in a talk, making a new key first if someone has left.
-    pub(super) fn say(&mut self, talk: TalkId, inside: Inside) -> Result<SignedEvent> {
+    pub(super) fn say(&mut self, talk: TalkId, inside: &Inside) -> Result<SignedEvent> {
         // Nobody whose role is over should be able to read this.
         if let Some(people) = self.due_in(&talk) {
             ensure!(people.contains(&self.me()), "you no longer have a role for this channel");
@@ -277,14 +277,14 @@ impl Node {
             let key = one.new_key(&self.secret, one.people(), [0; 16])?;
             self.file(vec![key])?;
         }
-        let said = self.talk(&talk).context("no such conversation")?.say(&self.secret, &inside)?;
+        let said = self.talk(&talk).context("no such conversation")?.say(&self.secret, inside)?;
         let event = said.event.clone();
         self.file(vec![said])?;
         Ok(event)
     }
 
     pub(super) fn act_in_talk(&mut self, talk: TalkId, action: Action) -> Result<SignedEvent> {
-        self.say(talk, Inside::Act(action))
+        self.say(talk, &Inside::Act(action))
     }
 
     /// Keeps events of talks, and owes them to the others there.
@@ -325,7 +325,7 @@ impl Node {
     }
 
     fn owe_all(&mut self, talk: &TalkId, person: &Key) -> Result<()> {
-        let all = self.talk(talk).map_or_else(Vec::new, |t| t.due_to(person).map(|(id, _)| (*id, *person)).collect());
+        let all = self.talk(talk).map_or_else(Vec::new, |t| t.due_to(*person).map(|(id, _)| (*id, *person)).collect());
         self.owe(&all)
     }
 
@@ -359,7 +359,8 @@ impl Node {
         let me = self.me();
         let mut letters = Vec::new();
         for (id, owed) in self.talks.owed.iter().filter(|(id, _)| !sent.contains(*id)) {
-            let own = self.talks.filed.get(id).and_then(|talk| self.talks.all.get(talk)?.events.get(id));
+            let talk = self.talks.filed.get(id).and_then(|talk| self.talks.all.get(talk));
+            let own = talk.and_then(|talk| Some((talk.events.place(id)?.0, talk.events.event(id)?)));
             let to = if owed.contains(peer) {
                 vec![*peer]
             } else if own.is_some() && !self.talks.placed.get(id).is_some_and(|held| held.contains(peer)) {
@@ -369,9 +370,8 @@ impl Node {
             } else {
                 Vec::new()
             };
-            let event = own.map(|(_, event)| event).or_else(|| Some(&self.talks.held.get(id)?.event));
-            if let Some(event) = event.filter(|_| !to.is_empty()) {
-                let ts = own.map_or(0, |(body, _)| body.ts);
+            let event = own.or_else(|| Some((0, &self.talks.held.get(id)?.event)));
+            if let Some((ts, event)) = event.filter(|_| !to.is_empty()) {
                 letters.push((ts, *id, Letter { event: event.clone(), to }));
             }
         }
@@ -465,7 +465,7 @@ impl Node {
     pub fn talk_counts(&self, peer: &Key) -> Vec<(TalkId, u64)> {
         let shared = self.talks().into_iter().filter_map(|id| Some((id, self.talk(&id)?)));
         let shared = shared.filter(|(_, talk)| talk.people().contains(peer));
-        shared.map(|(id, talk)| (id, count(talk.events.values().map(|(body, _)| body), peer))).collect()
+        shared.map(|(id, talk)| (id, talk.count_of(peer))).collect()
     }
 
     /// Owes everything again to a peer who has lost some of it. Returns whether they had.
@@ -474,12 +474,14 @@ impl Node {
         let mut lost = Vec::new();
         for id in self.talks() {
             let Some(talk) = self.talk(&id).filter(|talk| talk.people().contains(peer)) else { continue };
-            let arrived = talk
-                .due_to(peer)
-                .filter(|(event, _)| !self.talks.owed.get(*event).is_some_and(|owed| owed.contains(peer)));
-            let expected = count(arrived.map(|(_, body)| body), &me);
             let have = theirs.iter().find(|(theirs, _)| *theirs == id).map_or(0, |(_, have)| *have);
-            if have < expected {
+            // Nearly always they have it all, and there is nothing to count.
+            if have >= talk.count_of(&me) {
+                continue;
+            }
+            let arrived = |event: &EventId| !self.talks.owed.get(event).is_some_and(|owed| owed.contains(peer));
+            let expected = talk.due_to(*peer).filter(|(event, body)| body.author == me && arrived(event)).count();
+            if have < expected as u64 {
                 lost.push(id);
             }
         }
@@ -493,16 +495,12 @@ impl Node {
         let me = self.me();
         let Some(one) = self.talk(talk) else { return Delivery::default() };
         for (id, owed) in &self.talks.owed {
-            let ours = one.events.get(id);
-            if ours.is_some_and(|(body, _)| body.author == me && matches!(body.content, Content::Locked { .. })) {
+            let ours = one.events.body(id);
+            if ours.is_some_and(|body| body.author == me && matches!(body.content, Content::Locked { .. })) {
                 waiting.extend(owed.iter().copied());
                 holders.extend(self.talks.placed.get(id).into_iter().flatten().copied());
             }
         }
         Delivery { waiting: waiting.into_iter().collect(), holders: holders.len() }
     }
-}
-
-fn count<'a>(events: impl Iterator<Item = &'a TalkBody>, author: &Key) -> u64 {
-    events.filter(|body| body.author == *author).count() as u64
 }

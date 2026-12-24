@@ -319,7 +319,7 @@ impl Render for GoLive {
                     cx.notify();
                 }))
         });
-        let qualities = div().flex().gap_2().children(qualities.collect::<Vec<_>>());
+        let qualities = div().flex().gap_2().children(qualities);
         let rates = RATES.into_iter().map(|fps| {
             let on = fps == self.choice.fps;
             Button::new(("fps", fps as usize))
@@ -331,7 +331,7 @@ impl Render for GoLive {
                     cx.notify();
                 }))
         });
-        let rates = div().flex().gap_2().children(rates.collect::<Vec<_>>());
+        let rates = div().flex().gap_2().children(rates);
         let part = |title, inside| div().flex().flex_col().gap_2().child(small_heading(title, cx)).child(inside);
         let app = matches!(self.sources.get(self.chosen), Some(Source::Window { .. }));
         let sound = if app { "Share the app's sound too" } else { "Share the computer's sound too" };

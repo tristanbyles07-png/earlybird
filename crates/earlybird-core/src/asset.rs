@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{EventId, Key, PictureId, Shared};
 
 /// Most of one kind on a server.
-pub const MAX_ASSETS: usize = 500;
+pub(crate) const MAX_ASSETS: usize = 500;
 /// Longest name of one, and longest way of writing one in a message.
 const MAX_ASSET_NAME: usize = 32;
 pub(crate) const MAX_EMOJI_BYTES: usize = 96;

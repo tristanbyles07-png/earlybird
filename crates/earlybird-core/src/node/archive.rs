@@ -42,7 +42,7 @@ impl Archive {
         ensure!(events.len() == count, "the file is damaged, or someone has changed it");
         events.retain(|event| event.body.server.map_or(event.id == server, |its| its == server));
         events.sort_by_key(|event| (event.body.ts, event.id));
-        let state = replay(server, &events.iter().map(|event| (event.id, &event.body)).collect::<Vec<_>>());
+        let state = replay(server, events.iter().map(|event| (&event.id, &event.body)));
         ensure!(state.is_founded(), "the beginning of that server is missing");
         Ok(Self { server, events, pictures, state })
     }
@@ -61,7 +61,7 @@ impl Node {
     pub fn save_server(&self, server: &ServerId) -> Result<Vec<u8>> {
         ensure!(self.my_servers().contains(server), "you are not on that server");
         let data = self.servers.get(server).context("no such server")?;
-        let events = data.ordered().into_iter().map(|(_, _, event)| event.clone()).collect();
+        let events = data.events.iter().map(|(_, event)| event.clone()).collect();
         let pictures = data.state.files().filter_map(|id| self.picture(&id)).collect();
         let mut file = MAGIC.to_vec();
         file.extend(postcard::to_stdvec(&Contents { server: *server, events, pictures })?);

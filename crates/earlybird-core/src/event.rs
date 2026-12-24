@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{AssetKind, AutoMod, EventId, Invite, Key, PictureId, Pictures, RoleInfo, ServerId};
 
 /// Largest signed event accepted from anyone.
-pub const MAX_BODY_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// Separates event signatures from any other use of the same key.
 const DOMAIN: &[u8] = b"earlybird/event/1";
@@ -167,6 +167,15 @@ pub struct Removal<'a> {
 }
 
 impl Action {
+    /// The message that this does something to.
+    pub(crate) fn target(&self) -> Option<&EventId> {
+        match self {
+            Self::Edit { target, .. } | Self::Delete { target } | Self::React { target, .. } => Some(target),
+            Self::OpenThread { message, .. } => Some(message),
+            _ => None,
+        }
+    }
+
     pub fn removal(&self) -> Option<Removal<'_>> {
         match self {
             Self::Remove { member, after_seq, ban } => {
@@ -214,9 +223,33 @@ pub struct Checked {
 impl Checked {
     /// Those of `events` that are what they claim to be.
     pub fn all(events: Vec<SignedEvent>) -> Vec<Self> {
-        let check = |event: SignedEvent| Some(Self { id: event.id(), body: event.verify().ok()?, event });
-        events.into_iter().filter_map(check).collect()
+        side_by_side(events, |event| Some(Self { id: event.id(), body: event.verify().ok()?, event }))
     }
+}
+
+/// Checks each of `all`, and keeps what comes of it in the same order. A long history goes over all of the processor.
+pub(crate) fn side_by_side<T: Send, U: Send>(mut all: Vec<T>, check: impl Fn(T) -> Option<U> + Sync) -> Vec<U> {
+    /// So many are worth another thread.
+    const SHARE: usize = 200;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(all.len() / SHARE).max(1);
+    let share = all.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads)
+            .rev()
+            .map(|n| {
+                let (part, check) = (all.split_off(all.len().min(n * share)), &check);
+                scope.spawn(move || part.into_iter().filter_map(check).collect::<Vec<_>>())
+            })
+            .collect();
+        let mut checked: Vec<U> = all.into_iter().filter_map(&check).collect();
+        for part in others.into_iter().rev() {
+            match part.join() {
+                Ok(part) => checked.extend(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        checked
+    })
 }
 
 fn signing_input(bytes: &[u8]) -> Vec<u8> {
@@ -252,6 +285,11 @@ impl SignedEvent {
         Ok(body)
     }
 
+    /// Whether it puts `member` out of its server. Only for events that were checked.
+    pub fn puts_out(&self, member: &Key) -> bool {
+        self.decode().is_ok_and(|body| body.action.removal().is_some_and(|removal| removal.member == *member))
+    }
+
     /// Decodes the body and checks that its author really signed it.
     pub fn verify(&self) -> Result<Body> {
         let body = self.decode()?;
@@ -270,6 +308,23 @@ impl SignedEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_history_is_checked_in_order_and_without_what_was_forged() {
+        let secret = SecretKey::generate();
+        let author = *secret.public().as_bytes();
+        let mut events: Vec<SignedEvent> = (1..=1500)
+            .map(|seq| Body { server: Some([3; 32]), author, seq, ts: seq, action: Action::Leave })
+            .map(|body| SignedEvent::sign(&body, &secret).unwrap())
+            .collect();
+        for forged in [0, 777, 1499] {
+            events[forged].sig[5] ^= 1;
+        }
+        let checked: Vec<u64> = Checked::all(events).iter().map(|event| event.body.seq).collect();
+        let expected: Vec<u64> = (1..=1500).filter(|seq| ![1, 778, 1500].contains(seq)).collect();
+        assert_eq!(checked, expected);
+        assert!(Checked::all(Vec::new()).is_empty());
+    }
 
     #[test]
     fn what_a_newer_version_made_is_kept_unread() {

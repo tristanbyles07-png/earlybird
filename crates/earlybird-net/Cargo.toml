@@ -9,7 +9,7 @@ anyhow = "1.0.105"
 async-channel = "2.5.0"
 bytes = "1"
 data-encoding = "2.11.1"
-earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
+earlybird-core = { version = "0.1.1", path = "../earlybird-core" }
 getrandom = "0.4.4"
 iroh = "1.7.0"
 # For looking for new versions. iroh already uses it, and gives it the way to encrypt.
@@ -22,4 +22,6 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "
 tracing = "0.1.45"
 
 [dev-dependencies]
+# For the line between two made-up homes. Same version as the network uses.
+socket2 = "0.6.7"
 tempfile = "3.27.0"

@@ -1,6 +1,12 @@
 use super::*;
-use crate::{ChannelKind, Power, Rank, Talk, TalkId, TicketProof};
+use crate::{
+    AssetKind, AutoMod, ChannelKind, Checked, Custom, EventId, Gathering, MAX_PICTURE_BYTES, Pictures, Power, Rank,
+    RoleInfo, Talk, TalkId, TicketProof, picture_id,
+};
+use std::time::Instant;
 use tempfile::TempDir;
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Threading::GetCurrentProcess;
 
 mod compat;
 
@@ -177,6 +183,85 @@ fn a_kick_cancels_invites_made_before_it() {
     bo.join(old).unwrap();
     bo.ingest(server, Checked::all(Vec::new()), true).unwrap();
     assert!(bo.my_servers().is_empty() && bo.pending_invites().is_empty());
+}
+
+#[test]
+fn everything_said_is_there_after_a_restart() {
+    let (dir, mut ada, _b, mut bo, server) = two_members();
+    let (channel, online) = (general(&ada, server), [ada.me(), bo.me()]);
+    let id = ada.post(server, channel, "hello", None).unwrap().id();
+    both(&mut ada, &mut bo, server);
+    bo.post(server, channel, "hi Ada", Some(id)).unwrap();
+    bo.toggle_reaction(server, id, "👋").unwrap();
+    both(&mut ada, &mut bo, server);
+    let talk = ada.open_talk(bo.me()).unwrap();
+    ada.post(talk, talk, "just for you", None).unwrap();
+    hand_over(&mut ada, &mut bo, &online);
+    bo.post(talk, talk, "thanks", None).unwrap();
+    hand_over(&mut bo, &mut ada, &online);
+    let notes = ada.open_talk(ada.me()).unwrap();
+    ada.post(notes, notes, "buy milk", None).unwrap();
+    ada.keep_half_written(&talk, "about the surprise party").unwrap();
+    ada.keep_half_written(&channel, "soon gone").unwrap();
+    ada.keep_half_written(&channel, " ").unwrap();
+    let places = [server, talk, notes];
+    let before = places.map(|place| ada.server(&place).unwrap().clone());
+    drop(ada);
+    assert!(!on_disk(dir.path(), b"surprise"), "it may be meant for a private conversation");
+
+    // Bo goes on while Ada is away.
+    bo.post(server, channel, "are you there", None).unwrap();
+    bo.post(talk, talk, "or here", None).unwrap();
+    let mut ada = Node::open(dir.path()).unwrap();
+    for (place, before) in places.iter().zip(&before) {
+        assert_eq!(ada.server(place), Some(before));
+    }
+    assert_eq!(ada.half_written(&talk).as_deref(), Some("about the surprise party"));
+    assert_eq!(ada.half_written(&channel), None);
+    both(&mut ada, &mut bo, server);
+    hand_over(&mut bo, &mut ada, &online);
+    assert_eq!(texts(&ada, server), ["hello", "hi Ada", "are you there"]);
+    assert_eq!(said_in(&ada, talk), ["just for you", "thanks", "or here"]);
+}
+
+/// Prints how long it takes to open with a long history, and how much memory that takes. Run with
+/// `--release -- --ignored --nocapture long_history`.
+#[test]
+#[ignore = "a measurement"]
+fn how_a_long_history_opens() {
+    const MESSAGES: u64 = 100_000;
+    let memory = || {
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        // SAFETY: the size given is that of what is filled in.
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size_of_val(&counters) as u32) }.unwrap();
+        counters.PagefileUsage as f64 / 1e6
+    };
+    let (dir, mut ada, _b, mut bo, server) = two_members();
+    let channel = general(&ada, server);
+    let first = bo.post(server, channel, "the first", None).unwrap().verify().unwrap();
+    let more = (1..MESSAGES).map(|n| {
+        let text = format!("message number {n}, about as long as one mostly is");
+        Body {
+            seq: first.seq + n,
+            ts: first.ts + n / 1000,
+            action: Action::Post { channel, text, reply_to: None },
+            ..first.clone()
+        }
+    });
+    let mut events = bo.missing_for(&server, &ada.vector(&server));
+    events.extend(side_by_side(more.collect(), |body| SignedEvent::sign(&body, &bo.secret).ok()));
+    let start = Instant::now();
+    ada.ingest(server, Checked::all(events), true).unwrap();
+    println!("{MESSAGES} messages taken in: {:.0?}", start.elapsed());
+    let start = Instant::now();
+    ada.post(server, channel, "one more", None).unwrap();
+    println!("one more written: {:.1?}", start.elapsed());
+    drop(ada);
+    let before = memory();
+    let start = Instant::now();
+    let ada = Node::open(dir.path()).unwrap();
+    println!("opened: {:.0?}, {:.0} MB", start.elapsed(), memory() - before);
+    assert_eq!(texts(&ada, server).len() as u64, MESSAGES + 1);
 }
 
 #[test]
@@ -457,32 +542,54 @@ fn late_events_come_to_the_same_as_a_full_replay() {
     both(&mut ada, &mut cy, server);
     both(&mut ada, &mut bo, server);
     let channel = general(&ada, server);
+    // Bo may delete what others said, now and then.
+    let helper = ada.set_role(server, None, role("Helper", &[Power::Messages])).unwrap().id();
+    let hour = 60 * 60 * 1000;
+    let plan = Gathering {
+        name: "Film night".into(),
+        about: String::new(),
+        channel: None,
+        starts: now_ms() + hour,
+        ends: now_ms() + 2 * hour,
+    };
+    let film = ada.schedule(server, None, plan).unwrap().id();
+    both(&mut ada, &mut bo, server);
+    both(&mut ada, &mut cy, server);
+    let bo_key = bo.me();
     let mut seed = 7u64;
     let mut random = |below: usize| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as usize % below
     };
-    let mut said = Vec::new();
-    for n in 0..160 {
-        let who = match random(3) {
+    let (mut said, mut places) = (Vec::new(), vec![channel]);
+    for n in 0..240 {
+        let chosen = random(3);
+        let who = match chosen {
             0 => &mut ada,
             1 => &mut bo,
             _ => &mut cy,
         };
         let about = (!said.is_empty()).then(|| said[random(said.len())]);
+        let place = places[random(places.len())];
         // Some of these are refused, which is fine.
-        let _ = match (random(10), about) {
+        let _ = match (random(16), about) {
             (0, Some(id)) => who.edit(server, id, "changed").map(drop),
-            (1, Some(id)) => who.toggle_reaction(server, id, "👀").map(drop),
-            (2, Some(id)) => who.delete(server, id).map(drop),
-            (3, _) => who.set_display_name(&format!("Name {n}")).map(drop),
-            _ => who.post(server, channel, &format!("say {n}"), None).map(|e| said.push(e.id())),
+            (1 | 2, Some(id)) => who.toggle_reaction(server, id, ["👀", "🔥"][random(2)]).map(drop),
+            (3, Some(id)) => who.delete(server, id).map(drop),
+            (4, _) => who.set_display_name(&format!("Name {n}")).map(drop),
+            (5, Some(id)) => who.open_thread(server, id, &format!("About {n}")).map(|e| places.push(e.id())),
+            (6, _) => who.attend(server, film, random(2) == 0).map(drop),
+            (7, _) if chosen == 0 && random(2) == 0 => who.give_role(server, helper, bo_key, None).map(drop),
+            (7, _) if chosen == 0 => who.take_role(server, helper, bo_key).map(drop),
+            (8, _) if n % 5 == 0 => who.create_channel(server, &format!("Room {n}")).map(|e| places.push(e.id())),
+            (9, Some(id)) => who.post(server, place, &format!("answer {n}"), Some(id)).map(|e| said.push(e.id())),
+            _ => who.post(server, place, &format!("say {n}"), None).map(|e| said.push(e.id())),
         };
         if random(4) == 0 {
             both(&mut ada, &mut bo, server);
             both(&mut ada, &mut cy, server);
         }
-        if n == 80 {
+        if n == 160 {
             let key = cy.me();
             ada.remove_member(server, key, false, "").unwrap();
             both(&mut ada, &mut bo, server);
@@ -504,7 +611,8 @@ fn late_events_come_to_the_same_as_a_full_replay() {
             let before = dee.servers[&server].latest;
             dee.ingest(server, Checked::all(vec![event]), false).unwrap();
             let data = dee.servers.get_mut(&server).unwrap();
-            slotted_in += usize::from(data.latest == before && data.slots_in(&id));
+            let late = data.events.place(&id).filter(|place| *place < before);
+            slotted_in += usize::from(late.is_some_and(|place| data.fits_in(place)));
             let kept = data.state.clone();
             data.rebuild(server);
             assert_eq!(data.state, kept);
@@ -512,7 +620,7 @@ fn late_events_come_to_the_same_as_a_full_replay() {
         assert_eq!(dee.server(&server), ada.server(&server));
         assert_eq!(dee.vector(&server), ada.vector(&server));
     }
-    assert!(slotted_in > 50, "only {slotted_in} took the quick way");
+    assert!(slotted_in > 100, "only {slotted_in} took the quick way");
 }
 
 #[test]

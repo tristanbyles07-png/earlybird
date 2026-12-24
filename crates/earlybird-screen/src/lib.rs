@@ -9,6 +9,7 @@ mod encoder;
 mod mf;
 mod pace;
 mod pattern;
+mod playout;
 mod preview;
 mod share;
 mod sound;

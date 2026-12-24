@@ -1,16 +1,17 @@
 //! The rules. A server is whatever you get by replaying its events in
 //! (time, id) order, so members holding the same events see the same server.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Result, bail, ensure};
 
-use crate::asset::{MAX_EMOJI_BYTES, files_in};
+use crate::asset::{MAX_ASSETS, MAX_EMOJI_BYTES, files_in};
 use crate::automod::{FLOOD_COUNT, FLOOD_MS};
 use crate::event::Removal;
+use crate::role::MAX_ROLES;
 use crate::{
-    Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, MAX_ASSETS, MAX_ROLES, PictureId,
-    Pictures, Power, Role, RoleInfo, ServerId, valid_asset_name,
+    Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
+    RoleInfo, ServerId, valid_asset_name,
 };
 
 /// Longest name and description of something planned, how long it may last, and how many may be ahead.
@@ -113,7 +114,7 @@ pub struct ServerState {
     shown: BTreeSet<PictureId>,
     messages: BTreeMap<EventId, Vec<Message>>,
     /// Where each message is: its channel and time, its place in that list.
-    placed: BTreeMap<EventId, (EventId, u64)>,
+    placed: HashMap<EventId, (EventId, u64)>,
 }
 
 impl ServerState {
@@ -134,10 +135,15 @@ impl ServerState {
     }
 
     pub fn message(&self, id: &EventId) -> Option<&Message> {
+        let (channel, at) = self.find(id)?;
+        self.messages(&channel).get(at)
+    }
+
+    /// Which channel a message is in, and where in it.
+    fn find(&self, id: &EventId) -> Option<(EventId, usize)> {
         let (channel, ts) = *self.placed.get(id)?;
-        let list = self.messages(&channel);
-        let at = list.binary_search_by_key(&(ts, *id), |m| (m.ts, m.id)).ok()?;
-        list.get(at)
+        let at = self.messages(&channel).binary_search_by_key(&(ts, *id), |m| (m.ts, m.id)).ok()?;
+        Some((channel, at))
     }
 
     pub fn name_of(&self, key: &Key) -> String {
@@ -427,8 +433,9 @@ impl ServerState {
                 });
             }
             Action::Delete { target } => {
-                if let Some((channel, _)) = self.placed.remove(target) {
-                    self.messages.entry(channel).or_default().retain(|m| m.id != *target);
+                if let Some((channel, at)) = self.find(target) {
+                    self.messages.entry(channel).or_default().remove(at);
+                    self.placed.remove(target);
                 }
             }
             Action::React { target, emoji, on } => {
@@ -622,12 +629,10 @@ impl ServerState {
     }
 
     fn with_message(&mut self, id: &EventId, change: impl FnOnce(&mut Message)) {
-        let Some(&(channel, ts)) = self.placed.get(id) else { return };
-        let list = self.messages.entry(channel).or_default();
-        if let Ok(at) = list.binary_search_by_key(&(ts, *id), |m| (m.ts, m.id))
-            && let Some(m) = list.get_mut(at)
+        if let Some((channel, at)) = self.find(id)
+            && let Some(message) = self.messages.entry(channel).or_default().get_mut(at)
         {
-            change(m);
+            change(message);
         }
     }
 }
@@ -659,15 +664,81 @@ fn valid_text(text: &str) -> Result<()> {
 /// A removal event's position, its target and the last event number it honours.
 type Effect = ((u64, EventId), Key, u64);
 
-/// Replays `events`, which must be sorted by (ts, id).
-pub(crate) fn replay(server: ServerId, events: &[(EventId, &Body)]) -> ServerState {
+/// Whether a server comes to the same if `late` is taken in after `other`, though it belongs before it. That is only so
+/// for what people say, do with what was said, and tell about themselves.
+pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&EventId, &Body)) -> bool {
+    let (target, others) = (late.action.target(), other.action.target());
+    if target == Some(other_id) || others == Some(id) {
+        return false; // One is about the other.
+    }
+    let same_person = late.author == other.author;
+    let same_message = target.is_some() && target == others;
+    match (&late.action, &other.action) {
+        // It cannot have been said in a channel that did not exist yet.
+        (
+            Action::Post { channel, .. } | Action::PostTo { channel, .. },
+            Action::CreateChannel { .. }
+            | Action::CreateVoiceChannel { .. }
+            | Action::OpenThread { .. }
+            | Action::OpenFor { .. },
+        ) => channel != other_id,
+        (Action::React { emoji, .. }, Action::React { emoji: theirs, .. }) => {
+            !(same_message && same_person && emoji == theirs)
+        }
+        (Action::React { .. }, Action::Edit { .. } | Action::OpenThread { .. })
+        | (Action::Edit { .. }, Action::React { .. } | Action::OpenThread { .. }) => true,
+        // A role may be what lets someone delete.
+        (Action::Delete { .. }, Action::SetRole { .. } | Action::GiveRole { .. }) => false,
+        (Action::SetName { .. }, Action::SetName { .. }) | (Action::SetPictures(_), Action::SetPictures(_)) => {
+            !same_person
+        }
+        (Action::Attend { gathering, .. }, Action::Attend { gathering: theirs, .. }) => {
+            !same_person || gathering != theirs
+        }
+        (Action::Attend { gathering, .. }, Action::Schedule { change: None, .. }) => gathering != other_id,
+        (
+            Action::Post { .. }
+            | Action::PostTo { .. }
+            | Action::Edit { .. }
+            | Action::Delete { .. }
+            | Action::React { .. }
+            | Action::SetName { .. }
+            | Action::SetPictures(_)
+            | Action::Attend { .. },
+            Action::Post { .. }
+            | Action::PostTo { .. }
+            | Action::Edit { .. }
+            | Action::Delete { .. }
+            | Action::React { .. }
+            | Action::SetName { .. }
+            | Action::SetPictures(_)
+            | Action::Attend { .. }
+            | Action::Schedule { change: None, .. }
+            | Action::CreateChannel { .. }
+            | Action::CreateVoiceChannel { .. }
+            | Action::OpenThread { .. }
+            | Action::OpenFor { .. }
+            | Action::SetRole { .. }
+            | Action::GiveRole { .. }
+            | Action::OrderRoles(_)
+            | Action::SetAbout { .. },
+        ) => !same_message,
+        _ => false,
+    }
+}
+
+/// Replays `events`, which must be in order.
+pub(crate) fn replay<'a>(
+    server: ServerId,
+    events: impl Iterator<Item = (&'a EventId, &'a Body)> + Clone,
+) -> ServerState {
     let mut removals: Vec<Effect> = Vec::new();
     // A removal changes which earlier events count, so repeat until the set of
     // accepted removals stops changing.
     for _ in 0..8 {
         let mut state = ServerState::new(server);
         let mut found = Vec::new();
-        for (id, body) in events {
+        for (id, body) in events.clone() {
             let at = (body.ts, *id);
             let backdated = removals
                 .iter()

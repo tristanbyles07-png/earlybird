@@ -2,6 +2,7 @@
 
 mod people;
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -626,14 +627,46 @@ fn what_changed_or_is_no_longer_shared_does_not_arrive() {
     wait("nothing to be left", || !left.exists());
 }
 
-/// Prints how fast a large file goes. Run with `--release -- --ignored --nocapture speed`.
+const GB: u64 = 1_000_000_000;
+/// The end of a huge file that is not empty.
+const END: u64 = 50_000_000;
+
+/// Lets what is empty in a file take no room.
+fn allow_holes(at: &Path) {
+    let done = std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(at).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// A file of this size that takes hardly any room. Each gigabyte starts with its number, and its end is not empty.
+fn huge(at: &Path, bytes: u64) {
+    let mut file = std::fs::File::create(at).unwrap();
+    allow_holes(at);
+    file.set_len(bytes).unwrap();
+    for n in 1..bytes / GB {
+        file.seek(SeekFrom::Start(n * GB)).unwrap();
+        file.write_all(&n.to_le_bytes()).unwrap();
+    }
+    file.seek(SeekFrom::Start(bytes - END)).unwrap();
+    file.write_all(&(0..END).map(|n| (n * 31 + n / 257) as u8).collect::<Vec<_>>()).unwrap();
+}
+
+fn read_at(path: &Path, at: u64, bytes: usize) -> Vec<u8> {
+    let (mut file, mut data) = (std::fs::File::open(path).unwrap(), vec![0; bytes]);
+    file.seek(SeekFrom::Start(at)).unwrap();
+    file.read_exact(&mut data).unwrap();
+    data
+}
+
+/// Prints how fast a large file goes, and sees that all of it is where it belongs. Run with
+/// `--release -- --ignored --nocapture speed`.
 #[test]
 #[ignore = "a measurement"]
 fn speed_of_a_large_file() {
     let ((_a, ada), (_b, bo), files) = (person("Ada"), person("Bo"), tempfile::tempdir().unwrap());
     let server = friends(&[&ada, &bo]);
     let from = files.path().join("large.bin");
-    std::fs::write(&from, vec![7; 2_000_000_000]).unwrap();
+    // More than fits in 32 bits.
+    huge(&from, 6 * GB);
     let what = share(&ada, server, &from);
     let start = std::time::Instant::now();
     bo.download(key(&ada), what.clone(), files.path()).unwrap();
@@ -641,7 +674,42 @@ fn speed_of_a_large_file() {
         assert!(start.elapsed() < Duration::from_secs(120));
         std::thread::sleep(Duration::from_millis(20));
     }
-    println!("{:.0} MB/s", 2000.0 / start.elapsed().as_secs_f64());
+    println!("{:.0} MB/s", 6000.0 / start.elapsed().as_secs_f64());
+    let into = bo.download_of(&what.id).unwrap().download.into;
+    for n in 1..6 {
+        assert_eq!(read_at(&into, n * GB, 8), n.to_le_bytes());
+    }
+    assert!(read_at(&into, 6 * GB - END, END as usize) == read_at(&from, 6 * GB - END, END as usize));
+}
+
+#[test]
+#[ignore = "needs 50 GB of room on the disk, though it hardly uses it"]
+fn a_file_of_50_gb_goes_on_where_it_stopped() {
+    let ((_a, ada), (_b, bo), files) = (person("Ada"), person("Bo"), tempfile::tempdir().unwrap());
+    let server = friends(&[&ada, &bo]);
+    let (from, downloads) = (files.path().join("huge.bin"), files.path().join("Downloads"));
+    std::fs::create_dir(&downloads).unwrap();
+    huge(&from, 50 * GB);
+    let start = std::time::Instant::now();
+    let what = share(&ada, server, &from);
+    println!("50 GB shared in {:.1?}", start.elapsed());
+    bo.download(key(&ada), what.clone(), &downloads).unwrap();
+    wait("the start of it", || bo.download_of(&what.id).is_some_and(|now| now.done > 0));
+    bo.pause_download(&what.id).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    // As if all but half of its end had arrived.
+    let part = downloads.join("huge.bin.earlybird-part");
+    allow_holes(&part);
+    std::fs::OpenOptions::new().write(true).open(&part).unwrap().set_len(50 * GB - END / 2).unwrap();
+    let start = std::time::Instant::now();
+    bo.resume_download(&what.id).unwrap();
+    wait("the rest of it", || state(&bo, &what) == Some(DownloadState::Done));
+    println!("the last {} MB arrived in {:.1?}", END / 2_000_000, start.elapsed());
+    let into = downloads.join("huge.bin");
+    assert_eq!(std::fs::metadata(&into).unwrap().len(), 50 * GB);
+    assert_eq!(bo.download_of(&what.id).unwrap().done, 50 * GB);
+    let half = (END / 2) as usize;
+    assert!(read_at(&into, 50 * GB - END / 2, half) == read_at(&from, 50 * GB - END / 2, half));
 }
 
 /// Their PC died, and nobody has noticed yet: it looks as if they never left.

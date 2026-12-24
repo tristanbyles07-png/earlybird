@@ -107,7 +107,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .justify_center()
         .bg(p.bg.opacity(0.85))
         .invisible()
-        .group_drag_over::<ExternalPaths>("chat", |style| style.visible())
+        .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
         .child(
             div()
                 .px_6()
@@ -127,7 +127,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         );
     div()
         .id("chat")
-        .group("chat")
+        .test_support()
         .relative()
         .flex_1()
         .min_w_0()

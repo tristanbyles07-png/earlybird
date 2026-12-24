@@ -160,7 +160,6 @@ pub fn text(app: &Earlybird, text: &str, cx: &mut Context<Earlybird>) -> Div {
                 if let Some(line) = lines.last_mut() {
                     line.push(div().mr(px(2.)).child(one).into_any_element());
                 }
-                continue;
             }
             // Shown as a card below.
             Piece::Shared(_) => {}

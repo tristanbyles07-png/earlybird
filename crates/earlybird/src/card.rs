@@ -156,7 +156,7 @@ impl Earlybird {
         let (who, photo, banner) = {
             let node = self.client.node();
             let who = Who::me(&node);
-            let data = |id: Option<_>| id.and_then(|id| node.picture(&id)).map(|data| data.to_vec());
+            let data = |id: Option<_>| id.and_then(|id| node.picture(&id));
             let (photo, banner) = (data(who.pictures.photo), data(who.pictures.banner));
             (who, photo, banner)
         };

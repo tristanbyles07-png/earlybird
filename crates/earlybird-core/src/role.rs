@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::state::valid_name;
 use crate::{EventId, Key};
 
-pub const MAX_ROLES: usize = 50;
+pub(crate) const MAX_ROLES: usize = 50;
 
 /// What someone may do besides writing and talking. Admins may do all of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

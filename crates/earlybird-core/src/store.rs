@@ -126,6 +126,11 @@ impl Store {
         Ok(())
     }
 
+    /// The same, for what was stored with `set_meta_unhurried`.
+    pub fn remove_meta_unhurried(&self, key: &str) -> Result<()> {
+        self.unhurried(|| self.remove_meta(key))
+    }
+
     /// Writes the file anew and empties its log, so nothing replaced earlier is left in either.
     pub fn scrub(&self) -> Result<()> {
         Ok(self.db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?)

@@ -5,39 +5,17 @@
 mod desk;
 
 use desk::{Desk, pause, until};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
-};
-use windows::core::BOOL;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 const SIZE: (u32, u32) = (1100, 720);
 const MAIN: usize = 0;
 const OTHER: usize = 1;
 
-/// Closes the window a program has by this title, as its cross does.
-fn close(program: u32, title: &str) {
-    unsafe extern "system" fn note(window: HWND, windows: LPARAM) -> BOOL {
-        // SAFETY: `windows` is the list below, which outlives the enumeration.
-        unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
-        true.into()
-    }
-    let mut windows: Vec<HWND> = Vec::new();
-    // SAFETY: plain calls, with buffers that outlive them.
-    unsafe { EnumWindows(Some(note), LPARAM(&raw mut windows as isize)) }.unwrap();
-    let ours = windows.into_iter().filter(|window| {
-        let (mut owner, mut text) = (0, [0; 64]);
-        // SAFETY: as above.
-        let length = unsafe {
-            GetWindowThreadProcessId(*window, Some(&mut owner));
-            GetWindowTextW(*window, &mut text)
-        };
-        owner == program && String::from_utf16_lossy(&text[..length as usize]) == title
-    });
-    let ours: Vec<HWND> = ours.collect();
-    assert_eq!(ours.len(), 1, "one window is called {title}");
+/// Closes the window with this title, as its cross does.
+fn close(desk: &Desk, title: &str) {
     // SAFETY: a message without pointers.
-    unsafe { PostMessageW(Some(ours[0]), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+    unsafe { PostMessageW(Some(desk.window(title)), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
 }
 
 fn say(desk: &Desk, words: &str) {
@@ -177,6 +155,6 @@ fn the_call_has_a_small_window() {
     ada.press("pop-out");
     until("there is a window", || ada.windows() == 2);
     ada.turn_to(MAIN);
-    close(ada.process_id(), "Earlybird");
+    close(&ada, "Earlybird");
     until("the app has closed", || ada.ended());
 }

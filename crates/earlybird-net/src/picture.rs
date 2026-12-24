@@ -11,9 +11,6 @@ use tokio::time::timeout;
 /// How long to wait for the start of an answer, and for all of it.
 const ANSWER: Duration = Duration::from_secs(10);
 const WHOLE: Duration = Duration::from_secs(300);
-/// Pictures go out at no more than about 10 Mbit/s, so that a call going on at the same time does not suffer.
-const PIECE: usize = 32 * 1024;
-const PAUSE: Duration = Duration::from_millis(25);
 
 /// Asks for a picture. The bytes are the right ones: anything else is refused.
 pub(crate) async fn fetch(connection: Connection, id: PictureId) -> Result<Vec<u8>> {
@@ -39,14 +36,11 @@ pub(crate) async fn read_request(recv: &mut RecvStream) -> Result<PictureId> {
 /// Answers a request. `None` says we do not have it.
 pub(crate) async fn answer(mut send: SendStream, data: Option<Vec<u8>>) -> Result<()> {
     let data = data.unwrap_or_default();
-    // Messages go first.
+    // Calls and messages go first.
     send.set_priority(-1)?;
     timeout(WHOLE, async {
         send.write_all(&(data.len() as u32).to_le_bytes()).await?;
-        for piece in data.chunks(PIECE) {
-            send.write_all(piece).await?;
-            tokio::time::sleep(PAUSE).await;
-        }
+        send.write_all(&data).await?;
         send.finish()?;
         anyhow::Ok(())
     })

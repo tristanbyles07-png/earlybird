@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tempfile::TempDir;
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId};
+use windows::core::BOOL;
 
 /// Waits until something has happened.
 pub fn until(what: &str, mut happened: impl FnMut() -> bool) {
@@ -29,8 +32,11 @@ pub fn pause(milliseconds: u64) {
 }
 
 /// Something found in a window: where it is, and what it is called.
+#[derive(Default)]
 pub struct Found {
     pub label: String,
+    /// What is written in it, if that is what it is for.
+    pub value: String,
     pub left: f64,
     pub top: f64,
     pub width: f64,
@@ -70,6 +76,11 @@ impl Desk {
         Self::start(Path::new(env!("CARGO_BIN_EXE_earlybird")), data, test, name, size, settings)
     }
 
+    /// The same, but it says itself how large its window is.
+    pub fn open_as_it_was(data: Rc<TempDir>, test: &str, name: &str) -> Self {
+        Self::open_with(data, test, name, (0, 0), &[])
+    }
+
     /// The same as `open`, but of a copy of the program somewhere else.
     pub fn open_program(program: &Path, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
         Self::start(program, Rc::new(TempDir::new().unwrap()), test, name, size, settings)
@@ -87,11 +98,12 @@ impl Desk {
         std::fs::create_dir_all(&pictures).unwrap();
         let log = File::create(pictures.join(format!("{name}.log"))).unwrap();
         let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
+        let fixed = (size != (0, 0)).then(|| ("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1)));
         let process = Command::new(program)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
-            .env("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1))
+            .envs(fixed)
             .envs(settings.iter().map(|(key, value)| (key, value)))
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -149,6 +161,7 @@ impl Desk {
             let side = |name| element["bounds"][name].as_f64().unwrap();
             Found {
                 label: element["label"].as_str().unwrap_or_default().to_owned(),
+                value: element["value"].as_str().unwrap_or_default().to_owned(),
                 left: side("x"),
                 top: side("y"),
                 width: side("width"),
@@ -190,6 +203,11 @@ impl Desk {
         let _ = self.ask(&format!("click label:{}", Value::from(label)));
     }
 
+    /// What is in the message box.
+    pub fn half_written(&self) -> String {
+        self.select("role:multilinetextinput").pop().map_or_else(String::new, |found| found.value)
+    }
+
     /// Clicks what has this id.
     pub fn press(&self, id: &str) {
         self.tell(&format!("click id:{id}"));
@@ -214,7 +232,7 @@ impl Desk {
         let path = self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()));
         self.tell(&format!("screenshot {}", path.display()));
         let picture = image::open(&path).unwrap().to_rgb8();
-        Shot { scale: f64::from(picture.width()) / f64::from(self.size.0), picture }
+        Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
     }
 
     fn open_windows(&self) -> Vec<Value> {
@@ -239,6 +257,29 @@ impl Desk {
 
     pub fn process_id(&self) -> u32 {
         self.process.borrow().id()
+    }
+
+    /// The window that Windows knows by this title.
+    pub fn window(&self, title: &str) -> HWND {
+        unsafe extern "system" fn note(window: HWND, windows: LPARAM) -> BOOL {
+            // SAFETY: `windows` is the list below, which outlives the enumeration.
+            unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
+            true.into()
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        // SAFETY: plain calls, with buffers that outlive them.
+        unsafe { EnumWindows(Some(note), LPARAM(&raw mut windows as isize)) }.unwrap();
+        windows.retain(|window| {
+            let (mut owner, mut text) = (0, [0; 64]);
+            // SAFETY: as above.
+            let length = unsafe {
+                GetWindowThreadProcessId(*window, Some(&mut owner));
+                GetWindowTextW(*window, &mut text)
+            };
+            owner == self.process_id() && String::from_utf16_lossy(&text[..length as usize]) == title
+        });
+        assert_eq!(windows.len(), 1, "one window is called {title}");
+        windows[0]
     }
 
     /// Whether the copy has closed.

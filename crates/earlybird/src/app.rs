@@ -18,6 +18,7 @@ use gpui_kit::*;
 use crate::chimes::Chimes;
 use crate::format::hex;
 use crate::gallery::Gallery;
+use crate::memory::last_channel;
 use crate::model::{self, Row};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
@@ -46,7 +47,8 @@ pub struct Earlybird {
     /// What is on screen.
     pub server: Option<ServerId>,
     pub channel: Option<EventId>,
-    last_channel: HashMap<ServerId, EventId>,
+    /// The channel that the message box and `rows` are for.
+    pub page: Option<EventId>,
     /// Servers we were in when the screen was last drawn, so losing one can be said out loud.
     member_of: HashMap<ServerId, String>,
     pub rows: Vec<Row>,
@@ -69,7 +71,10 @@ pub struct Earlybird {
     /// Whether there is anything in the message box.
     pub writing: bool,
     /// At home by choice. Otherwise the first server opens by itself.
-    at_home: bool,
+    pub at_home: bool,
+    /// Where this window is, once that is known.
+    pub window_at: Option<WindowBounds>,
+    pub remembering: Task<()>,
     /// The voice call we are in, if any.
     pub call: Option<Call>,
     /// Kept from one call to the next.
@@ -90,7 +95,7 @@ pub struct Earlybird {
     /// The small window with the call.
     pub small_call: Option<AnyWindowHandle>,
     focus: FocusHandle,
-    _subscriptions: Vec<Subscription>,
+    pub subscriptions: Vec<Subscription>,
     _listen: Task<()>,
     /// What happens now and then: see `keep_time`.
     pub clockwork: Task<()>,
@@ -127,6 +132,8 @@ impl Earlybird {
         theme::apply(&this.look, cx);
         this._listen = Self::listen(&this.client, window, cx);
         this.sounds = sounds::kept(&this.data_dir);
+        this.start_remembering(window, cx);
+        this.go_back();
         this.refresh(window, cx);
         this.load_sounds(cx);
         if this.client.node().display_name().is_none() {
@@ -183,6 +190,7 @@ impl Earlybird {
             cx.subscribe_in(&composer, window, |this, composer, event, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
+                    this.remember_soon(window, cx);
                     let writing = !composer.read(cx).value().trim().is_empty();
                     if this.writing != writing {
                         this.writing = writing;
@@ -212,7 +220,7 @@ impl Earlybird {
             reach,
             server: None,
             channel: None,
-            last_channel: HashMap::new(),
+            page: None,
             member_of: HashMap::new(),
             rows: Vec::new(),
             list,
@@ -229,6 +237,8 @@ impl Earlybird {
             pointed: None,
             writing: false,
             at_home: false,
+            window_at: None,
+            remembering: Task::ready(()),
             call: None,
             muted: false,
             deafened: false,
@@ -242,7 +252,7 @@ impl Earlybird {
             outside: Vec::new(),
             small_call: None,
             focus: cx.focus_handle(),
-            _subscriptions: subscriptions,
+            subscriptions,
             _listen: Task::ready(()),
             clockwork: Task::ready(()),
             updates: cx.new(|_| Updates::new(reach)),
@@ -389,16 +399,13 @@ impl Earlybird {
             let state = self.server.filter(|id| !waiting.contains(id)).and_then(|id| node.server(&id));
             let there = |id: &EventId| state.and_then(|s| s.channel(id)).is_some_and(|c| c.kind != ChannelKind::Voice);
             if !self.channel.is_some_and(|c| there(&c)) {
-                let remembered = self.server.and_then(|s| self.last_channel.get(&s).copied());
+                let remembered = self.server.and_then(|server| last_channel(&node, &server));
                 let first = || state.and_then(|s| s.channels_of(ChannelKind::Text).find(|c| c.gathering.is_none()));
                 self.channel = remembered.filter(there).or_else(|| first().map(|c| c.id));
-                self.editing = None;
-                self.replying.clear();
-                self.rows.clear();
-                self.list.reset(0);
-                self.list.set_follow_mode(FollowMode::Tail);
             }
         }
+        self.turn_page(window, cx);
+        self.note_place();
         for message in lost {
             window.push_notification(Notification::warning(message).autohide(false), cx);
         }
@@ -425,6 +432,22 @@ impl Earlybird {
             app.refresh(window, cx);
         });
         cx.notify();
+    }
+
+    /// Starts afresh when another channel is open than before.
+    fn turn_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == self.channel {
+            return;
+        }
+        self.keep_half_written(cx);
+        self.page = self.channel;
+        self.editing = None;
+        self.replying.clear();
+        self.limit = PAGE;
+        self.rows.clear();
+        self.list.reset(0);
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.show_half_written(window, cx);
     }
 
     fn rebuild_rows(&mut self) {
@@ -475,7 +498,7 @@ impl Earlybird {
         !focused.is_rendered(window) || (self.channel.is_some() && focused == self.focus)
     }
 
-    fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
         self.composer.update(cx, |s, cx| s.set_value(text, window, cx));
     }
@@ -490,11 +513,7 @@ impl Earlybird {
         if self.in_main(cx, |app, window, cx| app.go_home(window, cx)) {
             return;
         }
-        if self.server.take().is_some() {
-            self.channel = None;
-            self.set_composer("", window, cx);
-        }
-        self.at_home = true;
+        (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
     }
@@ -505,10 +524,7 @@ impl Earlybird {
         }
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
-            self.server = Some(server);
-            self.channel = None;
-            self.limit = PAGE;
-            self.set_composer("", window, cx);
+            (self.server, self.channel) = (Some(server), None);
         }
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -530,19 +546,7 @@ impl Earlybird {
             }
             return;
         }
-        if self.channel != Some(channel) {
-            self.channel = Some(channel);
-            if let Some(server) = self.server {
-                self.last_channel.insert(server, channel);
-            }
-            self.limit = PAGE;
-            self.editing = None;
-            self.replying.clear();
-            self.set_composer("", window, cx);
-            self.rows.clear();
-            self.list.reset(0);
-            self.list.set_follow_mode(FollowMode::Tail);
-        }
+        self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
     }
@@ -589,9 +593,13 @@ impl Earlybird {
             None => node.answer(server, channel, &text, &replying),
         });
         if result.is_ok() {
-            self.editing = None;
             self.replying.clear();
-            self.set_composer("", window, cx);
+            if self.editing.take().is_some() {
+                self.show_half_written(window, cx);
+            } else {
+                self.set_composer("", window, cx);
+                self.keep_half_written(cx);
+            }
         }
         if self.report(result, window, cx) && editing.is_none() {
             self.list.scroll_to_end();
@@ -620,6 +628,7 @@ impl Earlybird {
         let text = self.server.and_then(|s| Some(self.client.node().server(&s)?.message(&id)?.text.clone()));
         if let Some(text) = text {
             let text = emoji::decode(&text, &self.typed_emoji());
+            self.keep_half_written(cx);
             self.editing = Some(id);
             self.replying.clear();
             self.set_composer(&text, window, cx);
@@ -634,7 +643,7 @@ impl Earlybird {
     /// Answers a message, besides any others picked before. Once more leaves it out again.
     pub fn start_reply(&mut self, id: EventId, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.take().is_some() {
-            self.set_composer("", window, cx);
+            self.show_half_written(window, cx);
         }
         if let Some(at) = self.replying.iter().position(|one| *one == id) {
             self.replying.remove(at);
@@ -652,7 +661,7 @@ impl Earlybird {
     pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let was_editing = self.editing.take().is_some();
         if was_editing {
-            self.set_composer("", window, cx);
+            self.show_half_written(window, cx);
         }
         let was_replying = !std::mem::take(&mut self.replying).is_empty();
         cx.notify();
@@ -877,7 +886,7 @@ impl Render for Earlybird {
         } else {
             home::welcome(self, cx)
         };
-        div()
+        let page = div()
             .key_context("Earlybird")
             .track_focus(&self.focus)
             // A click on nothing in particular leaves the keyboard where it is: mostly in the message box.
@@ -899,5 +908,9 @@ impl Render for Earlybird {
             .text_size(px(14.))
             .child(sidebar::top_bar(self, cx))
             .child(body)
+            .child(crate::files::notice_files_held());
+        #[cfg(feature = "driver")]
+        let page = page.on_key_down(crate::files::stand_in_for_a_hand);
+        page
     }
 }

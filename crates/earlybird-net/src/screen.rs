@@ -16,7 +16,8 @@ use crate::line::{Flow, Transit};
 /// Starts every screen stream, so anything else arriving that way is refused.
 const MAGIC: [u8; 4] = *b"EBS1";
 const MAX_PICTURE: usize = 4 * 1024 * 1024;
-/// Pictures sent but not yet reported arrived before a watcher is taken to be behind: 0.75 s at 60 a second.
+/// How long pictures may be under way, and how many, before a watcher is taken to be behind: 45 at 60 a second.
+const MAX_LATE: Duration = Duration::from_millis(750);
 const MAX_IN_FLIGHT: usize = 45;
 /// Pictures waiting to be written to one watcher's stream.
 const QUEUE: usize = 16;
@@ -50,8 +51,8 @@ impl Offer {
         Self { share, ask, flow: Flow::new(bitrate), watchers: BTreeMap::new(), asked_key: None, loss: 0.0 }
     }
 
-    /// Once a second: asks for pictures of the size everyone watching can keep up with. `round_trip` says how long an
-    /// answer from someone takes.
+    /// Several times a second: asks for pictures of the size everyone watching can keep up with. `round_trip` says how
+    /// long an answer from someone takes.
     pub fn adapt(&mut self, round_trip: impl Fn(&Key) -> Duration) {
         let watchers = self.watchers.iter_mut().map(|(key, watcher)| (&mut watcher.transit, round_trip(key)));
         if let Some(bitrate) = self.flow.judge(watchers, Instant::now()) {
@@ -103,7 +104,7 @@ impl Watcher {
     /// They say this many pictures have arrived; `key_wanted` when they lost their place.
     pub fn report(&mut self, arrived: u32, key_wanted: bool) {
         self.heard = Instant::now();
-        self.transit.left(self.sent.saturating_sub(arrived) as usize);
+        self.transit.left(self.sent.saturating_sub(arrived) as usize, self.heard);
         self.behind |= key_wanted;
     }
 
@@ -116,7 +117,7 @@ impl Watcher {
                 return room;
             }
             self.behind = false;
-        } else if in_flight >= MAX_IN_FLIGHT {
+        } else if in_flight >= MAX_IN_FLIGHT || self.transit.age(Instant::now()) > MAX_LATE {
             (self.behind, self.transit.skipped) = (true, true);
             return false;
         }

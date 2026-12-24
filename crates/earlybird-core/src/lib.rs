@@ -6,11 +6,13 @@ mod automod;
 mod backup;
 mod event;
 mod guest;
+mod history;
 mod invite;
 mod key_lock;
 mod media;
 mod node;
 mod picture;
+pub mod priority;
 mod role;
 pub mod share;
 mod state;
@@ -18,10 +20,10 @@ mod store;
 mod talk;
 mod ticket;
 
-pub use asset::{Asset, AssetKind, Custom, MAX_ASSETS, Piece, files_shared_in, pieces, valid_asset_name};
+pub use asset::{Asset, AssetKind, Custom, Piece, files_shared_in, pieces, valid_asset_name};
 pub use automod::AutoMod;
 pub use backup::{Backup, MIN_PASSPHRASE_CHARS};
-pub use event::{Action, Body, Checked, Gathering, MAX_BODY_BYTES, SignedEvent};
+pub use event::{Action, Body, Checked, Gathering, SignedEvent};
 pub use guest::{GUEST_LIFETIME_MS, GuestPass, PutOut};
 pub use invite::Invite;
 pub use media::VideoFrame;
@@ -30,10 +32,9 @@ pub use node::{
     Letter, Look, MAX_ARCHIVE_BYTES, Node, Standing, VersionVector,
 };
 pub use picture::{MAX_PICTURE_BYTES, PictureId, Pictures, picture_id};
-pub use role::{MAX_ROLES, Power, Role, RoleInfo};
+pub use role::{Power, Role, RoleInfo};
 pub use share::{Gathered, ShareId, Shared};
 pub use state::{Channel, ChannelKind, MAX_REPLIES, Member, Message, Rank, Scheduled, ServerState};
-
 pub use talk::{MAX_PEOPLE, Talk, TalkId};
 pub use ticket::{FriendCard, Ticket, TicketKind, TicketProof, codes_in};
 

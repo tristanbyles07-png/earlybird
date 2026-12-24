@@ -12,10 +12,10 @@ driver = ["gpui-kit/driver"]
 anyhow = "1.0.105"
 async-channel = "2.5.0"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
-earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
-earlybird-net = { version = "0.1.0", path = "../earlybird-net" }
-earlybird-screen = { version = "0.1.0", path = "../earlybird-screen" }
-earlybird-voice = { version = "0.1.0", path = "../earlybird-voice" }
+earlybird-core = { version = "0.1.1", path = "../earlybird-core" }
+earlybird-net = { version = "0.1.1", path = "../earlybird-net" }
+earlybird-screen = { version = "0.1.1", path = "../earlybird-screen" }
+earlybird-voice = { version = "0.1.1", path = "../earlybird-voice" }
 gpui-kit = "1.1.0"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -48,6 +48,10 @@ name = "calls"
 required-features = ["driver"]
 
 [[test]]
+name = "files"
+required-features = ["driver"]
+
+[[test]]
 name = "golive"
 required-features = ["driver"]
 
@@ -57,6 +61,10 @@ required-features = ["driver"]
 
 [[test]]
 name = "looks"
+required-features = ["driver"]
+
+[[test]]
+name = "memory"
 required-features = ["driver"]
 
 [[test]]

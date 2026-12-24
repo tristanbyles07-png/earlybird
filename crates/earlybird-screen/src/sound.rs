@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
 use async_channel::TrySendError;
+use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
@@ -67,6 +68,7 @@ impl Sound {
         let thread = std::thread::Builder::new().name("earlybird-share-sound".into()).spawn({
             let (stop, problem) = (stop.clone(), problem.clone());
             move || {
+                ahead_of_others();
                 if tap == Tap::Tone {
                     let _ = ready.send(Ok(()));
                     return tone(&chunks, &stop);

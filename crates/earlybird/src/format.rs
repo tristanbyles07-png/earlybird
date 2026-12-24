@@ -55,3 +55,15 @@ pub fn colour(bytes: &[u8; 32]) -> Hsla {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Reads an id written by `hex`.
+pub fn unhex(text: &str) -> Option<[u8; 32]> {
+    let mut id = [0; 32];
+    if text.len() != 64 || !text.is_ascii() {
+        return None;
+    }
+    for (n, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * n..2 * n + 2], 16).ok()?;
+    }
+    Some(id)
+}

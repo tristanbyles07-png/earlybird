@@ -12,7 +12,8 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use iroh_base::{PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::state::{Channel, ChannelKind, Member, Rank};
+use crate::history::{History, Place};
+use crate::state::{Channel, ChannelKind, Member, Rank, either_way};
 use crate::{Action, Body, EventId, Key, ServerId, ServerState, SignedEvent};
 
 /// Which conversation: made from its two people, or from who started a group and a random number.
@@ -91,6 +92,11 @@ impl CheckedTalk {
         PublicKey::from_bytes(&body.author)?.verify(&input, &Signature::from_bytes(event.sig[..].try_into()?))?;
         Ok(Self { id: event.id(), body, event })
     }
+
+    /// One that was checked before it was stored.
+    pub fn stored(event: SignedEvent) -> Result<Self> {
+        Ok(Self { id: event.id(), body: decode(&event)?, event })
+    }
 }
 
 fn decode(event: &SignedEvent) -> Result<TalkBody> {
@@ -144,7 +150,7 @@ fn random<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn lock(key: &[u8; 32], text: &[u8], about: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn lock(key: &[u8; 32], text: &[u8], about: &[u8]) -> Result<Vec<u8>> {
     let nonce: [u8; NONCE] = random()?;
     let locked = XChaCha20Poly1305::new(&(*key).into())
         .encrypt(&XNonce::from(nonce), Payload { msg: text, aad: about })
@@ -152,7 +158,7 @@ fn lock(key: &[u8; 32], text: &[u8], about: &[u8]) -> Result<Vec<u8>> {
     Ok([&nonce[..], &locked].concat())
 }
 
-fn unlock(key: &[u8; 32], locked: &[u8], about: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn unlock(key: &[u8; 32], locked: &[u8], about: &[u8]) -> Result<Vec<u8>> {
     let (nonce, locked) = locked.split_first_chunk::<NONCE>().context("too short")?;
     XChaCha20Poly1305::new(&(*key).into())
         .decrypt(&XNonce::from(*nonce), Payload { msg: locked, aad: about })
@@ -189,7 +195,10 @@ fn about(talk: &TalkId, author: &Key, with: &EventId) -> Vec<u8> {
 #[derive(Default)]
 pub struct Talk {
     id: TalkId,
-    pub(crate) events: BTreeMap<EventId, (TalkBody, SignedEvent)>,
+    /// Added to with `add` only.
+    pub(crate) events: History<TalkBody>,
+    /// How many events there are of each person.
+    counts: BTreeMap<Key, u64>,
     /// Shown like a server with one channel, whose id is the talk's.
     pub(crate) state: ServerState,
     people: BTreeSet<Key>,
@@ -201,7 +210,7 @@ pub struct Talk {
     newest: Option<EventId>,
     /// Someone has left who has the newest key.
     stale: bool,
-    latest: (u64, EventId),
+    latest: Place,
 }
 
 impl Talk {
@@ -254,30 +263,55 @@ impl Talk {
 
     /// Adds events that are new. The state is ours to bring up to date with `me`'s key.
     pub(crate) fn add(&mut self, new: Vec<CheckedTalk>, me: &SecretKey) {
-        let mut added: Vec<(u64, EventId)> = Vec::new();
+        let mut added: Vec<Place> = Vec::new();
         for CheckedTalk { id, body, event } in new {
             added.push((body.ts, id));
-            self.events.insert(id, (body, event));
+            *self.counts.entry(body.author).or_default() += 1;
+            self.events.add((body.ts, id), body, event);
         }
         added.sort();
-        if added.first().is_some_and(|first| *first > self.latest) {
-            added.into_iter().for_each(|at| self.take(at, me));
-            return;
+        if added.iter().all(|place| *place > self.latest || self.fits_in(*place)) {
+            added.into_iter().for_each(|place| self.take(place, me));
+        } else {
+            self.rebuild(me);
         }
-        // Something came late, so everything after it is looked at again.
-        let (id, events) = (self.id, std::mem::take(&mut self.events));
-        *self = Self { events, ..Self::new(id) };
-        let mut order: Vec<_> = self.events.iter().map(|(id, (body, _))| (body.ts, *id)).collect();
-        order.sort();
-        order.into_iter().for_each(|at| self.take(at, me));
     }
 
-    /// Takes in the next event, if it follows the rules.
-    fn take(&mut self, (ts, id): (u64, EventId), me: &SecretKey) {
-        self.latest = (ts, id);
-        let Some((body, _)) = self.events.get(&id) else { return };
-        let TalkBody { author, content, .. } = body.clone();
-        match content {
+    fn rebuild(&mut self, me: &SecretKey) {
+        let (events, counts) = (std::mem::take(&mut self.events), std::mem::take(&mut self.counts));
+        let order: Vec<Place> = events.bodies().map(|(id, body)| (body.ts, *id)).collect();
+        *self = Self { events, counts, ..Self::new(self.id) };
+        order.into_iter().for_each(|place| self.take(place, me));
+    }
+
+    /// Whether something that came late comes to the same if it is taken in now.
+    fn fits_in(&self, place: Place) -> bool {
+        let deed = |id: &EventId, body: &TalkBody| match self.open(id, body)? {
+            Inside::Act(action) => Some(Body { server: None, author: body.author, seq: 0, ts: body.ts, action }),
+            Inside::About(_) => None,
+        };
+        let late = self.events.body(&place.1).and_then(|body| deed(&place.1, body));
+        late.is_some_and(|late| {
+            let either_way = |id: &EventId, other: Body| either_way((&place.1, &late), (id, &other));
+            self.events.after(place, |id, body| deed(id, body).is_some_and(|other| either_way(id, other)))
+        })
+    }
+
+    /// Reads what is locked, if we have the key.
+    fn open(&self, id: &EventId, body: &TalkBody) -> Option<Inside> {
+        let Content::Locked { with, locked } = &body.content else { return None };
+        // A key works from when it was made.
+        let key = self.keys.get(with).filter(|_| self.events.place(with) < Some((body.ts, *id)))?;
+        let text = unlock(key, locked, &about(&self.id, &body.author, with)).ok()?;
+        postcard::from_bytes(round_down(&text).ok()?).ok()
+    }
+
+    /// Takes in an event, if it follows the rules.
+    fn take(&mut self, (ts, id): Place, me: &SecretKey) {
+        self.latest = self.latest.max((ts, id));
+        let Some(body) = self.events.body(&id) else { return };
+        let author = body.author;
+        match body.content.clone() {
             Content::Keys { salt, people, locked } => {
                 let set: BTreeSet<Key> = people.iter().copied().collect();
                 if set.len() != people.len() || people.len() != locked.len() {
@@ -313,28 +347,24 @@ impl Talk {
                 (self.kind, self.newest, self.stale) = (kind, Some(id), false);
                 self.set_people(set);
             }
-            Content::Locked { with, locked } if self.people.contains(&author) => {
-                let Some(key) = self.keys.get(&with) else { return };
-                let Ok(text) = unlock(key, &locked, &about(&self.id, &author, &with)) else { return };
-                match round_down(&text).ok().and_then(|text| postcard::from_bytes::<Inside>(text).ok()) {
-                    Some(Inside::Act(action)) => {
-                        let body = Body { server: Some(self.id), author, seq: 0, ts, action };
-                        if may_say(&body.action) && self.state.check(&id, &body).is_ok() {
-                            self.state.apply(id, &body);
-                        }
+            Content::Locked { .. } if self.people.contains(&author) => match self.open(&id, body) {
+                Some(Inside::Act(action)) => {
+                    let body = Body { server: Some(self.id), author, seq: 0, ts, action };
+                    if may_say(&body.action) && self.state.check(&id, &body).is_ok() {
+                        self.state.apply(id, &body);
                     }
-                    Some(Inside::About(about))
-                        if about.name.is_empty() || crate::state::valid_name(&about.name).is_ok() =>
-                    {
-                        // Which roles a channel is for is settled once.
-                        let old = std::mem::replace(&mut self.about, about);
-                        if !old.follows.is_empty() {
-                            (self.about.home, self.about.follows) = (old.home, old.follows);
-                        }
-                    }
-                    _ => {}
                 }
-            }
+                Some(Inside::About(about))
+                    if about.name.is_empty() || crate::state::valid_name(&about.name).is_ok() =>
+                {
+                    // Which roles a channel is for is settled once.
+                    let old = std::mem::replace(&mut self.about, about);
+                    if !old.follows.is_empty() {
+                        (self.about.home, self.about.follows) = (old.home, old.follows);
+                    }
+                }
+                _ => {}
+            },
             Content::Leave if !self.is_pair() && self.people.contains(&author) => {
                 let mut people = self.people.clone();
                 people.remove(&author);
@@ -412,15 +442,21 @@ impl Talk {
     }
 
     /// What `person` should have of this talk: who was in it when, and what was said since they came.
-    pub(crate) fn due_to(&self, person: &Key) -> impl Iterator<Item = (&EventId, &TalkBody)> {
-        let came = self.events.iter().filter_map(|(id, (body, _))| match &body.content {
-            Content::Keys { people, .. } if people.contains(person) => Some((body.ts, *id)),
-            _ => None,
-        });
-        let came = came.min().unwrap_or((u64::MAX, [255; 32]));
-        self.events.iter().map(|(id, (body, _))| (id, body)).filter(move |(id, body)| {
-            !matches!(body.content, Content::Locked { .. } | Content::Later) || (body.ts, **id) >= came
+    pub(crate) fn due_to(&self, person: Key) -> impl Iterator<Item = (&EventId, &TalkBody)> {
+        let mut came = false;
+        self.events.bodies().filter(move |(_, body)| match &body.content {
+            Content::Keys { people, .. } => {
+                came |= people.contains(&person);
+                true
+            }
+            Content::Leave => true,
+            Content::Locked { .. } | Content::Later => came,
         })
+    }
+
+    /// How many events we have of someone's.
+    pub(crate) fn count_of(&self, person: &Key) -> u64 {
+        self.counts.get(person).copied().unwrap_or(0)
     }
 }
 
@@ -460,6 +496,69 @@ mod tests {
 
     fn texts(talk: &Talk) -> Vec<String> {
         talk.state.messages(&talk.id).iter().map(|m| m.text.clone()).collect()
+    }
+
+    /// Whatever is quicker than starting over must come to the same.
+    #[test]
+    fn late_events_come_to_the_same_as_starting_over() {
+        let people = [person(1), person(2), person(3)];
+        let start = Talk::start(&people[0].0, &people.iter().map(|(_, key)| *key).collect(), TalkKind::Group).unwrap();
+        let id = start.body.talk;
+        let mut copies = [Talk::new(id), Talk::new(id), Talk::new(id)];
+        let mut history = vec![start];
+        let catch_up = |copies: &mut [Talk; 3], history: &[CheckedTalk]| {
+            for (copy, (secret, _)) in copies.iter_mut().zip(&people) {
+                let new = history.iter().filter(|event| !copy.events.contains(&event.id)).map(again).collect();
+                copy.add(new, secret);
+            }
+        };
+        catch_up(&mut copies, &history);
+        let mut seed = 11u64;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        for n in 0..200 {
+            let who = random(3);
+            let (copy, (secret, key)) = (&mut copies[who], &people[who]);
+            let said = copy.state.messages(&id);
+            let about = said.get(random(said.len().max(1))).map(|message| (message.id, message.author == *key));
+            let inside = match (random(8), about) {
+                (0, Some((target, true))) => Inside::Act(Action::Edit { target, text: format!("changed {n}") }),
+                (1, Some((target, true))) => Inside::Act(Action::Delete { target }),
+                (2 | 3, Some((target, _))) => {
+                    Inside::Act(Action::React { target, emoji: "👀".into(), on: random(3) > 0 })
+                }
+                (4, _) if n % 40 == 0 => Inside::About(About { name: format!("Birds {n}"), ..About::default() }),
+                _ => post(copy, &format!("say {n}")),
+            };
+            let event = copy.say(secret, &inside).unwrap();
+            copy.add(vec![again(&event)], secret);
+            history.push(event);
+            if random(4) == 0 {
+                catch_up(&mut copies, &history);
+            }
+        }
+        catch_up(&mut copies, &history);
+        let mut quick = 0;
+        for reach in [2, 6, history.len()] {
+            let mut order: Vec<usize> = (0..history.len()).collect();
+            for at in 1..order.len() {
+                order.swap(at, at - random(reach.min(at + 1)));
+            }
+            let mut copy = Talk::new(id);
+            for event in order {
+                let (event, before) = (again(&history[event]), copy.latest);
+                let place = (event.body.ts, event.id);
+                copy.add(vec![event], &people[0].0);
+                quick += usize::from(place < before && copy.fits_in(place));
+                let kept = copy.state.clone();
+                copy.rebuild(&people[0].0);
+                assert_eq!(copy.state, kept);
+            }
+            assert_eq!(copy.state, copies[0].state);
+        }
+        assert!(quick > 50, "only {quick} took the quick way");
     }
 
     #[test]
@@ -549,7 +648,7 @@ mod tests {
         assert_eq!(seen(&bo), ["before", "during"]);
         assert_eq!(seen(&cy), ["during", "after"]);
         // Cy is not sent what was said before.
-        let due: Vec<_> = hers.due_to(&c).filter(|(_, b)| matches!(b.content, Content::Locked { .. })).collect();
+        let due: Vec<_> = hers.due_to(c).filter(|(_, b)| matches!(b.content, Content::Locked { .. })).collect();
         assert_eq!(due.len(), 2);
         // Nobody outside can put themselves in.
         let (eve, e) = person(4);
@@ -559,6 +658,6 @@ mod tests {
     }
 
     fn log_copy(talk: &Talk) -> Vec<CheckedTalk> {
-        talk.events.values().map(|(_, event)| CheckedTalk::new(event.clone()).unwrap()).collect()
+        talk.events.iter().map(|(_, event)| CheckedTalk::new(event.clone()).unwrap()).collect()
     }
 }

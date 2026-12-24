@@ -3,14 +3,21 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::fs::{self, Metadata};
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Seek, SeekFrom};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Serialize};
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    FILE_ALLOCATION_INFO, FILE_FLAG_SEQUENTIAL_SCAN, FileAllocationInfo, GetDiskFreeSpaceExW,
+    SetFileInformationByHandle,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::HSTRING;
@@ -157,11 +164,39 @@ pub fn from_ms(ms: u64) -> SystemTime {
 }
 
 /// Opens a file that was shared, if it is still what it was then.
-pub fn open_shared(root: &Path, path: &str, bytes: u64, changed: u64) -> Result<fs::File> {
+pub fn open_shared(root: &Path, path: &str, bytes: u64, changed: u64) -> Result<File> {
     let at = place(root, path);
-    let now = fs::symlink_metadata(&at)?;
-    ensure!(now.is_file() && now.len() == bytes && changed_ms(&now) == changed, "it has changed since it was shared");
-    Ok(fs::File::open(at)?)
+    ensure!(is_still(&fs::symlink_metadata(&at)?, bytes, changed), "it has changed since it was shared");
+    Ok(OpenOptions::new().read(true).custom_flags(IN_ORDER).open(at)?)
+}
+
+/// Whether nobody wrote to it since it was shared.
+pub fn is_still(now: &Metadata, bytes: u64, changed: u64) -> bool {
+    now.is_file() && now.len() == bytes && changed_ms(now) == changed
+}
+
+/// Tells Windows that a file is read or written from start to end, so that a huge one does not push everything else out of
+/// memory.
+const IN_ORDER: u32 = FILE_FLAG_SEQUENTIAL_SCAN.0;
+/// From this size on, room is set aside on the disk.
+const LARGE: u64 = 1024 * 1024;
+
+/// Opens the file that something arrives in, to go on after the first `here` of its `bytes`. A large one gets its room on the
+/// disk at once, so that it ends up in one piece. What stays unused of it is given back on closing.
+pub fn open_part(path: &Path, here: u64, bytes: u64) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    let mut file = options.create(true).truncate(false).write(true).custom_flags(IN_ORDER).open(path)?;
+    file.set_len(here)?;
+    file.seek(SeekFrom::End(0))?;
+    if bytes.saturating_sub(here) >= LARGE {
+        let room = FILE_ALLOCATION_INFO { AllocationSize: bytes as i64 };
+        // SAFETY: the handle is open and `room` is what is asked for. It is no more than a help: some disks cannot.
+        let _ = unsafe {
+            let (handle, size) = (HANDLE(file.as_raw_handle()), size_of_val(&room) as u32);
+            SetFileInformationByHandle(handle, FileAllocationInfo, (&raw const room).cast(), size)
+        };
+    }
+    Ok(file)
 }
 
 /// What is about to be shared.

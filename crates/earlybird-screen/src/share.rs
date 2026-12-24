@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
+use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
@@ -231,6 +232,7 @@ fn run(
     shared: &Shared,
     ready: &Sender<Result<()>>,
 ) {
+    ahead_of_others();
     // COM must outlive everything made with it, so it is declared first.
     let _media;
     let gpu;
@@ -292,17 +294,12 @@ fn share(
         pace.carry(shared.carried.load(Ordering::Relaxed));
         // A little early is better than a whole screen refresh late.
         let on_time = now + Duration::from_millis(2) >= due;
-        let mut send = false;
-        if input.has_new() && on_time {
-            send = input.take(gpu, |captured| pipeline.draw(gpu, captured))?.is_some();
-        }
-        let key_wanted = shared.key_wanted.load(Ordering::Relaxed);
-        if !send && pipeline.has_picture() && (key_wanted && on_time || now - last_sent >= AT_LEAST_EVERY) {
-            send = true;
-        }
+        let drawn = input.has_new() && on_time && input.take(gpu, |captured| pipeline.draw(gpu, captured))?.is_some();
+        // When nothing changes, the last one is sent again: now and then, and to whoever has just joined.
+        let wanted = shared.key_wanted.load(Ordering::Relaxed) && on_time || now - last_sent >= AT_LEAST_EVERY;
 
         let mut out = Vec::new();
-        if send {
+        if drawn || pipeline.has_picture() && wanted {
             let force_key = shared.key_wanted.swap(false, Ordering::Relaxed);
             pipeline.encoder.set_bitrate(pace.bitrate());
             out = pipeline.encode(gpu, started.elapsed().as_micros() as u64, force_key)?;
