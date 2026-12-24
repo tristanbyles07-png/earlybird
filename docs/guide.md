@@ -3,10 +3,12 @@
 How to do things, and what to expect. For who can see what, read [Privacy and security](privacy.md).
 
 - [Friends and servers](#friends-and-servers)
+- [Roles](#roles)
 - [Sharing files](#sharing-files)
 - [Voice](#voice)
 - [Screen sharing](#screen-sharing)
 - [Back up your identity](#back-up-your-identity-or-move-to-another-pc)
+- [Updates](#updates)
 - [Shortcuts](#shortcuts)
 
 ## Friends and servers
@@ -18,6 +20,18 @@ code. A group has room for 25 people.
 A server is for everyone together. Its messages come from any member who has them
 and is online, so whoever made it does not have to be there. When someone joins
 for the first time, a member has to be online.
+
+## Roles
+
+Click the server's name at the top left and choose **Roles**. A role has a name,
+a colour, and what its people may do: delete messages, remove people, look after
+channels, and so on. **All of it** allows as much as an admin may.
+
+To give someone a role, click them and choose **Roles**. You can make a new one
+there too. People are listed on the right under their role's name, in its colour.
+With several roles, the highest in the list counts.
+
+Whoever may look after roles can only hand out what they may do themselves.
 
 ## Sharing files
 
@@ -97,6 +111,19 @@ never reach everyone.
 Use an identity on one PC at a time: used on two, it loses messages. Copying the
 data folder to another PC does not work, because the key in it only opens for your
 Windows account on the PC that made it.
+
+## Updates
+
+When there is a new version, a pop-up says what changed. Choose **Update now** and
+Earlybird downloads it, closes, and opens again. It does not ask during a call or
+while you are writing. To look right away, or to have it look only when you ask,
+go to Settings, under **Updates**.
+
+Version 0.1.0 cannot do this. Download the next one yourself, once.
+
+The first time, Earlybird offers to install itself, with an icon on the desktop
+and in the Start menu. It also runs without. To remove it, use Windows' list of
+installed apps: your identity, servers and messages stay on the PC.
 
 ## Shortcuts
 

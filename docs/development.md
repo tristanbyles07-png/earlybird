@@ -111,4 +111,4 @@ showing the picture.
 
 GitHub then builds `earlybird.exe` and leaves a **draft** release with that
 changelog section. Try the file, then press **Publish release**. Nobody sees it
-before that.
+before that. From then on, every copy offers it to whoever uses it, so try it well.

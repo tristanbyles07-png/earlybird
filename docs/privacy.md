@@ -44,6 +44,13 @@ does not.
   lookup run by the makers of [iroh](https://www.iroh.computer). They can see who
   connects to whom and when, not what is said. People you connect to can see your
   IP address.
+- **Updates** come from GitHub. When it opens and every four hours, the app asks
+  there for the newest version, so GitHub sees your IP address. You can turn that
+  off in Settings, under Updates. Nothing is downloaded until you choose to. A
+  download is checked to have arrived whole, but not signed: whoever controls this
+  project's GitHub account decides what everyone is offered.
+- **Roles** can open private channels. Someone who may look after roles can let
+  people into them, themselves included.
 - **Invites** work for 7 days for anyone who has one. Send them only to people you
   trust. A short code is the key to a locked note in iroh's public address book.
   Whoever runs the book sees that a note was left and from where, not what it says.
