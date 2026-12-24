@@ -67,8 +67,8 @@ for the first time, a member has to be online.
 If a friend is away, what you say waits for them in a mailbox online, locked so that
 only they can read it. They get it when they come back, even if you have left by
 then. As long as the line under the message box says **Not in the mailbox yet**, keep
-Earlybird open for a moment. The mailbox is for whoever published this Earlybird and
-the people they know. For others, and when it is full, both of you have to be online,
+Earlybird open for a moment. The mailbox is for whoever published this Earlybird,
+their friends, and friends of those. For others, and when it is full, both of you have to be online,
 or someone who shares a server with you both. Friends on 0.1.1 do not look in it.
 
 Messages stay on your PC when you close Earlybird, private ones too. It opens again

@@ -9,8 +9,12 @@ run in `crates/earlybird-mailbox/worker`, which is a workspace of its own as it 
 
 ## Who may leave things
 
-The owner, everyone the owner's Earlybird vouches for (friends, and people on the same servers), and nobody else. Earlybird
-sends that list by itself, up to 200 people. Everyone may ask what waits for them, but only gets what is theirs.
+The owner, and whoever someone already let in vouches for: their friends, and people on their servers. Earlybird does that by
+itself, for up to 200 people each. So it is for a circle of people who know each other, and a stranger who downloads Earlybird
+is not in it. Everyone may ask what waits for them, and only gets what is theirs.
+
+Whoever runs it can keep someone out, with their whole key in small letters and digits, as the table `people` has it:
+`npx wrangler d1 execute earlybird-mailbox --remote --command "INSERT INTO kept_out VALUES ('…')"`
 
 ## Limits
 

@@ -13,8 +13,8 @@ A small mailbox online, where Earlybird leaves what someone who is away has yet 
 each person it is for, and thrown away once all of them have it, or after 30 days. Files up to 100 MB wait there too, in
 locked pieces. The others fetch those by themselves, into a folder of Earlybird's own, until they save them.
 
-Whoever publishes Earlybird runs it, at Cloudflare, within what is free there. Only they and people they know leave things in
-it. How it works and what fits is in [The mailbox](../mailbox.md).
+Whoever publishes Earlybird runs it, at Cloudflare, within what is free there. Only they, people they know, and
+people those know leave things in it. How it works and what fits is in [The mailbox](../mailbox.md).
 
 Everything still goes straight when both are online, and all of it works without a mailbox. Friends on 0.1.1 do not look
 there, so nothing is left for them and they get things as before.
