@@ -205,7 +205,8 @@ impl Earlybird {
     ) -> Self {
         let (design, light) = design::kept(&client.node());
         let (look, looks) = looks::kept(&client.node());
-        let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
+        // They play unless someone chose otherwise: a GIF that stays still looks broken to whoever picked it.
+        let always_move = client.node().setting(ALWAYS_MOVE).as_deref() != Some("off");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
