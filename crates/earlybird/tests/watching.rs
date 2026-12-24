@@ -128,6 +128,19 @@ fn a_screen_is_watched_where_the_chat_is() {
     bo.photo(window, "full-controls");
     bo.click("Leave full screen (Esc)");
     until("it is left", || place(window) == before && on_stage(&bo, "after-button"));
+    // Of a double-click on the button, the second one hits the picture that has taken its place.
+    bo.tell("click id:stage");
+    point_at_stage(&bo);
+    until("the button is back", || bo.shows("Full screen (F11)"));
+    let button = bo.part("stage-full").unwrap();
+    let press = format!("click {} {}", button.left + button.width / 2., button.top + button.height / 2.);
+    bo.tell(&press);
+    pause(200);
+    assert_eq!(bo.tell(&press)["clicks"], 2);
+    pause(500);
+    assert!(fills_the_screen(window), "the second click undid the first");
+    bo.key("escape");
+    until("it is left again", || place(window) == before && on_stage(&bo, "after-two"));
 
     println!("a dialog is above the stream");
     bo.key("f11");

@@ -47,17 +47,19 @@ fn a_theme_is_made_and_sent_to_a_friend() {
     pause(300);
     ada.write("Sea");
     ada.picture("editor");
+    // One of the picker's two pages, so it is there while the picker is open.
+    let picking = || ada.shows("HSLA");
     ada.click("Messages");
-    pause(300);
+    until("the picker opens", picking);
     ada.picture("picker");
     ada.key("escape");
-    pause(300);
+    until("the picker closes", || !picking());
     assert!(ada.shows("Save and use it"), "only the picker closes");
     // Black behind black words is warned of, and refused.
     let row = ada.select("label:\"Messages\"").pop().unwrap();
     let pick = |right: f64, down: f64| {
         ada.click("Messages");
-        pause(300);
+        until("the picker opens", picking);
         ada.tell(&format!("click {} {}", row.left + right, row.top + down));
         pause(200);
     };

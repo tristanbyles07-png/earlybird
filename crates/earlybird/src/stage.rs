@@ -132,6 +132,7 @@ impl Earlybird {
         let full = full && self.on_stage();
         if self.stage.full != full {
             self.stage.full = full;
+            self.stage.clicked = false;
             window.toggle_fullscreen();
             cx.notify();
         }
@@ -371,7 +372,7 @@ pub fn view(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) -
     let cover = div().absolute().inset_0();
     let cover = if alone {
         let press = cx.listener(|app, event: &MouseDownEvent, window, cx| {
-            // Not if the first one was on a button that has moved from under the pointer.
+            // Not if the first one was on the button, which has moved from under the pointer.
             let twice = event.click_count == 2 && app.stage.clicked;
             app.stage.clicked = event.click_count == 1;
             if twice {
