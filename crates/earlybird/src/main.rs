@@ -57,6 +57,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 actions!(
     earlybird,
@@ -165,4 +166,12 @@ fn main() {
         }
         cx.activate(true);
     });
+    end();
+}
+
+/// Ends the program at once. By now everything is kept and friends know we left. Returning from `main` would also let
+/// the graphics driver tidy up, and NVIDIA's keeps the program running for up to 17 seconds to do that.
+fn end() {
+    // SAFETY: a plain call on this process. Windows takes back all it has, and nothing of ours runs after it.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

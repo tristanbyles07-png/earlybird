@@ -35,6 +35,7 @@ they change to this one too.
 
 ### Fixed
 
+- After closing, Earlybird could keep running unseen for up to 17 seconds on PCs with an NVIDIA graphics card
 - Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
 - The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
 - A microphone driver with a fault could silence you for the rest of a call
