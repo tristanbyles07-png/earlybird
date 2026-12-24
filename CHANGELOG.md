@@ -26,6 +26,11 @@ they change to this one too.
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
 
+- What you say reaches friends who are away, also if you have left by the time they come back. It waits in a mailbox online,
+  locked so that only they can read it. The same goes for files and folders up to 100 MB. Both of you need this version
+- Files up to 100 MB come by themselves, and wait in Earlybird until you save them. Settings turns either off
+- Earlybird says when something is not in the mailbox yet, and when you can close it
+
 ### Better
 
 - Your name, photo, status and friend code are on one page, instead of in pop-ups

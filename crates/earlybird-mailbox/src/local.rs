@@ -27,6 +27,7 @@ pub fn open(folder: &Path, owner: Option<Key>) -> Result<Mailbox> {
     for sql in SCHEMA {
         db.execute_batch(sql)?;
     }
+    let owner = owner.and_then(|key| key.first_chunk().copied());
     Ok(Rules { table: Tables(Mutex::new(db)), shelf: Folder(pieces), limits: Limits::default(), owner })
 }
 

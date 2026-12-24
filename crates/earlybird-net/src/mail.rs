@@ -293,4 +293,68 @@ mod tests {
         std::fs::write(folder.path().join("closed"), "").unwrap();
         assert!(mail.ask(&Ask::Waiting).await.is_err());
     }
+
+    /// The Worker keeps the same rules as the one on this PC. Start it first, see `docs/mailbox.md`.
+    #[tokio::test]
+    #[ignore = "needs the Worker to run on this computer"]
+    async fn a_worker_does_the_same() {
+        let address = std::env::var("EARLYBIRD_TEST_WORKER").unwrap_or("http://127.0.0.1:8787".into());
+        let address = Mailbox::Online(address);
+        let someone = || Mail::new(&address, SecretKey::generate()).unwrap().unwrap();
+        let key = |mail: &Mail| *mail.secret.public().as_bytes();
+        let ([ada, bo, eve], [first, second]) = ([someone(), someone(), someone()], [rand_id(), rand_id()]);
+        // The first to come finds no tables yet, and makes them.
+        let _ = eve.ask(&Ask::Waiting).await;
+        ada.ahead.store(-3 * 60 * 60 * 1000, Ordering::Relaxed);
+        let to = vec![(key(&bo), vec![1, 2, 3])];
+        let leave = Ask::Leave { id: first, to: to.clone(), contents: vec![7; 200_000] };
+        assert_eq!(ada.ask(&leave).await.unwrap(), Answer::Done);
+        assert_eq!(ada.ask(&leave).await.unwrap(), Answer::Done, "the second time comes to the same");
+        let waiting = async |who: &Mail| match who.ask(&Ask::Waiting).await.unwrap() {
+            Answer::Waiting { parcels, .. } => parcels.into_iter().map(|one| one.id).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((waiting(&bo).await, waiting(&eve).await), (vec![first], vec![]));
+        assert_eq!(bo.ask(&Ask::Open { id: first }).await.unwrap(), Answer::Contents(vec![7; 200_000]));
+        assert_eq!(eve.ask(&Ask::Open { id: first }).await.unwrap(), Answer::Gone);
+        let known = ada.ask(&Ask::Known { people: vec![key(&bo), [9; 32]] }).await.unwrap();
+        assert_eq!(known, Answer::Known(vec![key(&bo)]));
+
+        // A file, in two pieces.
+        let pieces = [vec![5; earlybird_mailbox::PIECE + 40], vec![6; 100]];
+        let bytes = pieces.iter().map(|piece| piece.len() as u64).sum();
+        let file = Ask::LeaveFile { id: second, to, contents: vec![8], pieces: 2, bytes };
+        assert_eq!(ada.ask(&file).await.unwrap(), Answer::Done);
+        assert_eq!(ada.put(second, 0, pieces[0].clone(), || false).await.unwrap(), Answer::Done);
+        assert_eq!(waiting(&bo).await, [first], "it is not whole");
+        assert!(matches!(ada.ask(&Ask::Finish { id: second }).await.unwrap(), Answer::Refused(_)));
+        assert_eq!(eve.put(second, 1, pieces[1].clone(), || false).await.unwrap(), Answer::Gone);
+        // Damaged on the way.
+        let sha256 = Sha256::digest(&pieces[1]).into();
+        let signed = ada.sign(&Ask::Put { id: second, piece: 1, bytes: 100, sha256 }).unwrap();
+        let asked = BASE64URL_NOPAD.encode(&postcard::to_stdvec(&signed).unwrap());
+        let Way::Online(asker, at) = &ada.way else { panic!() };
+        let damaged = asker.post(format!("{at}/put")).header(ASKED, asked).body(vec![0; 100]);
+        let answer: Answer = postcard::from_bytes(&whole(damaged).await.unwrap()).unwrap();
+        assert!(matches!(answer, Answer::Refused(_)), "{answer:?}");
+        let started = std::time::Instant::now();
+        assert_eq!(ada.put(second, 1, pieces[1].clone(), || true).await.unwrap(), Answer::Done);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(ada.ask(&Ask::Finish { id: second }).await.unwrap(), Answer::Done);
+        for (number, piece) in pieces.iter().enumerate() {
+            assert!(bo.get(second, number as u32).await.unwrap().as_ref() == Some(piece));
+        }
+        assert_eq!(eve.get(second, 0).await.unwrap(), None);
+        let still = ada.ask(&Ask::StillThere { ids: vec![first, second] }).await.unwrap();
+        let Answer::StillThere(left) = still else { panic!() };
+        assert!(left.len() == 2 && left.iter().all(|left| left.whole && left.waiting == [key(&bo)]));
+
+        assert_eq!(bo.ask(&Ask::Collected { ids: vec![first] }).await.unwrap(), Answer::Done);
+        assert_eq!(ada.ask(&Ask::TakeBack { ids: vec![second] }).await.unwrap(), Answer::Done);
+        assert!(waiting(&bo).await.is_empty() && bo.get(second, 0).await.unwrap().is_none());
+    }
+
+    fn rand_id() -> ParcelId {
+        *SecretKey::generate().to_bytes().first_chunk().unwrap()
+    }
 }

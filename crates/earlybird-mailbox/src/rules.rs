@@ -1,7 +1,7 @@
 //! Who may leave what, how much, and who gets it. Written for SQLite, which is what both D1 and the one on this PC are.
 //! Only text and whole numbers go in: D1 hands out bytes as long lists of numbers, which takes a Worker too long.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use data_encoding::{BASE64_NOPAD, HEXLOWER};
 
 use crate::{
@@ -68,6 +68,9 @@ pub trait Table {
     async fn change(&self, all: Vec<(&str, Vec<Value>)>) -> Result<()>;
 }
 
+/// The first half of a key, which is what the app shows of it. Nobody can make another key that starts the same.
+pub type Fingerprint = [u8; 16];
+
 /// Where the pieces of files are.
 #[allow(async_fn_in_trait)]
 pub trait Shelf {
@@ -126,8 +129,8 @@ pub struct Rules<T, S> {
     pub table: T,
     pub shelf: S,
     pub limits: Limits,
-    /// Who is let in without anyone vouching for them. Without one, everybody is.
-    pub owner: Option<Key>,
+    /// The fingerprint of who is let in without anyone vouching for them. Without one, everybody is.
+    pub owner: Option<Fingerprint>,
 }
 
 fn piece_name(parcel: &str, piece: u64) -> String {
@@ -415,7 +418,7 @@ impl<T: Table, S: Shelf> Rules<T, S> {
         let found = self.table.rows(sql, &[hex(who)]).await?;
         let row = found.first().context("the answer is always there")?;
         let (let_in, kept_out) = (row[0].number()? == 1, row[1].number()? == 1);
-        Ok(!kept_out && (let_in || self.owner.is_none_or(|owner| owner == *who)))
+        Ok(!kept_out && (let_in || self.owner.is_none_or(|owner| who.starts_with(&owner))))
     }
 
     /// Written down once a day at most: they ask every few minutes.
@@ -449,7 +452,6 @@ impl<T: Table, S: Shelf> Rules<T, S> {
 
     /// Makes the tables.
     pub async fn set_up(&self) -> Result<()> {
-        ensure!(self.limits.files > 0, "a mailbox with no room");
         self.table.change(SCHEMA.iter().map(|sql| (*sql, Vec::new())).collect()).await
     }
 }

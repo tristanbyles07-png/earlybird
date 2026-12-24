@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Only holds Cloudflare's own tool, to try the mailbox on this PC and to put it online.",
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

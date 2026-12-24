@@ -11,6 +11,7 @@ means built and tested.
 - [x] Activity status: the game or music you are on, if you turn it on
 - [x] AutoMod
 - [x] End-to-end encrypted private and group messages. For a friend who is offline, mutual friends hold a locked copy
+- [x] Messages and files up to 100 MB reach friends who were away, through a [mailbox](docs/mailbox.md)
 - [x] Roles, timed roles, and channels that open for an event
 - [x] Voice: quality that adapts to the connection, a software video encoder where there is no hardware one, guests,
       remembered volume for each person

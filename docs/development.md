@@ -55,6 +55,9 @@ reach each other.
 cargo test -p earlybird-net --test internet -- --ignored --nocapture
 ```
 
+Two tests check the mailbox as it runs at Cloudflare, on this computer:
+[The mailbox](mailbox.md#trying-it-on-your-computer) says how.
+
 To try two copies on one computer, without contacting anything outside it, start
 each in its own PowerShell window:
 

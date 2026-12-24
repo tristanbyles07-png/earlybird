@@ -17,7 +17,8 @@ The split into crates is good, and stays:
 | Crate | Does | May use |
 |---|---|---|
 | `earlybird-core` | identity, signed events, rules, storage | no other crate of ours |
-| `earlybird-net` | connections, syncing, carrying calls | core |
+| `earlybird-mailbox` | the [mailbox](mailbox.md): what may wait in it, for whom, how long | no other crate of ours |
+| `earlybird-net` | connections, syncing, carrying calls, using the mailbox | core, mailbox |
 | `earlybird-voice` | microphone, speakers, [noise](decisions/0009-noise-is-taken-out-by-a-network.md), Opus | no other crate of ours |
 | `earlybird-screen` | capture, H.264, viewer | core (net in tests only) |
 | `earlybird` | the window | all of them |

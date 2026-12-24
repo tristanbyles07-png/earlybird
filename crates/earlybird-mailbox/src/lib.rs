@@ -9,7 +9,7 @@ pub mod local;
 mod rules;
 
 pub use ask::{Answer, Ask, Left, Signed, Waiting};
-pub use rules::{Limits, Rules, SCHEMA, Shelf, Table, Value};
+pub use rules::{Fingerprint, Limits, Rules, SCHEMA, Shelf, Table, Value};
 
 /// Someone's public key, as everywhere in Earlybird.
 pub type Key = [u8; 32];

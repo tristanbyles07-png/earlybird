@@ -11,9 +11,20 @@ does not.
   can see who wrote to whom, when, and roughly how much. There is no forward
   secrecy: whoever gets your identity key and a copy of a conversation can read
   all of it.
+- **The mailbox** holds messages and files for friends who are away, for up to 30
+  days. They are locked on your PC, and only the people they are for can open
+  them. It is run by whoever published this Earlybird, at Cloudflare. They cannot
+  read what is in it, but see who leaves something for whom, when, how much, and
+  IP addresses. There is no forward secrecy here either. You can stop leaving
+  things there in Settings, under Network and data. Your PC still looks for what
+  friends left for you.
 - **Shared files** go straight from your computer to whoever fetches them,
-  encrypted on the way. Anyone who can read the message can fetch them, for as
-  long as they stay where they are and you are online.
+  encrypted on the way, or through the mailbox if they are away and it is 100 MB or
+  less. Anyone who can read the message can fetch them, for as long as they stay
+  where they are and you are online.
+- **Files friends share** are put on your disk by themselves up to that size, in
+  Earlybird's own folder. Nothing opens them. You can turn that off in the same
+  place.
 - **Your activity** (the game you have open, the music you play) is only shown if
   you turn it on.
 - **Voice** goes between the people in a channel, encrypted on the way and
@@ -40,8 +51,8 @@ does not.
   backup.
 - **A backup** is you, for anyone who has both it and its passphrase. There is no
   way to cancel a backup or replace a stolen key.
-- **Other things on disk** are not encrypted, including the messages of servers and
-  the pictures you have. Anyone who copies your data folder can read them. Private
+- **Other things on disk** are not encrypted, including the messages of servers,
+  the pictures you have and the files friends shared. Anyone who copies your data folder can read them. Private
   messages are stored locked, and need your identity key to open. So is what you
   have half written, wherever that was.
 - **Who sees what:** to find each other, apps use public relays and address

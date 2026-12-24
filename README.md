@@ -52,7 +52,7 @@ better picture.
 |---|---|
 | **Servers and channels** | Replies, reactions, threads, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
-| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
+| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a locked mailbox |
 | **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans |
 | **Screen sharing** | A screen or one window, with its sound but never your call. Watch it in the app, in full screen or in a window of its own. It uses your graphics card, and adapts when a connection cannot keep up |
 | **Files and folders** | Any size, dragged in, sent straight from your PC. They make room for calls and streams on the same connection |
@@ -83,7 +83,7 @@ better picture.
 | Best stream | 1440p, 60 frames a second | [720p, 30 frames a second](https://support.discord.com/hc/en-us/articles/360040816151), more with Nitro |
 | Private messages | End-to-end encrypted | [Not end-to-end encrypted](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted) |
 | Calls | Encrypted, straight between the people in them | End-to-end encrypted, through Discord's servers |
-| Who has your messages | You and the people you wrote to | Discord |
+| Who has your messages | You and the people you wrote to. For friends who are away, a locked copy waits in a mailbox | Discord |
 | Account | None: a key on your PC | Needed |
 | Code | Open, MIT licence | Closed |
 
@@ -97,7 +97,8 @@ rent a server. With Earlybird nobody does.
 
 - You need a phone, a Mac, Linux or a browser. Earlybird is for Windows only.
 - You are a crowd. Everyone sends their voice and screen to each person, so it suits a handful of friends in a call.
-- You want files to stay available while you are away. Here the person who shares has to be online.
+- You want large files to stay available while you are away. Up to 100 MB waits for your friends for 30 days. For more, the
+  person who shares has to be online.
 - You need something that has been reviewed by security experts. Earlybird has not.
 
 ## Get started
@@ -152,7 +153,8 @@ flowchart LR
 ```
 
 Everything said on a server is a signed event. Each copy checks the signature and the rules for itself, so all of them
-arrive at the same conversation without anyone in charge. Connections use [iroh](https://www.iroh.computer).
+arrive at the same conversation without anyone in charge. Connections use [iroh](https://www.iroh.computer). For friends who
+are away, things wait in a [mailbox](docs/mailbox.md) online, locked so that only they can open them.
 
 | Crate | Does |
 |---|---|
@@ -160,6 +162,7 @@ arrive at the same conversation without anyone in charge. Connections use [iroh]
 | [`earlybird-net`](crates/earlybird-net) | Finding friends, syncing, carrying calls and files |
 | [`earlybird-voice`](crates/earlybird-voice) | Microphone, speakers, Opus, echo cancelling |
 | [`earlybird-screen`](crates/earlybird-screen) | Capture, H.264, the viewer |
+| [`earlybird-mailbox`](crates/earlybird-mailbox) | The rules of the mailbox, here for tests and online |
 | [`earlybird`](crates/earlybird) | The window |
 
 ## Build it yourself
