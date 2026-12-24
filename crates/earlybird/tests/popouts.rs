@@ -48,8 +48,12 @@ fn say(desk: &Desk, words: &str) {
 
 /// Points at a message and presses one of its tools.
 fn tool(desk: &Desk, message: &str, tool: &str) {
-    desk.tell(&format!("move label:\"{message}\""));
-    until("its tools show", || desk.part(tool).is_some());
+    // The list may still be moving, so keep pointing, as a hand would.
+    until("its tools show", || {
+        desk.tell(&format!("move label:\"{message}\""));
+        pause(50);
+        desk.part(tool).is_some()
+    });
     desk.press(tool);
     pause(250);
 }
