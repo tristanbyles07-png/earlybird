@@ -4,11 +4,17 @@
 
 mod desk;
 
+use std::fs::File;
+use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use desk::{Desk, Found, Shot, alike, pause, until};
 use earlybird_core::Node;
+use image::codecs::gif::{GifEncoder, Repeat};
+use image::{Delay, Frame, Rgba, RgbaImage};
 use tempfile::TempDir;
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 const SIZE: (u32, u32) = (1200, 780);
 
@@ -264,6 +270,149 @@ fn a_name_a_status_and_a_view_are_changed_on_one_page() {
         let top = Found { height: 120., ..bo.part("profile").unwrap() };
         is_dusk(&bo.picture("ada"), &top)
     });
+}
+
+/// A GIF that is red and blue in turn.
+fn blinking(file: &Path) {
+    let mut encoder = GifEncoder::new(File::create(file).unwrap());
+    encoder.set_repeat(Repeat::Infinite).unwrap();
+    for colour in [[230, 20, 20, 255], [20, 20, 230, 255]] {
+        let picture = RgbaImage::from_pixel(120, 120, Rgba(colour));
+        let delay = Delay::from_saturating_duration(Duration::from_millis(400));
+        encoder.encode_frame(Frame::from_parts(picture, 0, 0, delay)).unwrap();
+    }
+}
+
+/// Whether it is seen in both of its colours, a part of the way across and down something.
+fn blinks(desk: &Desk, name: &str, place: &Found, across: f64, down: f64) -> bool {
+    let (mut red, mut blue) = (false, false);
+    for _ in 0..12 {
+        let [r, _, b] = desk.picture(name).at(place, across, down);
+        red |= r > 150 && b < 100;
+        blue |= b > 150 && r < 100;
+        if red && blue {
+            return true;
+        }
+        pause(130);
+    }
+    false
+}
+
+/// Whether its window is the one that Windows has in front.
+fn in_front(desk: &Desk) -> bool {
+    // SAFETY: a plain call.
+    unsafe { GetForegroundWindow() == desk.window("Earlybird") }
+}
+
+#[test]
+#[ignore = "opens a copy of the app on the desktop"]
+fn the_photo_and_what_is_behind_it_are_changed_one_at_a_time() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("blinking.gif");
+    blinking(&file);
+    let ada = Desk::open("one-at-a-time", "ada", SIZE, &[("EARLYBIRD_TEST_PICTURE", file.display().to_string())]);
+    ada.go_by("Ada");
+    open_settings(&ada, "You");
+    until("her card is there", || ada.part("photo-here").is_some());
+    pause(500);
+    let (photo, banner) = (ada.part("photo-here").unwrap(), ada.part("banner-here").unwrap());
+    // Beside the pencils, and on the half of the photo that is over the banner.
+    let look = |name: &str| {
+        let shot = ada.picture(name);
+        (shot.at(&photo, 0.5, 0.15), shot.at(&banner, 0.6, 0.8))
+    };
+    let before = look("neither");
+    // Until it shows, as any window that opens elsewhere can take the pointer away. What is compared is one picture.
+    let point = |name: &str, (x, y): (f64, f64), shows: &dyn Fn(([u8; 3], [u8; 3])) -> bool| {
+        let mut seen = before;
+        until(&format!("it shows that it can be changed, {name}"), || {
+            ada.tell(&format!("move {x} {y}"));
+            pause(300);
+            seen = look(name);
+            shows(seen)
+        });
+        seen
+    };
+    let on_photo = (photo.left + photo.width * 0.5, photo.top + photo.height * 0.25);
+    let seen = point("on-the-photo", on_photo, &|now| !alike(now.0, before.0));
+    assert!(alike(seen.1, before.1), "what is behind the photo darkens with it");
+    let on_banner = (banner.left + banner.width * 0.6, banner.top + banner.height * 0.3);
+    let seen = point("behind-the-photo", on_banner, &|now| !alike(now.1, before.1));
+    assert!(alike(seen.0, before.0), "the photo darkens with what is behind it");
+
+    assert!(ada.part("remove-photo").is_none() && ada.part("remove-banner").is_none());
+    ada.tell(&format!("click {} {}", on_photo.0, on_photo.1));
+    until("she has a photo", || ada.part("remove-photo").is_some());
+    pause(500);
+    assert!(ada.part("remove-banner").is_none(), "the banner is changed with it");
+}
+
+#[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn a_gif_moves_for_everyone_who_sees_it() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("blinking.gif");
+    blinking(&file);
+    let ada = Desk::open("gif", "ada", SIZE, &[("EARLYBIRD_TEST_PICTURE", file.display().to_string())]);
+    let bo = Desk::open("gif", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.write("look at me");
+    ada.key("enter");
+    until("Bo has it", || bo.shows("Ada: look at me"));
+
+    open_settings(&ada, "You");
+    until("her card is there", || ada.part("photo-here").is_some());
+    ada.press("change-photo");
+    let banner = ada.part("banner-here").unwrap();
+    ada.tell(&format!("click {} {}", banner.left + banner.width * 0.6, banner.top + 30.));
+    until("both are chosen", || ada.part("remove-photo").is_some() && ada.part("remove-banner").is_some());
+    ada.press("save-profile");
+    until("it is saved", || ada.part("save-profile").is_some_and(|save| save.label == "Saved"));
+    // Until the note about joining is off the list.
+    pause(6500);
+
+    // He points at nothing of hers.
+    bo.tell("move 640 5");
+    let member = bo.select("label:\"Member Ada\"").pop().unwrap();
+    let beside = Found { left: member.left + 20., width: 1., ..member };
+    let author = bo.select("label:\"Profile of Ada\"").pop().unwrap();
+    let list = blinks(&bo, "list", &beside, 0., 0.5);
+    let message = blinks(&bo, "message", &author, 0.5, 0.5);
+    // Not only when a picture is taken. They rest while another window is in front, and Windows decides which one is.
+    let (before, front) = (bo.drawn().len(), in_front(&bo));
+    pause(2000);
+    let drawn = bo.drawn().split_off(before);
+    println!("drawn by itself: {} parts", drawn.len());
+    if front && in_front(&bo) {
+        assert!(drawn.iter().any(|part| part == "members") && drawn.iter().any(|part| part == "messages"));
+        assert!(drawn.iter().all(|part| part == "members" || part == "messages"), "too much is drawn: {drawn:?}");
+    }
+
+    bo.click("Profile of Ada");
+    until("her profile opens", || bo.part("profile").is_some());
+    pause(500);
+    let profile = Found { height: 120., ..bo.part("profile").unwrap() };
+    let banner = blinks(&bo, "profile-banner", &profile, 0.7, 0.4);
+    let photo = blinks(&bo, "profile-photo", &profile, 56. / 340., 1.);
+    println!("list {list}, message {message}, banner {banner}, photo {photo}");
+    assert!(list && message && banner && photo);
+
+    // Whoever likes it calm has them rest until pointed at.
+    bo.key("escape");
+    open_settings(&bo, "Look");
+    // In Simple it is below the themes.
+    bo.tell("scroll 700 450 0 -2000");
+    pause(300);
+    bo.click("When pointed at");
+    bo.key("escape");
+    until("the list is back", || bo.shows("Member Ada"));
+    bo.tell("move 640 5");
+    pause(500);
+    assert!(!blinks(&bo, "list-at-rest", &beside, 0., 0.5), "it moves though he chose otherwise");
+    bo.tell("move label:\"Member Ada\"");
+    assert!(blinks(&bo, "list-pointed-at", &beside, 0., 0.5), "it does not move when pointed at");
 }
 
 /// Those who had Earlybird before there were two looks are told why it changed, once, and can have the old one back.

@@ -42,6 +42,10 @@ they change to this one too.
 - The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
 - A microphone driver with a fault could silence you for the rest of a call
 - In a small window, the button to join a server you look at first was cut off, and so was the name of a channel
+- Friends' GIF photos stood still in lists and beside messages until you pointed at them. They play now, unless you choose
+  "When pointed at" in Settings, under Look
+- On the page about you, pointing at your photo also darkened the picture behind it, and a click changed both. Each is on its
+  own now
 
 ## 0.1.1 - 2026-12-23
 
