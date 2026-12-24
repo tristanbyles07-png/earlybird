@@ -8,6 +8,8 @@ use super::view::{HIGH, Scene, Stroke, View, WIDE};
 /// How many pieces a sky is put together from. Each runs from one colour to the next, so no edge shows.
 const PIECES: usize = 12;
 const LAMP: u32 = 0xFFD27A;
+/// How high the land behind a conversation is.
+const BEHIND: f32 = 200.;
 
 /// A colour as the eye sees it: how light, and two ways to lean.
 type Seen = [f32; 3];
@@ -197,8 +199,8 @@ fn pieces(blend: &Blend, to: f32) -> Vec<(f32, Rgba)> {
 }
 
 /// Paints one part of the land, as wide as `bounds`, standing on `floor`.
-fn paint_land(strokes: &[Stroke], colour: u32, bounds: Bounds<Pixels>, tall: f32, floor: Pixels, window: &mut Window) {
-    if strokes.is_empty() {
+fn paint_land(strokes: &[Stroke], colour: Rgba, bounds: Bounds<Pixels>, tall: f32, floor: Pixels, window: &mut Window) {
+    if strokes.is_empty() || colour.a <= 0. {
         return;
     }
     let wide = bounds.size.width.as_f32();
@@ -217,7 +219,7 @@ fn paint_land(strokes: &[Stroke], colour: u32, bounds: Bounds<Pixels>, tall: f32
         }
     }
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(colour));
+        window.paint_path(path, colour);
     }
 }
 
@@ -234,30 +236,53 @@ fn colours_down(view: View, crop: &Crop, high: f32) -> Vec<(f32, Rgba)> {
     run
 }
 
-fn paint_view(view: View, crop: &Crop, up: f32, bounds: Bounds<Pixels>, window: &mut Window) {
-    let (colours, land) = (view.colours(), view.land());
-    let Scene { far, near, .. } = colours.open;
+/// How far a view has become the quiet one behind a conversation, by night or by day.
+#[derive(Clone, Copy)]
+struct Settled {
+    part: f32,
+    night: bool,
+}
+
+fn mix(one: Rgba, other: Rgba, part: f32) -> Rgba {
+    let of = |one: f32, other: f32| one + (other - one) * part;
+    Rgba { r: of(one.r, other.r), g: of(one.g, other.g), b: of(one.b, other.b), a: of(one.a, other.a) }
+}
+
+fn paint_view(view: View, crop: &Crop, up: f32, settled: Settled, bounds: Bounds<Pixels>, window: &mut Window) {
+    let (colours, land, behind) = (view.colours(), view.land(), view.behind(settled.night));
+    let part = settled.part;
     let high = bounds.size.height.as_f32();
     if high < 1. {
         return;
     }
-    paint_run(bounds, &colours_down(view, crop, high), false, window);
+    let mut run = colours_down(view, crop, high);
+    if part > 0. {
+        let quiet = quiet(behind);
+        run.iter_mut().for_each(|(at, colour)| *colour = mix(*colour, quiet.at(*at), part));
+    }
+    paint_run(bounds, &run, false, window);
+    // What the quiet one does not have fades.
+    let fading = |colour: u32| Rgba { a: 1. - part, ..rgb(colour) };
+    let [far, near] = [(colours.open.far, behind.far), (colours.open.near, behind.near)]
+        .map(|(one, other)| mix(rgb(one), rgb(other), part));
 
     let (left, lift, wide) = crop.sun;
     // It rises from behind the land.
     let bottom = bounds.bottom() - px(lift.of(high) - (1. - up) * 90.);
     let sun =
         Bounds::new(point(bounds.origin.x + bounds.size.width * left, bottom - px(wide)), size(px(wide), px(wide)));
-    window.paint_quad(fill(sun, rgb(colours.sun)).corner_radii(px(wide / 2.)));
+    window.paint_quad(fill(sun, fading(colours.sun)).corner_radii(px(wide / 2.)));
 
-    let (tall, floor) = (crop.tall.of(high), bounds.bottom() - px(crop.ground));
+    let ground = crop.ground * (1. - part);
+    let tall = crop.tall.of(high) * (1. - part) + BEHIND * part;
+    let floor = bounds.bottom() - px(ground);
     paint_land(&land.far, far, bounds, tall, floor, window);
-    paint_land(&land.lit, colours.lit, bounds, tall, floor, window);
+    paint_land(&land.lit, fading(colours.lit), bounds, tall, floor, window);
     paint_land(&land.near, near, bounds, tall, floor, window);
-    paint_land(&land.lamps, LAMP, bounds, tall, floor, window);
-    if crop.ground > 0. {
+    paint_land(&land.lamps, fading(LAMP), bounds, tall, floor, window);
+    if ground > 0. {
         let below = Bounds::from_corners(point(bounds.origin.x, whole(floor, window) - px(1.)), bounds.bottom_right());
-        window.paint_quad(fill(below, rgb(near)));
+        window.paint_quad(fill(below, near));
     }
 }
 
@@ -305,8 +330,18 @@ fn shown_number(colour: Rgba) -> u32 {
 
 /// A view as it is, filling what it is in. `up`: how far the sun has risen, from 0 to 1.
 pub fn open(view: View, crop: Crop, up: f32) -> impl IntoElement {
+    at_large(view, crop, up, Settled { part: 0., night: true })
+}
+
+/// A view on its way to being the quiet one behind a conversation: `part` of it, from 0 to 1.
+pub fn settling(view: View, crop: Crop, part: f32, night: bool) -> impl IntoElement {
+    at_large(view, crop, 1., Settled { part, night })
+}
+
+fn at_large(view: View, crop: Crop, up: f32, settled: Settled) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        window.with_content_mask(Some(ContentMask { bounds }), |window| paint_view(view, &crop, up, bounds, window));
+        let mask = Some(ContentMask { bounds });
+        window.with_content_mask(mask, |window| paint_view(view, &crop, up, settled, bounds, window));
     };
     canvas(|_, _, _| (), paint).absolute().inset_0()
 }
@@ -322,7 +357,7 @@ pub fn behind(view: View, night: bool) -> impl IntoElement {
         let (scene, land) = (view.behind(night), view.land());
         paint_run(bounds, &pieces(&quiet(scene), 1.), false, window);
         for (part, colour) in [(&land.far, scene.far), (&land.near, scene.near)] {
-            paint_land(part, colour, bounds, 200., bounds.bottom(), window);
+            paint_land(part, rgb(colour), bounds, BEHIND, bounds.bottom(), window);
         }
     };
     canvas(|_, _, _| (), paint).absolute().inset_0()
@@ -354,6 +389,7 @@ pub struct Sky(pub Scenery);
 
 impl Render for Sky {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::part::drew("a view");
         let sky = div().size_full().relative();
         match self.0 {
             Scenery::Open(view, crop) => sky.child(open(view, crop, 1.)),

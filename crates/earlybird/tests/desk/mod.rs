@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tempfile::TempDir;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
     GetDC, GetDIBits, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CHAR,
 };
 use windows::core::BOOL;
 
@@ -190,8 +190,16 @@ impl Desk {
 
     /// Whether the copy has written this to its log.
     pub fn said(&self, text: &str) -> bool {
-        let log = std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name)));
-        log.is_ok_and(|log| log.contains(text))
+        self.log().contains(text)
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name))).unwrap_or_default()
+    }
+
+    /// The columns and views it has drawn so far, one after another.
+    pub fn drawn(&self) -> Vec<String> {
+        self.log().lines().filter_map(|line| line.strip_prefix("drew: ")).map(str::to_owned).collect()
     }
 
     pub fn click(&self, label: &str) {
@@ -222,6 +230,16 @@ impl Desk {
 
     pub fn write(&self, text: &str) {
         self.tell(&format!("type {text}"));
+    }
+
+    /// Writes as somebody at the keyboard does: letters come from Windows, one after another. `write` has the whole
+    /// window drawn again for each of them.
+    pub fn write_by_hand(&self, text: &str) {
+        let window = self.window("Earlybird");
+        for letter in text.encode_utf16() {
+            unsafe { PostMessageW(Some(window), WM_CHAR, WPARAM(letter.into()), LPARAM(0)) }.unwrap();
+            pause(40);
+        }
     }
 
     pub fn key(&self, keys: &str) {
@@ -353,7 +371,7 @@ impl Desk {
         until(&format!("{name} is home"), || self.shows("Create a server"));
     }
 
-    /// Whether it is the design with the skies that is on, and not the plain one.
+    /// Whether it is the design with the skies that is on, and not the plain one. It shows once they have a name.
     pub fn in_skies(&self) -> bool {
         self.shows("Find anything")
     }

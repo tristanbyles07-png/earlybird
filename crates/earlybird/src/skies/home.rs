@@ -12,10 +12,11 @@ use gpui_kit::*;
 use super::sky::{self, Crop, Scenery};
 use super::view::View;
 use super::wire::{Seat, Wire, named, wire};
-use super::{GOLD, Ink, Kind, button, count, frame, side};
+use super::{GOLD, Ink, Kind, button, count, frame, link_on, side};
 use crate::app::{Earlybird, unread};
 use crate::friends::Tab;
 use crate::model;
+use crate::order::movable;
 use crate::voice::occupants;
 use crate::{channels, dialogs, talks};
 
@@ -87,6 +88,7 @@ pub fn panels(app: &mut Earlybird, high: f32, cx: &mut Context<Earlybird>) -> An
             node.pending_invites().iter().map(|i| i.server).filter(|s| !servers.contains(s)).collect();
         (servers, waiting)
     };
+    app.moves.forget_panels();
     let our_wide = if app.is_roomy() { OURS } else { OURS_IN_LITTLE };
     let wide = app.room.width.as_f32() - 2. * 20. - our_wide - GAP;
     let ours = private(app, our_wide, high, cx);
@@ -130,8 +132,18 @@ pub fn panels(app: &mut Earlybird, high: f32, cx: &mut Context<Earlybird>) -> An
     div().flex().gap(px(GAP)).child(theirs).child(ours).into_any_element()
 }
 
-/// A panel with a view in it, and nothing else yet.
-fn poster(app: &Earlybird, n: usize, view: View, crop: Crop, wide: f32, high: f32, cx: &mut App) -> Div {
+/// A panel with a view in it, and nothing else yet. `whose`: the server it is for, or none for our own.
+#[expect(clippy::too_many_arguments)]
+fn poster(
+    app: &Earlybird,
+    whose: Option<ServerId>,
+    n: usize,
+    view: View,
+    crop: Crop,
+    wide: f32,
+    high: f32,
+    cx: &mut App,
+) -> Div {
     let sky = app.parts.skies.show(("panel", n), Scenery::Open(view, crop), cx);
     div()
         .flex_none()
@@ -142,6 +154,7 @@ fn poster(app: &Earlybird, n: usize, view: View, crop: Crop, wide: f32, high: f3
         .overflow_hidden()
         .text_color(rgb(INK))
         .child(sky)
+        .child(app.moves.panel(whose, view, crop))
 }
 
 /// Words on a view, as large as there is room for.
@@ -236,21 +249,21 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         },
     };
     let bottom = bottom.absolute().left(px(24.)).right(px(20.)).bottom(px(24.));
-    poster(app, n, view, sky::PANEL, wide, high, cx)
+    let panel = poster(app, Some(server), n, view, sky::PANEL, wide, high, cx)
+        .child(top)
+        .child(wire)
+        .child(bottom)
         .id(("server", n))
         .aria_label(format!("Server {name}"))
         .test_support()
         .cursor_pointer()
-        .on_click(cx.listener(move |app, _, window, cx| app.select_server(server, window, cx)))
-        .child(top)
-        .child(wire)
-        .child(bottom)
-        .into_any_element()
+        .on_click(cx.listener(move |app, _, window, cx| app.select_server(server, window, cx)));
+    movable(panel, server, &name, view, cx).into_any_element()
 }
 
 /// A server that nobody could let us into yet.
 fn joining(app: &Earlybird, n: usize, id: ServerId, wide: f32, high: f32, cx: &mut Context<Earlybird>) -> AnyElement {
-    poster(app, n, View::given(&id), sky::PANEL, wide, high, cx)
+    poster(app, Some(id), n, View::given(&id), sky::PANEL, wide, high, cx)
         .id(("waiting", n))
         .aria_label("Joining…")
         .test_support()
@@ -312,9 +325,18 @@ fn private(app: &Earlybird, wide: f32, high: f32, cx: &mut Context<Earlybird>) -
         .bottom(px(16.))
         .child(more("add-create", IconName::Plus, "Start a server", cx))
         .child(more("add-join", IconName::UserPlus, "Join with an invite", cx));
-    // In a low window the land makes room for what is written above it.
-    let crop = if high < 480. { sky::LOW } else { sky::PANEL };
-    poster(app, 9_999, View::City, crop, wide, high, cx)
+    // In a low window the land makes room for what is written above it, and its lights go out behind what is written
+    // on it.
+    let low = high < 480.;
+    let crop = if low { sky::LOW } else { sky::PANEL };
+    let ground = Hsla::from(rgb(View::City.colours().open.near));
+    let dark = div().absolute().left_0().right_0().bottom_0().h(px(132.)).bg(linear_gradient(
+        0.,
+        linear_color_stop(ground, 0.76),
+        linear_color_stop(ground.opacity(0.), 1.),
+    ));
+    poster(app, None, 9_999, View::City, crop, wide, high, cx)
+        .children(low.then_some(dark))
         .child(
             div()
                 .absolute()
@@ -378,13 +400,13 @@ fn beginning(app: &Earlybird, cx: &mut Context<Earlybird>) -> Div {
     // Once this identity is in use, a backup may not replace it.
     let unused = app.client.node().is_unused();
     let restore = unused.then(|| {
-        Button::new("restore")
-            .link()
-            .label("Bring back a backup")
-            .text_color(rgb(INK))
+        link_on(rgb(INK).into(), "restore", "Restore a backup")
+            .ml(px(-18.))
             .on_click(cx.listener(|_, _, window, cx| dialogs::restore(window, cx)))
     });
-    div().flex_none().relative().rounded(px(28.)).overflow_hidden().text_color(rgb(INK)).child(sky).child(
+    // It belongs to no server, and gives way like the others when one goes elsewhere.
+    let place = app.moves.panel(Some(ServerId::default()), View::Hills, sky::PANEL);
+    div().flex_none().relative().rounded(px(28.)).overflow_hidden().text_color(rgb(INK)).child(sky).child(place).child(
         div()
             .absolute()
             .top(px(30.))

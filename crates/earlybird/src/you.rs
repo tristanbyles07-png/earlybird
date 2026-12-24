@@ -20,7 +20,7 @@ use crate::design::corner;
 use crate::dialogs::focus_later;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
-use crate::pages::{self, Inside, Place, boxed, foot, head, note, part, save, warning};
+use crate::pages::{Draft, Inside, Place, boxed, foot, head, note, part, warning};
 use crate::pictures::{self, Kind};
 use crate::profile::{BANNER, cover, pick_file, portrait};
 use crate::server::view_card;
@@ -85,8 +85,7 @@ struct You {
     photo: Side,
     banner: Side,
     problem: Option<SharedString>,
-    /// Something was saved since the page was opened.
-    saved: bool,
+    draft: Draft,
     _subscriptions: [Subscription; 3],
 }
 
@@ -101,7 +100,8 @@ pub fn page(app: &mut Earlybird, words_first: bool, window: &mut Window, cx: &mu
     app.load_my_code(cx);
     let name = app.client.node().display_name().unwrap_or_default();
     let Shown { words, game, music } = status::shown(app);
-    let app = cx.entity();
+    let (app, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let you = cx.new(|cx| {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name).placeholder("Your name"));
         let words = cx.new(|cx| InputState::new(window, cx).default_value(words).placeholder("Back in five minutes"));
@@ -131,11 +131,11 @@ pub fn page(app: &mut Earlybird, words_first: bool, window: &mut Window, cx: &mu
             photo: Side::new(),
             banner: Side::new(),
             problem: None,
-            saved: false,
+            draft: kept,
             _subscriptions: [one, other, closing],
         }
     });
-    pages::with_foot(you, |you, cx| Some(you.below(cx)), cx)
+    Inside::with_foot(you, draft, |you, cx| Some(you.below(cx)), cx)
 }
 
 /// Lets go of a picture that was only shown while choosing.
@@ -226,7 +226,7 @@ impl You {
                 for kind in [Kind::Photo, Kind::Banner] {
                     self.set(kind, Choice::Keep, cx);
                 }
-                self.saved = true;
+                self.draft.saved();
             }
             Err(error) => self.say(&error),
         }
@@ -407,7 +407,7 @@ impl You {
 
     /// What stays in sight below the page.
     fn below(&self, cx: &mut Context<Self>) -> Div {
-        let save = save("save-profile", "Save", self.changed(cx), self.saved);
+        let save = self.draft.button("save-profile", "Save", self.changed(cx));
         let save = save.when(self.busy(), |this| this.disabled(true));
         let line = div().flex().items_center().gap_4();
         let line = line.child(save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx))));

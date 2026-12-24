@@ -229,7 +229,7 @@ impl SmallCall {
     }
 
     fn new(app: Entity<Earlybird>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let part = Part::new(&app, voice::small, cx);
+        let part = Part::new(&app, "small call", voice::small, cx);
         let changes = cx.observe_in(&app, window, |this, app, window, cx| {
             match app.read(cx).people_in_call() {
                 0 => window.remove_window(),

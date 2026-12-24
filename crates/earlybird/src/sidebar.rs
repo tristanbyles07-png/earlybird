@@ -15,10 +15,12 @@ use crate::app::{Earlybird, unread};
 use crate::design::{is_skies, label, style};
 use crate::format::{colour, initials};
 use crate::model::Who;
+use crate::order::movable;
 use crate::pages::{self, Page, Place};
 use crate::profile::{self, Pointed, face, light};
 use crate::server::{confirm_leaving, may_leave};
 use crate::settings::Section;
+use crate::skies::view::View;
 use crate::theme::palette;
 use crate::{about, channels, dialogs, events, friends, roles, talks, voice};
 
@@ -212,12 +214,12 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
     let (servers, waiting, at_home) = {
         let node = app.client.node();
         let mine = node.my_servers();
-        let servers: Vec<(ServerId, String, usize)> = mine
+        let servers: Vec<(ServerId, String, usize, View)> = mine
             .iter()
             .filter_map(|id| {
                 let state = node.server(id)?;
                 let new = channels::news(&node, state) + talks::unread_beside(&node, id);
-                Some((*id, state.name.clone(), new))
+                Some((*id, state.name.clone(), new, View::of(state)))
             })
             .collect();
         let waiting: Vec<ServerId> =
@@ -226,7 +228,7 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
     };
 
     let mut list = div().id("servers").flex_1().min_h_0().w_full().overflow_y_scroll().flex().flex_col().gap_2().pb_2();
-    for (index, (id, name, new)) in servers.iter().enumerate() {
+    for (index, (id, name, new, view)) in servers.iter().enumerate() {
         let id = *id;
         let inside = div()
             .bg(colour(&id))
@@ -234,12 +236,11 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
             .text_size(px(17.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(initials(name));
-        list = list.child(
-            tile(("server", index), name.clone(), open == Some(id), *new, inside, cx)
-                .aria_label(format!("Server {name}"))
-                .test_support()
-                .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx))),
-        );
+        let tile = tile(("server", index), name.clone(), open == Some(id), *new, inside, cx)
+            .aria_label(format!("Server {name}"))
+            .test_support()
+            .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));
+        list = list.child(movable(tile, id, name, *view, cx));
     }
     for (index, id) in waiting.into_iter().enumerate() {
         let inside = div().bg(p.bg).child(Icon::new(IconName::Hourglass).size_5().text_color(p.muted));
@@ -337,6 +338,7 @@ pub fn pages(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         let row = place(("page", n), line.icon, line.name.to_owned(), line.open, false, cx);
         row.aria_label(line.name)
             .test_support()
+            .children(line.unsaved.then(|| pages::unsaved_mark(cx)))
             .on_click(cx.listener(move |app, _, window, cx| app.open_page(line.place, window, cx)))
     });
     let list = div().id("pages").flex_1().min_h_0().overflow_y_scroll().px_2().pb_2().flex().flex_col().gap(px(2.));

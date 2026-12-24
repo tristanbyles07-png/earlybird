@@ -15,7 +15,7 @@ use gpui_kit::*;
 use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 
 use crate::app::Earlybird;
-use crate::design::letters;
+use crate::design::{Design, letters};
 use crate::screen::{Place, Watching};
 use crate::volume::{self, Panel};
 
@@ -107,7 +107,12 @@ impl Earlybird {
         let Some(watching) = self.call.as_mut().and_then(|call| call.watching.as_mut()) else { return };
         watching.viewer.bring_back();
         watching.place = Place::Stage;
-        self.pages = None;
+        self.leave_page(None, window, cx);
+        // From home in Skies, the call's own server comes with it: what is said there is beside the screen.
+        let home = self.design == Design::Skies && self.server.is_none() && !self.friends.open;
+        if let Some(spot) = self.client.voice().filter(|_| home) {
+            (self.server, self.channel, self.at_home) = (Some(spot.server), None, false);
+        }
         self.focus_composer(window, cx);
         // What was said meanwhile is no longer being read.
         self.refresh(window, cx);

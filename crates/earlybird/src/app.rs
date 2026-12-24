@@ -21,12 +21,13 @@ use crate::format::hex;
 use crate::gallery::Gallery;
 use crate::memory::last_channel;
 use crate::model::{self, Row};
-use crate::pages::{Open, Place};
+use crate::pages::{Inside, Open, Place};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
 use crate::profile::Pointed;
 use crate::roles::Sight;
 use crate::settings::Section;
+use crate::skies::moves::Moves;
 use crate::sounds::Kept;
 use crate::stage::{self, Stage};
 use crate::theme::Look;
@@ -75,6 +76,8 @@ pub struct Earlybird {
     pub menu_open: bool,
     /// What is shown in place of the conversation, if anything is.
     pub pages: Option<Open>,
+    /// Pages one has left with something on them that is not saved yet.
+    pub drafts: Vec<(Place, Inside)>,
     /// The theme in use, and those that did not come with the app.
     pub look: Look,
     pub looks: Vec<Look>,
@@ -100,6 +103,7 @@ pub struct Earlybird {
     pub sounds: Vec<Kept>,
     pub gallery: Gallery,
     pub parts: Parts,
+    pub moves: Moves,
     pub friends: friends::Page,
     /// The picture of our profile, while it is made.
     pub making_card: Option<Task<()>>,
@@ -164,6 +168,7 @@ impl Earlybird {
                 this.remind_to_back_up(window, cx);
                 this.clockwork = Self::keep_time(window, cx);
                 this.say_if_updated(window, cx);
+                this.say_what_is_new(window, cx);
                 this.watching = Self::watch_for_updates(window, cx);
             });
         })
@@ -255,6 +260,7 @@ impl Earlybird {
             room: window.viewport_size(),
             menu_open: false,
             pages: None,
+            drafts: Vec::new(),
             look,
             looks,
             always_move,
@@ -271,6 +277,7 @@ impl Earlybird {
             sounds: Vec::new(),
             gallery: Gallery::default(),
             parts: Parts::new(&cx.entity(), cx),
+            moves: Moves::default(),
             friends: friends::Page::new(window, cx),
             making_card: None,
             main,
@@ -430,6 +437,7 @@ impl Earlybird {
             }
         }
         self.keep_page();
+        self.see_rooms();
         self.turn_page(window, cx);
         self.note_place();
         for message in lost {
@@ -563,7 +571,8 @@ impl Earlybird {
             return;
         }
         self.clear_stage();
-        self.pages = None;
+        self.moves.stop();
+        self.leave_page(None, window, cx);
         (self.friends.open, self.menu_open) = (false, false);
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
@@ -574,7 +583,8 @@ impl Earlybird {
         if self.in_main(cx, move |app, window, cx| app.select_server(server, window, cx)) {
             return;
         }
-        self.pages = None;
+        let from_home = self.at_panels();
+        self.leave_page(None, window, cx);
         let before = self.beside();
         let to = {
             let node = self.client.node();
@@ -587,6 +597,11 @@ impl Earlybird {
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
             (self.server, self.channel) = (Some(server), None);
+        }
+        if from_home {
+            self.moves.grow(to)
+        } else {
+            self.moves.stop()
         }
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -608,7 +623,7 @@ impl Earlybird {
             }
             return;
         }
-        self.pages = None;
+        self.leave_page(None, window, cx);
         if !self.chat_beside() {
             self.clear_stage();
         }

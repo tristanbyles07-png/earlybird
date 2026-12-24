@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
-use crate::pages::{self, boxed, head, note, part, warning};
+use crate::pages::{Draft, Inside, boxed, head, note, part, warning};
 use crate::theme::palette;
 
 type Pick = fn(&mut AutoMod) -> &mut bool;
@@ -24,13 +24,14 @@ struct Rules {
     rules: AutoMod,
     words: Entity<TextareaState>,
     problem: Option<SharedString>,
-    saved: bool,
+    draft: Draft,
     _typing: Subscription,
 }
 
-pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
+pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let rules = app.client.node().server(&server).map(|s| s.automod.clone()).unwrap_or_default();
-    let entity = cx.entity();
+    let (entity, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let form = cx.new(|cx| {
         let words = rules.words.join("\n");
         let words = cx.new(|cx| {
@@ -44,9 +45,9 @@ pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Con
                 cx.notify();
             }
         });
-        Rules { app: entity, server, rules, words, problem: None, saved: false, _typing: typing }
+        Rules { app: entity, server, rules, words, problem: None, draft: kept, _typing: typing }
     });
-    form.into()
+    Inside::draft(form, draft)
 }
 
 impl Rules {
@@ -65,7 +66,9 @@ impl Rules {
             result
         });
         self.problem = result.as_ref().err().map(|error| format!("That did not work: {error:#}.").into());
-        self.saved = result.is_ok();
+        if result.is_ok() {
+            self.draft.saved();
+        }
         cx.notify();
     }
 }
@@ -92,7 +95,7 @@ impl Render for Rules {
             }));
             boxed(cx).min_h(px(68.)).px(px(18.)).py_2().flex().items_center().gap_4().child(words).child(switch)
         });
-        let save = pages::save("save-rules", "Save", changed, self.saved);
+        let save = self.draft.button("save-rules", "Save", changed);
         let save = save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let hint = "Whole words only. A * reaches further: rot* also refuses \"rotten\", and *fish \"swordfish\".";
         let words = part("WORDS TO REFUSE", cx).child(Textarea::new(&self.words)).child(note(hint, cx));

@@ -46,7 +46,7 @@ impl Section {
 }
 
 const SHORTCUTS: [(&str, &str); 11] = [
-    ("Ctrl+K", "Jump to a server or channel"),
+    ("Ctrl+K", "Find a server, channel, person or setting"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),

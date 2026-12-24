@@ -7,6 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::moves;
 use crate::app::Earlybird;
 use crate::model::Who;
 use crate::profile::{self, face};
@@ -40,6 +41,8 @@ pub struct Seat {
     pub label: String,
     pub talking: bool,
     pub signs: Vec<IconName>,
+    /// If they have only just come: which arrival this is.
+    pub landed: Option<usize>,
 }
 
 impl Seat {
@@ -53,12 +56,13 @@ impl Seat {
             label: person.label(),
             talking: person.speaking,
             signs: signs.into_iter().filter(|(on, _)| *on).map(|(_, sign)| sign).collect(),
+            landed: person.landed,
             who: person.who,
         }
     }
 
     pub fn here(who: Who) -> Self {
-        Self { label: format!("{} is here", who.name), talking: false, signs: Vec::new(), who }
+        Self { label: format!("{} is here", who.name), talking: false, signs: Vec::new(), landed: None, who }
     }
 }
 
@@ -125,13 +129,16 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
         let y = hang.hangs(x);
         let leg = |to: f32| div().absolute().left(px(x + to)).top(px(y - legs)).w(px(2.)).h(px(legs)).bg(hang.ink);
         wire = wire.child(leg(-5.)).child(leg(3.));
-        let place = div().absolute().left(px(x - seat / 2.)).top(px(y - seat - legs + RING + 1.)).size(px(seat));
-        let place = place.rounded_full().flex().items_center().justify_center();
+        let top = y - seat - legs + RING + 1.;
+        let outer = div().absolute().left(px(x - seat / 2.)).top(px(top)).size(px(seat));
+        let place = div().size_full().relative().rounded_full().flex().items_center().justify_center();
         // The last seat, if there are more people than fit.
         if left_out > 0 && n + 1 == last {
             let more = div().size(px(size)).rounded_full().flex().items_center().justify_center();
             let more = more.bg(rgb(0x2D2D48)).text_color(white()).text_size(px(size * 0.32));
-            wire = wire.child(place.child(more.font_weight(FontWeight::BOLD).child(format!("+{}", left_out + 1))));
+            wire = wire.child(
+                outer.child(place.child(more.font_weight(FontWeight::BOLD).child(format!("+{}", left_out + 1)))),
+            );
             break;
         }
         let (key, name) = (one.who.key, one.who.name.clone());
@@ -150,7 +157,8 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                     .child(Icon::new(sign).size(px(mark * 0.62)).text_color(white())),
             );
         }
-        wire = wire.child(
+        let landed = one.landed;
+        let outer = outer.child(
             place
                 .id(("voice-person", from + n))
                 .aria_label(one.label)
@@ -170,6 +178,10 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                 .child(face(app, &one.who, size, one.talking, cx))
                 .child(signs),
         );
+        wire = wire.child(match landed {
+            Some(number) => moves::landing(outer, number, top),
+            None => outer.into_any_element(),
+        });
         if named {
             wire = wire.child(
                 div()

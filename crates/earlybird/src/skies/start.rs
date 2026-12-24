@@ -85,7 +85,7 @@ pub fn first(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .on_click(cx.listener(|app, _, window, cx| app.save_first_name(window, cx))),
         )
         .child(
-            link("restore", "Bring back a backup", cx)
+            link("restore", "Restore a backup", cx)
                 .on_click(cx.listener(|_, _, window, cx| dialogs::restore(window, cx))),
         );
     let inside = div()
@@ -287,7 +287,12 @@ pub fn top_of_look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird
     let seats = here.into_iter().map(Seat::here).collect();
     let wire = wire(app, hang(view, 46., LOOK, 9.), seats, 42_000, cx);
     // In a low window the words below need the room more.
-    let high = if app.room.height < px(700.) { 164. } else { 246. };
+    let low = app.room.height < px(700.);
+    let high = if low { 164. } else { 246. };
+    let line = div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(line);
+    // In such a one the wire goes through where it would be under the name.
+    let (below_name, on_ground) =
+        if low { (None, Some(line.absolute().left(px(28.)).bottom(px(12.)))) } else { (Some(line), None) };
     Some(
         div()
             .relative()
@@ -304,8 +309,9 @@ pub fn top_of_look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird
                     .left(px(28.))
                     .right(px(28.))
                     .child(heading(34., cx).text_color(white()).truncate().child(name))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(line)),
+                    .children(below_name),
             )
-            .child(div().absolute().left_0().top(px(high - 156.)).child(wire)),
+            .child(div().absolute().left_0().top(px(high - 156.)).child(wire))
+            .children(on_ground),
     )
 }

@@ -100,8 +100,12 @@ impl Earlybird {
         if self.in_main(cx, move |app, window, cx| app.open_friends(tab, window, cx)) {
             return;
         }
+        let from_home = self.at_panels();
         self.go_home(window, cx);
         (self.friends.open, self.friends.tab) = (true, tab);
+        if from_home {
+            self.moves.grow(None);
+        }
         if tab == Tab::Add {
             self.friends.asked = Said::Nothing;
             focus_later(&self.friends.code, window, cx);

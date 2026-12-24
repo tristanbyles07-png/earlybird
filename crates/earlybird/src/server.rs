@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable, Icon, Sizable};
+use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -18,7 +18,7 @@ use crate::design::{corner, style};
 use crate::format::moment;
 use crate::members::{Banned, everybody, unban};
 use crate::model::Who;
-use crate::pages::{self, Page, Place, boxed, head, note, part, warning};
+use crate::pages::{self, Draft, Inside, Page, Place, boxed, head, note, part, warning};
 use crate::profile;
 use crate::roles::{self, Tint};
 use crate::skies::side;
@@ -37,12 +37,14 @@ struct Naming {
     server: ServerId,
     name: Entity<InputState>,
     problem: Option<SharedString>,
+    draft: Draft,
     _typing: Subscription,
 }
 
-pub fn view(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
+pub fn view(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let now = name_of(app, &server);
-    let app = cx.entity();
+    let (app, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let naming = cx.new(|cx| {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Its name").default_value(now));
         let typing = cx.subscribe_in(&name, window, |this: &mut Naming, _, event, window, cx| match event {
@@ -50,9 +52,9 @@ pub fn view(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Con
             InputEvent::Change => cx.notify(),
             _ => {}
         });
-        Naming { app, server, name, problem: None, _typing: typing }
+        Naming { app, server, name, problem: None, draft: kept, _typing: typing }
     });
-    naming.into()
+    Inside::draft(naming, draft)
 }
 
 impl Naming {
@@ -63,6 +65,9 @@ impl Naming {
             app.refresh(window, cx);
             result
         });
+        if result.is_ok() {
+            self.draft.saved();
+        }
         self.problem = result.err().map(|error| format!("That did not work: {error:#}.").into());
         cx.notify();
     }
@@ -122,11 +127,8 @@ impl Render for Naming {
             node.server(&server).map_or((String::new(), View::City), |state| (state.name.clone(), View::of(state)))
         };
         let written = self.name.read(cx).value().trim().to_owned();
-        let save = Button::new("save-name")
-            .primary()
-            .label("Save name")
-            .disabled(written.is_empty() || written == now)
-            .on_click(cx.listener(|this, _, window, cx| this.rename(window, cx)));
+        let save = self.draft.button("save-name", "Save name", !written.is_empty() && written != now);
+        let save = save.on_click(cx.listener(|this, _, window, cx| this.rename(window, cx)));
         let cards: Vec<_> = self.app.update(cx, |app, cx| {
             let card = |(n, view): (usize, View)| {
                 let on = view == chosen;

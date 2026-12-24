@@ -23,7 +23,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
             (None, _) if page.is_some() => body.children(page),
             (None, Some(server)) => body
                 .child(chat::view(app, server, cx))
-                .when(app.show_members, |this| this.child(app.parts.members(COLUMN))),
+                .when(app.show_members && chat::is_ours(app, &server), |this| this.child(app.parts.members(COLUMN))),
             (None, None) => body.child(friends::view(app, cx)),
         }
         .into_any_element()

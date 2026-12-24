@@ -19,7 +19,7 @@ use crate::design::{corner, is_skies, letters, style};
 use crate::files;
 use crate::format::{colour, initials, local, moment};
 use crate::model::{Who, in_words};
-use crate::pages::{self, head, note, part, warning};
+use crate::pages::{Draft, Inside, head, note, part, warning};
 use crate::profile::{face, small_heading};
 use crate::roles;
 use crate::skies::start;
@@ -43,17 +43,18 @@ struct Writing {
     about: Entity<TextareaState>,
     rules: Entity<TextareaState>,
     problem: Option<SharedString>,
-    saved: bool,
+    draft: Draft,
     _typing: [Subscription; 2],
 }
 
 /// The page with what the server is about, which admins can change.
-pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
+pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let (about, rules) = {
         let node = app.client.node();
         node.server(&server).map(|s| (s.about.clone(), s.rules.clone())).unwrap_or_default()
     };
-    let app = cx.entity();
+    let (app, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let writing = cx.new(|cx| {
         let mut area = |hint: &'static str, text: String, lines: (usize, usize)| {
             cx.new(|cx| {
@@ -69,9 +70,9 @@ pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Con
                 }
             })
         });
-        Writing { app, server, about, rules, problem: None, saved: false, _typing: typing }
+        Writing { app, server, about, rules, problem: None, draft: kept, _typing: typing }
     });
-    writing.into()
+    Inside::draft(writing, draft)
 }
 
 impl Writing {
@@ -84,7 +85,9 @@ impl Writing {
             result
         });
         self.problem = result.as_ref().err().map(|error| format!("That did not work: {error:#}.").into());
-        self.saved = result.is_ok();
+        if result.is_ok() {
+            self.draft.saved();
+        }
         cx.notify();
     }
 }
@@ -110,7 +113,7 @@ impl Render for Writing {
         }
         let written = [&self.about, &self.rules].map(|area| area.read(cx).value().trim().to_owned());
         let changed = written != [kept.0.trim(), kept.1.trim()];
-        let save = pages::save("save-about", "Save", changed, self.saved);
+        let save = self.draft.button("save-about", "Save", changed);
         let save = save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         page.child(head("About and rules", "Whoever joins from now on is shown these first.", None, cx))
             .child(part("ABOUT", cx).child(Textarea::new(&self.about)))
@@ -204,13 +207,19 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 app.select_server(server, window, cx);
             }
         })));
-    let card =
-        div().id("look").aria_label(format!("Looking at {name}")).test_support().max_h_full().flex().flex_col().map(
-            |this| match skies {
-                Some(_) => this.w(px(start::LOOK)).max_w_full().rounded(px(28.)).overflow_hidden().bg(p.elevated),
-                None => this.w(px(520.)).pt_2().rounded(px(12.)).bg(p.surface).border_1().border_color(p.border),
-            },
-        );
+    let card = div()
+        .id("look")
+        .aria_label(format!("Looking at {name}"))
+        .test_support()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .map(|this| match skies {
+            Some(_) => this.w(px(start::LOOK)).max_w_full().rounded(px(28.)).overflow_hidden().bg(p.elevated),
+            None => {
+                this.w(px(520.)).max_w_full().pt_2().rounded(px(12.)).bg(p.surface).border_1().border_color(p.border)
+            }
+        });
     let faces = skies.is_none().then(|| div().flex().gap_1().children(faces));
     let top = skies.unwrap_or_else(|| div().px_6().pt_4().child(top));
     let inside = div()

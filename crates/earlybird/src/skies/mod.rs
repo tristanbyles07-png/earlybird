@@ -5,6 +5,7 @@ pub mod frame;
 pub mod friends;
 mod home;
 mod menu;
+pub mod moves;
 pub mod people;
 pub mod side;
 pub mod sky;
@@ -125,7 +126,11 @@ pub fn button(id: impl Into<ElementId>, kind: Kind, cx: &App) -> Button {
 
 /// Something quieter one can do as well: only words, until it is pointed at.
 pub fn link(id: &'static str, name: &'static str, cx: &App) -> Button {
-    let words = style(cx).ink;
+    link_on(style(cx).ink, id, name)
+}
+
+/// The same, where the words are of another colour.
+fn link_on(words: Hsla, id: &'static str, name: &'static str) -> Button {
     let label = div().font_weight(FontWeight::SEMIBOLD).text_color(words).child(name);
     Button::new(id)
         .ghost()

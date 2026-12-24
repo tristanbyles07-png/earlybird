@@ -2,7 +2,8 @@
 //! heights and letters. Parts take these from here. What a design puts together differently asks `is_skies`.
 
 use earlybird_core::Node;
-use gpui_kit::component::Theme;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Theme, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -23,7 +24,9 @@ pub enum Design {
 }
 
 /// What it is for somebody who chose nothing.
-const USUAL: Design = Design::Simple;
+const USUAL: Design = Design::Skies;
+/// Whether we know that there are two of them.
+const TOLD: &str = "design/told";
 
 /// Whether Skies is dark or bright.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +205,41 @@ impl Earlybird {
     /// Dresses the app as chosen.
     pub fn dress(&self, window: &Window, cx: &mut App) {
         apply(self.design, self.is_night(window), &self.look, cx);
+    }
+
+    /// Said once to those who had Earlybird before there were two designs: this is why it looks different, and here is
+    /// the way back.
+    pub fn say_what_is_new(&self, window: &mut Window, cx: &mut Context<Self>) {
+        {
+            let node = self.client.node();
+            let new_here = node.display_name().is_none();
+            if node.setting(TOLD).is_some() || node.set_setting(TOLD, "yes").is_err() {
+                return;
+            }
+            if new_here || node.setting(DESIGN).is_some() {
+                return;
+            }
+        }
+        let app = cx.entity();
+        let choose = move |id: &'static str, label: &'static str, design: Design, cx: &mut Context<Notification>| {
+            let app = app.clone();
+            let button = skies::button(id, if design == USUAL { skies::Kind::Main } else { skies::Kind::Quiet }, cx);
+            button.h(px(40.)).label(label).on_click(cx.listener(move |note, _, window, cx| {
+                note.dismiss(window, cx);
+                app.update(cx, |app, cx| app.use_design(design, window, cx));
+            }))
+        };
+        let note = Notification::new().title("Earlybird has a new look").autohide(false).content(move |_, _, cx| {
+            let words = "Each of your servers has a view of its own now, and fills the window. The look you know is still \
+                         here. You can change it at any time in the settings, under Look.";
+            let ways = [
+                choose("keep-look", "Keep it", Design::Skies, cx),
+                choose("simple-look", "Use Simple", Design::Simple, cx),
+            ];
+            let words = div().text_color(palette(cx).secondary).child(words);
+            div().flex().flex_col().gap_3().child(words).child(div().flex().gap_2().children(ways)).into_any_element()
+        });
+        window.push_notification(note, cx);
     }
 
     pub fn use_design(&mut self, design: Design, window: &mut Window, cx: &mut Context<Self>) {

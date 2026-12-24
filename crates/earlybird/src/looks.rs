@@ -212,9 +212,21 @@ pub fn small_simple(p: &Palette) -> Div {
     let channels = [70., 54., 62., 40., 58.].into_iter().enumerate();
     let channels = channels.map(|(n, wide)| bar(48., 18. + 22. * n as f32, wide, 7., p.muted));
     let said = [(0xB5493F, 58., 150.), (0x7B4FB8, 58., 120.), (0x2F66B3, 58., 166.)].into_iter().enumerate();
-    let said = said.flat_map(|(n, (colour, name, words))| {
-        let y = 16. + 40. * n as f32;
-        [spot(152., y, colour), bar(186., y + 2., name, 7., p.bright), bar(186., y + 15., words, 7., p.muted)]
+    let said = said.map(|(n, (colour, name, words))| {
+        // As long as there is room for.
+        let line = |wide: f32, colour: Hsla| bar(0., 0., wide, 7., colour).relative().max_w_full();
+        let lines = div()
+            .absolute()
+            .left(px(34.))
+            .right_0()
+            .top(px(2.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(line(name, p.bright))
+            .child(line(words, p.muted));
+        let row = div().absolute().left(px(152.)).right(px(12.)).top(px(16. + 40. * n as f32)).h(px(24.));
+        row.child(spot(0., 0., colour)).child(lines)
     });
     div()
         .relative()

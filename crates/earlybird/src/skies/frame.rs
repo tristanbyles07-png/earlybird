@@ -107,7 +107,17 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
             )
         });
     let menu = app.menu_open.then(|| menu::menu(app, cx));
-    page.child(behind).child(bar).child(body).children(call).children(menu).into_any_element()
+    let growing = app.moves.growing(app.room, style.night, cx);
+    let page = page.child(behind);
+    // What is on top stays where it is while a panel grows over the rest.
+    let page = match growing {
+        Some(growing) => {
+            let bar = div().absolute().top_0().left_0().w_full().child(bar);
+            page.child(div().flex_none().h(px(TOP))).child(body).child(growing).child(bar)
+        }
+        None => page.child(bar).child(body),
+    };
+    page.children(call).children(menu).into_any_element()
 }
 
 /// Something in the top bar that is clicked, not the bar itself, by which the window is moved.

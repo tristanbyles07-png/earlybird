@@ -225,6 +225,8 @@ pub struct Person {
     pub speaking: bool,
     pub sharing: bool,
     pub guest: bool,
+    /// If they have only just come: which arrival this is.
+    pub landed: Option<usize>,
 }
 
 impl Person {
@@ -259,6 +261,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
         member.map(|state| Who::on(state, key)).or_else(|| profile::known(&app.client, &node, None, key))
     };
     let status = app.call.as_ref().map(|c| &c.status);
+    let now = Instant::now();
     channels
         .iter()
         .zip(others.into_iter().zip(sharers))
@@ -271,6 +274,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
                 speaking: status.is_some_and(|s| s.talking),
                 sharing,
                 guest: false,
+                landed: app.moves.landed(id, &me, now),
             });
             let others = others.into_iter().filter_map(|m| {
                 Some(Person {
@@ -281,6 +285,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
                     speaking: ours && status.is_some_and(|s| s.speakers.contains(&m.key)),
                     sharing: sharers.contains(&m.key),
                     guest: app.client.let_in_by(&m.key).is_some(),
+                    landed: app.moves.landed(id, &m.key, now),
                 })
             });
             us.into_iter().chain(others).collect()
@@ -331,7 +336,7 @@ fn occupant(
 ) -> impl IntoElement + use<> {
     let p = palette(cx);
     let label = person.label();
-    let Person { who, muted, deafened, speaking, sharing, guest } = person;
+    let Person { who, muted, deafened, speaking, sharing, guest, .. } = person;
     let key = who.key;
     let mark = sharing.then(|| screen::mark(app, key, &who.name, here, index, cx));
     // A photo that moves does so while they speak.

@@ -95,6 +95,7 @@ fn all_pages(back: String, lines: Vec<pages::Line>, cx: &mut Context<Earlybird>)
             .test_support()
             .child(Icon::new(line.icon).size(px(20.)))
             .child(div().flex_1().min_w_0().truncate().child(line.name))
+            .children(line.unsaved.then(|| pages::unsaved_mark(cx)))
             .on_click(cx.listener(move |app, _, window, cx| app.open_page(line.place, window, cx)))
             .into_any_element()
     });

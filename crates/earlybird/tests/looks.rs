@@ -4,7 +4,10 @@
 
 mod desk;
 
+use std::rc::Rc;
+
 use desk::{Desk, Found, Shot, alike, pause, until};
+use earlybird_core::Node;
 use tempfile::TempDir;
 
 const SIZE: (u32, u32) = (1200, 780);
@@ -261,4 +264,40 @@ fn a_name_a_status_and_a_view_are_changed_on_one_page() {
         let top = Found { height: 120., ..bo.part("profile").unwrap() };
         is_dusk(&bo.picture("ada"), &top)
     });
+}
+
+/// Those who had Earlybird before there were two looks are told why it changed, once, and can have the old one back.
+#[test]
+#[ignore = "opens a copy of the app on the desktop"]
+fn those_who_had_it_before_are_told_once() {
+    // As if nobody had chosen: whatever this test is run in is not a choice either.
+    let nothing = [("EARLYBIRD_DESIGN", String::new())];
+    let data = Rc::new(TempDir::new().unwrap());
+    {
+        let mut node = Node::open(data.path()).unwrap();
+        node.set_display_name("Ada").unwrap();
+        node.create_server("Friends").unwrap();
+    }
+    let ada = Desk::open_with(data, "told", "ada", SIZE, &nothing);
+    until("it is said", || ada.shows("Use Simple"));
+    assert!(ada.in_skies(), "the new look is the usual one");
+    pause(700);
+    ada.picture("told");
+    ada.click("Use Simple");
+    until("the old look is back", || !ada.in_skies());
+    until("and the note has gone", || !ada.shows("Use Simple"));
+    pause(300);
+    ada.picture("simple-again");
+    let ada = Desk::open_with(ada.close(), "told", "ada", SIZE, &nothing);
+    until("it is open again", || ada.shows("Home"));
+    pause(700);
+    assert!(!ada.in_skies() && !ada.shows("Use Simple"));
+
+    // Whoever starts with it has nothing to be told.
+    let bo = Desk::open("told", "bo", SIZE, &nothing);
+    bo.go_by("Bo");
+    let bo = Desk::open_with(bo.close(), "told", "bo", SIZE, &nothing);
+    until("it is open again", || bo.shows("Home"));
+    pause(700);
+    assert!(bo.in_skies() && !bo.shows("Use Simple"));
 }

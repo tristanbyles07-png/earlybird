@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::sky::{self, Scenery};
 use super::view::View;
 use super::wire::{Seat, Wire, wire};
-use super::{GOLD, Ink, Kind, below, button, count, frame, view_here};
+use super::{GOLD, Ink, Kind, below, button, count, frame, moves, view_here};
 use crate::app::Earlybird;
 use crate::design::style;
 use crate::friends::Tab;
@@ -20,6 +20,7 @@ use crate::theme::palette;
 use crate::{channels, dialogs, events, friends, roles, talks};
 
 const WIDE: f32 = 408.;
+const FROM_TOP: f32 = 6.;
 /// The veil over everything else.
 const VEIL: (u32, u32) = (0x0505166B, 0x1B1C3B3D);
 
@@ -140,7 +141,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let low = app.room.height.as_f32() < 700.;
     let sky_high = if low { 150. } else { 196. };
     let view = view_here(app);
-    let sky = app.parts.skies.show(("menu", 0), Scenery::Open(view, sky::TOP), cx);
+    let sky = moves::sunrise(view, sky::TOP);
 
     let mut here: Vec<Who> = {
         let node = app.client.node();
@@ -325,7 +326,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .id("server-menu-panel")
         .absolute()
         .left(px(74.))
-        .top(px(6.))
+        .top(px(FROM_TOP))
         .w(px(WIDE))
         .max_h(px(most))
         .rounded(px(28.))
@@ -357,6 +358,6 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .occlude()
         .bg(veil)
         .on_mouse_down(MouseButton::Left, cx.listener(|app, _, _, cx| close(app, cx)))
-        .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
+        .child(moves::opening(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()), FROM_TOP));
     deferred(over).with_priority(1).into_any_element()
 }

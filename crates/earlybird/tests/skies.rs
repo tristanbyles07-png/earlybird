@@ -1,4 +1,5 @@
-//! Goes through Skies and takes a picture of every place in it, to be looked at. What is said is made up.
+//! Goes through the whole app and takes a picture of every place in it, to be looked at. What is said is made up. It goes
+//! through Skies, or through the other look with `EARLYBIRD_DESIGN` set to `simple`.
 //!
 //! `cargo test -p earlybird --features driver --test skies -- --ignored --nocapture`
 
@@ -25,9 +26,9 @@ fn say(who: &Desk, name: &str, text: &str, everyone: &[&Desk]) {
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn a_look_at_everything() {
-    let mut ada = Desk::open("skies", "ada", SIZE, &skies());
-    let bo = Desk::open("skies", "bo", SIZE, &skies());
-    let cleo = Desk::open("skies", "cleo", SIZE, &skies());
+    let mut ada = Desk::open("skies", "ada", SIZE, &[]);
+    let bo = Desk::open("skies", "bo", SIZE, &[]);
+    let cleo = Desk::open("skies", "cleo", SIZE, &[]);
     pause(400);
     ada.picture("first");
     ada.click("Your name");
@@ -36,6 +37,7 @@ fn a_look_at_everything() {
     ada.picture("first-named");
     ada.key("enter");
     until("Ada is home", || ada.shows("Create a server"));
+    let in_skies = ada.in_skies();
     bo.go_by("Bo");
     cleo.go_by("Cleo");
     pause(400);
@@ -88,7 +90,7 @@ fn a_look_at_everything() {
     ada.picture("menu");
     ada.key("escape");
     pause(200);
-    assert!(!ada.shows("Invite people"), "Esc closes the menu");
+    assert!(!ada.shows("Server settings"), "Esc closes the menu");
     ada.click("Home");
     pause(300);
     for server in ["Climbing", "Family"] {
@@ -98,25 +100,32 @@ fn a_look_at_everything() {
         until("there is a server", || ada.shows("Voice channel Lounge"));
         pause(400);
         ada.click("Home");
-        until("home again", || ada.part("add-create").is_some());
+        until("home again", || !ada.shows("Voice channel Lounge"));
     }
     pause(6500);
     ada.picture("home");
-    ada.click("Join Lounge");
+    if in_skies {
+        ada.click("Join Lounge");
+    } else {
+        ada.go_to("Friends");
+        ada.click("Voice channel Lounge");
+        ada.click("Home");
+    }
     until("in the call from home", || ada.shows("Voice connected: Lounge · Friends"));
     pause(700);
     ada.picture("home-in-call");
     ada.go_to("Friends");
     pause(500);
     ada.picture("call");
-    let other = if ada.shows("Day") { "Day" } else { "Night" };
-    ada.click(other);
-    pause(500);
-    ada.picture("call-other-light");
-    ada.click("Home");
-    pause(400);
-    ada.picture("home-other-light");
-    ada.go_to("Friends");
+    if in_skies {
+        ada.click(if ada.shows("Day") { "Day" } else { "Night" });
+        pause(500);
+        ada.picture("call-other-light");
+        ada.click("Home");
+        pause(400);
+        ada.picture("home-other-light");
+        ada.go_to("Friends");
+    }
     ada.resize((900, 560));
     pause(600);
     ada.picture("small");
@@ -146,17 +155,20 @@ fn page(desk: &Desk, kind: &str, page: &str) {
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn a_look_at_the_settings() {
-    let mut ada = Desk::open("skies-settings", "ada", SIZE, &skies());
-    let mut bo = Desk::open("skies-settings", "bo", SIZE, &skies());
+    let mut ada = Desk::open("skies-settings", "ada", SIZE, &[]);
+    let mut bo = Desk::open("skies-settings", "bo", SIZE, &[]);
     ada.resize((900, 560));
     pause(300);
     ada.picture("first-small");
     ada.resize(SIZE);
     ada.go_by("Ada");
     bo.go_by("Bo");
+    let in_skies = ada.in_skies();
     ada.add("add-create");
     ada.write("Night owls");
-    ada.click("Pines and northern lights");
+    if in_skies {
+        ada.click("Pines and northern lights");
+    }
     pause(400);
     ada.picture("start");
     ada.resize((900, 560));
@@ -179,6 +191,11 @@ fn a_look_at_the_settings() {
     ada.write("No spoilers. Losing is allowed, sulking is not.");
     ada.press("save-about");
     page(&ada, "Server settings", "Name and view");
+    if !in_skies {
+        // Its menu is with the channels, and those are not here now.
+        ada.key("escape");
+        until("the channels are back", || ada.shows("Server menu"));
+    }
     let code = ada.invite();
     bo.add("add-join");
     bo.write(&code);
@@ -191,6 +208,8 @@ fn a_look_at_the_settings() {
     bo.resize((900, 560));
     pause(400);
     bo.picture("look-small");
+    let join = bo.part("enter").expect("there is no button to join");
+    assert!(join.left + join.width < 900. && join.top + join.height < 560., "the button is cut off");
     bo.resize(SIZE);
     bo.press("enter");
     until("Bo has joined", || bo.shows("Channel general"));
@@ -255,19 +274,20 @@ fn a_look_at_the_settings() {
     pause(300);
     ada.picture("look-page-small");
     ada.resize(SIZE);
-    ada.click("Light: Day");
+    ada.click(if in_skies { "Light: Day" } else { "Light" });
     pause(400);
     ada.picture("look-by-day");
     page(&ada, "Settings", "You");
     // Over to the other design and back, with the page still open.
+    let (own, other) = if in_skies { ("Skies", "Simple") } else { ("Simple", "Skies") };
     ada.click("Look");
-    ada.click("Simple");
-    until("the other one is in use", || ada.shows("Simple, in use"));
+    ada.click(other);
+    until("the other one is in use", || ada.shows(&format!("{other}, in use")));
     pause(400);
-    ada.picture("look-simple");
-    ada.click("Skies");
-    until("it is back", || ada.shows("Skies, in use"));
-    ada.click("Light: Night");
+    ada.picture("look-other");
+    ada.click(own);
+    until("it is back", || ada.shows(&format!("{own}, in use")));
+    ada.click(if in_skies { "Light: Night" } else { "Dark" });
     pause(300);
     ada.key("escape");
     pause(300);
@@ -317,4 +337,26 @@ fn the_design_changes_in_the_middle_of_a_call() {
     }
     ada.key("enter");
     until("Bo gets it", || bo.shows("Ada: half a thought"));
+}
+
+/// Writing a message is what one does all day, so nothing but the conversation is drawn for it.
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn typing_draws_neither_the_view_nor_the_columns() {
+    let ada = Desk::open("typing", "ada", SIZE, &[]);
+    ada.go_by("Ada");
+    ada.add("add-create");
+    ada.write("Friends");
+    ada.key("enter");
+    until("there is a server", || ada.shows("Channel general"));
+    // Until the note about joining has gone, and all that moves is still.
+    pause(7000);
+    ada.write_by_hand("h");
+    pause(500);
+    let before = ada.drawn();
+    ada.write_by_hand("ello there, who is up for a film?");
+    pause(500);
+    let drawn = ada.drawn().split_off(before.len());
+    assert_eq!(ada.half_written(), "hello there, who is up for a film?");
+    assert!(drawn.is_empty(), "typing drew: {drawn:?}");
 }

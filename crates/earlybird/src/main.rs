@@ -25,6 +25,7 @@ mod looks;
 mod members;
 mod memory;
 mod model;
+mod order;
 mod pages;
 mod part;
 mod pictures;

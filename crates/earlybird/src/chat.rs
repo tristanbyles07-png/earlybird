@@ -25,7 +25,7 @@ use crate::model::{self, MessageRow, Row};
 use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
-use crate::sidebar::{find, tool};
+use crate::sidebar::{COLUMN, RAIL, find, tool};
 use crate::skies::{sky::ours, view_here};
 use crate::talks;
 use crate::theme::palette;
@@ -57,6 +57,12 @@ pub fn header(title: impl IntoElement, tools: Option<AnyElement>, cx: &App) -> D
         .gap_4()
         .child(div().flex_1().min_w_0().child(title))
         .children(tools)
+}
+
+/// Whether we are in this server or conversation, and not still waiting for it or only looking.
+pub fn is_ours(app: &Earlybird, server: &ServerId) -> bool {
+    let node = app.client.node();
+    node.talks().contains(server) || node.my_servers().contains(server)
 }
 
 pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
@@ -124,6 +130,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 app.open_page(pages::Place::Server(server, pages::Page::Events), window, cx);
             }))
     });
+    let roomy = app.room.width >= px(RAIL + 2. * COLUMN + 440.);
     let members = if app.show_members { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
     let tools = div()
         .flex_none()
@@ -147,7 +154,10 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 tool("pop-out", IconName::PictureInPicture2, "Open in its own window (Ctrl+Shift+O)")
                     .on_click(cx.listener(|app, _, window, cx| app.pop_out(window, cx))),
             )
-            .when(!skies, |this| this.child(div().w(px(150.)).child(find("Jump to…", cx))))
+            // The channel's name comes first where there is little room. Ctrl+K is there all the same.
+            .when(!skies && (roomy || !app.show_members), |this| {
+                this.child(div().w(px(150.)).child(find("Jump to…", cx)))
+            })
         });
     let drop_here = div()
         .absolute()

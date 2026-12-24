@@ -596,3 +596,109 @@ fn a_server_is_kept_in_order() {
     until("she has no say over Bo any more", || ada.part("profile").is_some());
     assert!(ada.part("owner").is_none() && ada.part("ban").is_none());
 }
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn servers_are_dragged_into_order() {
+    let ada = Desk::open("dragging", "ada", (1280, 800), &[]);
+    ada.go_by("Ada");
+    for name in ["Climbing", "Family", "Friends"] {
+        ada.click("Home");
+        ada.add("add-create");
+        ada.write(name);
+        ada.key("enter");
+        until("there is another server", || ada.shows("Channel general"));
+        pause(300);
+    }
+    /// From left to right in Skies, and from top to bottom in the plain design.
+    fn order(desk: &Desk) -> String {
+        let mut servers: Vec<_> = ["Climbing", "Family", "Friends"]
+            .iter()
+            .filter_map(|name| {
+                let found = desk.select(&format!("label:\"Server {name}\"")).pop()?;
+                Some((if desk.in_skies() { found.left } else { found.top } as i64, *name))
+            })
+            .collect();
+        servers.sort();
+        servers.into_iter().map(|(_, name)| name).collect::<Vec<_>>().join(" ")
+    }
+    let drag = |desk: &Desk, one: &str, on: &str| {
+        desk.tell(&format!("drag label:\"Server {one}\" to label:\"Server {on}\""));
+        // Where a panel would say what it is.
+        desk.tell("move 640 10");
+    };
+    ada.click("Home");
+    until("by name, at first", || order(&ada) == "Climbing Family Friends");
+    drag(&ada, "Friends", "Climbing");
+    until("the last one is first", || order(&ada) == "Friends Climbing Family");
+    drag(&ada, "Friends", "Climbing");
+    until("one further", || order(&ada) == "Climbing Friends Family");
+    drag(&ada, "Climbing", "Family");
+    until("and the first is last", || order(&ada) == "Friends Family Climbing");
+    ada.picture("dragged");
+
+    let data = ada.close();
+    let ada = Desk::open_with(data, "dragging", "ada", (1280, 800), &[]);
+    until("it is open again", || ada.shows("Home"));
+    ada.click("Home");
+    until("it stays that way", || order(&ada) == "Friends Family Climbing");
+    ada.click("Server Family");
+    until("a click still opens one", || ada.shows("Channel general"));
+}
+
+/// Finds something from anywhere, by part of its name.
+fn find(desk: &Desk, words: &str) {
+    desk.key("ctrl-k");
+    pause(500);
+    desk.write(words);
+    pause(200);
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn all_is_found_and_nothing_written_is_lost() {
+    let ada = Desk::open("finding", "ada", SIZE, &[]);
+    let bo = Desk::open("finding", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+
+    find(&ada, "sou");
+    assert!(ada.shows("Sounds on Settings"));
+    ada.picture("found");
+    ada.key("enter");
+    until("a page of the settings is open", || ada.shows("Settings: Sounds"));
+    find(&ada, "friends about");
+    ada.key("enter");
+    until("a page about the server is open", || ada.shows("Server settings: About and rules"));
+    pause(400);
+
+    // Written, and left without saving it.
+    ada.click("Where we play on Fridays");
+    ada.write("We play on Mondays");
+    pause(300);
+    ada.key("escape");
+    until("back at the conversation", || !ada.shows("Server settings: About and rules"));
+    assert!(ada.select("label:\"We play on Mondays\"").is_empty());
+    pause(700);
+    ada.picture("not-saved");
+    menu(&ada, "Roles");
+    until("another page has it marked", || ada.shows("Not saved yet"));
+    ada.picture("marked");
+    ada.click("About and rules");
+    until("it is still there", || {
+        ada.select("role:multilinetextinput").iter().any(|area| area.value == "We play on Mondays")
+    });
+    assert!(!ada.shows("Not saved yet"), "it is the page that is open");
+    ada.press("save-about");
+    until("it is saved", || ada.shows("Saved"));
+    ada.click("Roles");
+    pause(300);
+    assert!(!ada.shows("Not saved yet"));
+    ada.key("escape");
+    pause(300);
+
+    find(&ada, "bo");
+    ada.click("Bo on Write to them");
+    until("a conversation with Bo", || ada.shows("Conversation Bo"));
+}

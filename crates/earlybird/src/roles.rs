@@ -17,7 +17,7 @@ use crate::design::{corner, letters, style};
 use crate::dialogs;
 use crate::format::moment;
 use crate::model::Who;
-use crate::pages::{self, Inside, Page, Place, boxed, foot, head, note, part, warning, with_foot};
+use crate::pages::{self, Draft, Inside, Page, Place, boxed, foot, head, note, part, warning};
 use crate::profile::small_heading;
 use crate::skies::side;
 use crate::theme::palette;
@@ -241,7 +241,7 @@ struct Roles {
     /// How long somebody has a role that is given now.
     holds: Option<u64>,
     problem: Option<SharedString>,
-    saved: bool,
+    draft: Draft,
     _changes: Subscription,
 }
 
@@ -254,11 +254,12 @@ pub fn page(
     cx: &mut Context<Earlybird>,
 ) -> Inside {
     let all = app.client.node().server(&server).map_or_else(Vec::new, |state| state.roles.clone());
-    let app = cx.entity();
+    let (app, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let roles = cx.new(|cx| {
         let changes = cx.observe_in(&app, window, |this: &mut Roles, _, window, cx| this.follow(window, cx));
         let mut roles =
-            Roles { app, server, whose, editing: None, holds: None, problem: None, saved: false, _changes: changes };
+            Roles { app, server, whose, editing: None, holds: None, problem: None, draft: kept, _changes: changes };
         match all.first() {
             _ if whose.is_some() => roles.add(&all, window, cx),
             Some(first) => roles.edit(first, false, window, cx),
@@ -266,7 +267,7 @@ pub fn page(
         }
         roles
     });
-    with_foot(roles, |roles, cx| roles.buttons(cx).map(|buttons| foot(buttons, cx)), cx)
+    Inside::with_foot(roles, draft, |roles, cx| roles.buttons(cx).map(|buttons| foot(buttons, cx)), cx)
 }
 
 /// Adds a role while looking at someone's, and goes back to them.
@@ -334,7 +335,8 @@ impl Roles {
             dialogs::focus_later(&name, window, cx);
         }
         self.editing = Some(Editing { id, kept: info.clone(), info, name, colours, _typing: typing });
-        (self.problem, self.saved) = (None, false);
+        self.problem = None;
+        self.draft.start_over();
         cx.notify();
     }
 
@@ -401,7 +403,7 @@ impl Roles {
         if let Some(editing) = &mut self.editing {
             (editing.id, editing.kept) = (now, info);
         }
-        self.saved = true;
+        self.draft.saved();
         if self.whose.is_some() {
             self.leave(window, cx);
         }
@@ -410,6 +412,7 @@ impl Roles {
     /// Goes back to where a new role was asked for.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
+        self.draft.start_over();
         if let Some(who) = self.whose.take() {
             let server = self.server;
             self.app.update(cx, |app, cx| {
@@ -720,9 +723,12 @@ impl Roles {
         });
         let changed = id.is_none() || editing.written(cx).as_ref() != Some(&editing.kept);
         let save = ours.then(|| {
-            let save = pages::save("save-role", "Save role", changed, self.saved);
+            let save = self.draft.button("save-role", "Save role", changed);
             save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
         });
+        // A new one that has no name yet is nothing to come back to.
+        let named = id.is_some() || !editing.name.read(cx).value().trim().is_empty();
+        self.draft.set_unsaved(ours && changed && named);
         Some(
             div()
                 .max_w(px(WIDE))
