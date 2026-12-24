@@ -30,6 +30,7 @@ use crate::sound::{Sound, Tap};
 use crate::{Eased, Preview, Quality, Share, ShareSettings, Source, VideoFrame, Viewer, glimpses, sources};
 
 mod load;
+mod quality;
 
 fn whole(width: u32, height: u32) -> RECT {
     RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }
@@ -356,7 +357,7 @@ fn the_viewer_window_shows_the_stream() {
     let settings = ShareSettings { fps: 60, quality: Quality::P1080 };
     let (sender, frames) = async_channel::bounded(64);
     let pattern = Share::start(Source::Pattern, settings, sender, None).unwrap();
-    let viewer = Viewer::open("Test stream".into(), frames, false).unwrap();
+    let viewer = Viewer::open("Test stream".into(), frames, false, || ()).unwrap();
     std::thread::sleep(Duration::from_millis(2300));
     let stats = viewer.stats();
     println!("{stats:?}");

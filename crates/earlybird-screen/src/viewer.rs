@@ -45,8 +45,9 @@ pub struct ViewerStats {
     pub bitrate: u64,
 }
 
-#[derive(Default)]
 struct Shared {
+    /// Asks for a key frame.
+    lost: Box<dyn Fn() + Send + Sync>,
     stop: AtomicBool,
     closed: AtomicBool,
     window: AtomicIsize,
@@ -64,9 +65,22 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// With `focus`, the new window takes the keyboard, as a window someone asked for should.
-    pub fn open(title: String, frames: async_channel::Receiver<Arc<VideoFrame>>, focus: bool) -> Result<Self> {
-        let shared = Arc::new(Shared::default());
+    /// With `focus`, the new window takes the keyboard, as a window someone asked for should. `lost` is called when a
+    /// picture was damaged, so that only a key frame helps.
+    pub fn open(
+        title: String,
+        frames: async_channel::Receiver<Arc<VideoFrame>>,
+        focus: bool,
+        lost: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let shared = Arc::new(Shared {
+            lost: Box::new(lost),
+            stop: AtomicBool::default(),
+            closed: AtomicBool::default(),
+            window: AtomicIsize::default(),
+            stats: Mutex::default(),
+            problem: Mutex::default(),
+        });
         let (ready, started) = channel();
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -177,13 +191,14 @@ fn watch(
                     failures = 0;
                 }
                 Ok(false) => {}
-                // A damaged picture: wait for the next key frame, and give up if that keeps failing.
+                // A damaged picture: ask for a key frame, and give up if that keeps failing.
                 Err(error) => {
                     waiting_for_key = true;
                     failures += 1;
                     if failures > 5 {
                         return Err(error);
                     }
+                    (shared.lost)();
                 }
             }
         }

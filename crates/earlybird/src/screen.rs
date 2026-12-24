@@ -134,7 +134,9 @@ impl Earlybird {
         let name = who.map_or_else(String::new, |who| who.name.to_string());
         let pictures = self.client.watch(key)?;
         // Test builds run on a desktop someone may be using, so their windows never take the keyboard.
-        let viewer = Viewer::open(format!("{name}'s screen"), pictures, !cfg!(feature = "driver"))
+        let focus = !cfg!(feature = "driver");
+        let lost = self.client.picture_lost();
+        let viewer = Viewer::open(format!("{name}'s screen"), pictures, focus, lost)
             .inspect_err(|_| self.client.stop_watching())?;
         call.watching = Some(Watching { from: key, name, viewer });
         Ok(())

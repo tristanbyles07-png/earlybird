@@ -205,6 +205,11 @@ impl Watching {
         self.skipping = self.pictures.try_send(Arc::new(picture)).is_err();
     }
 
+    /// The viewer cannot go on from the pictures it has.
+    pub fn lose(&mut self) {
+        self.skipping = true;
+    }
+
     /// Whether to ask for a key frame now, having dropped pictures.
     pub fn key_wanted(&mut self) -> bool {
         let ask = self.skipping && self.asked_key.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -284,5 +289,20 @@ mod tests {
         assert!(viewer.is_empty());
         watching.deliver((*picture(true)).clone());
         assert_eq!(viewer.len(), 1);
+    }
+
+    #[test]
+    fn a_viewer_with_a_damaged_picture_asks_for_a_key_frame() {
+        let (sender, viewer) = async_channel::bounded(8);
+        let mut watching = Watching::new([1; 32], 7, sender);
+        watching.deliver((*picture(true)).clone());
+        assert!(!watching.key_wanted());
+        watching.lose();
+        assert!(watching.key_wanted());
+        watching.deliver((*picture(false)).clone());
+        assert_eq!(viewer.len(), 1, "it cannot use this one");
+        watching.deliver((*picture(true)).clone());
+        assert_eq!(viewer.len(), 2);
+        assert!(!watching.key_wanted());
     }
 }

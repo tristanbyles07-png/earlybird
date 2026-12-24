@@ -19,8 +19,12 @@ use crate::mf::{device_manager, memory_sample, pair, sample_bytes, video_type};
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long `encode` waits for the picture it just gave to come out again.
 const WAIT_FOR_OUTPUT: Duration = Duration::from_millis(30);
-/// Seconds between key frames when nobody asks for one.
-const KEY_EVERY: u32 = 4;
+/// Seconds between key frames when nobody asks for one. Everyone who joins or loses their place asks, and each key frame
+/// costs the pictures around it their sharpness.
+const KEY_EVERY: u32 = 30;
+/// How far graphics cards may run ahead of the bits a second they were given, in milliseconds. Left to itself, one sent
+/// twice what it was asked for when a connection got worse. With much less than this, text is a blur after a key frame.
+const AHEAD: u32 = 300;
 /// For the software encoder: how many of the processor's threads it may use at most, and how much care it takes over
 /// each picture, of 100. A smooth screen matters more than the last bit of sharpness.
 const MOST_THREADS: usize = 8;
@@ -126,7 +130,7 @@ impl Encoder {
         let EncoderSettings { width, height, fps, bitrate } = self.settings;
         // Some encoders only listen to these before the formats are set.
         self.control(&CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR.0 as u32);
-        self.control(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
+        self.control_bitrate();
         self.control(&CODECAPI_AVLowLatencyMode, true);
         self.control(&CODECAPI_AVEncMPVGOPSize, fps * KEY_EVERY);
         self.control(&CODECAPI_AVEncMPVDefaultBPictureCount, 0u32);
@@ -135,6 +139,8 @@ impl Encoder {
             let threads = std::thread::available_parallelism().map_or(2, |all| (all.get() / 2).clamp(1, MOST_THREADS));
             self.control(&CODECAPI_AVEncNumWorkerThreads, threads as u32);
             self.control(&CODECAPI_AVEncCommonQualityVsSpeed, CARE);
+            // Fewer bits for the same picture, for hardly any work. Graphics cards do this unasked.
+            self.control(&CODECAPI_AVEncH264CABACEnable, true);
         }
         unsafe {
             let output = video_type(&MFVideoFormat_H264)?;
@@ -165,7 +171,16 @@ impl Encoder {
     pub fn set_bitrate(&mut self, bitrate: u32) {
         if bitrate != self.settings.bitrate {
             self.settings.bitrate = bitrate;
-            self.control(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
+            self.control_bitrate();
+        }
+    }
+
+    fn control_bitrate(&self) {
+        let bitrate = self.settings.bitrate;
+        self.control(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
+        if self.hardware {
+            // In bytes.
+            self.control(&CODECAPI_AVEncCommonBufferSize, bitrate / 8 / 1000 * AHEAD);
         }
     }
 

@@ -39,7 +39,8 @@
 - Voices are sent at 256 kbit/s, with their full range of sound
 - On a weak line, voices switch to a light, sturdy version and back
 - A stream lowers itself when the connection or the PC cannot keep up, and says so
-- Streams made without a graphics card's help take a fifth of the time per picture
+- Streams made without a graphics card's help take a fifth of the time per picture, and are sharper
+- Moving pictures stay sharp: a stream no longer blurs for a moment every four seconds
 - Only the parts of the window that change are drawn again
 - No yellow border around what you share on Windows 11
 - Your identity key is locked to your Windows account
@@ -48,6 +49,8 @@
 
 - The harsh, very loud noise when someone paused or a packet was late
 - Someone whose PC crashed could be kept out for up to half a minute
+- A stream kept sending too much when a connection got slower, so it arrived late
+- A terminal opened beside the app in builds made for development
 
 ## 0.1.0 - 2026-12-23
 

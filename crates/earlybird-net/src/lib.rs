@@ -707,6 +707,16 @@ impl Client {
         }
     }
 
+    /// For whoever shows the screen we are watching to call when a picture was damaged: asks for one to start from again.
+    pub fn picture_lost(&self) -> impl Fn() + Send + Sync + 'static {
+        let shared = self.shared.clone();
+        move || {
+            if let Some(watching) = &mut lock(&shared.screen).watching {
+                watching.lose();
+            }
+        }
+    }
+
     /// Whose screen we are watching.
     pub fn watching(&self) -> Option<Key> {
         lock(&self.shared.screen).watching.as_ref().map(|watching| watching.from)
