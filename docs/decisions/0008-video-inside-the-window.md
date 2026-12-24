@@ -28,6 +28,7 @@ from the same makers, has the same functions, and is built for all of the app.
 ## Costs
 
 - `gpui-fast` is younger than the toolkit it stands in for. The tests of the whole app run with it.
+- It makes the program between 4 and 5 MB larger.
 - While a stream is on the stage, the interface has two layers instead of one, which takes a little more of the graphics
   card's memory.
 - A picture that the app takes of its own window does not have the video in it. The tests ask Windows for one instead.
