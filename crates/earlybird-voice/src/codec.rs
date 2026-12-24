@@ -4,9 +4,10 @@ use std::ptr::{self, NonNull};
 
 use anyhow::{Result, bail, ensure};
 use unsafe_libopus::{
-    OPUS_APPLICATION_AUDIO, OPUS_OK, OPUS_SET_BITRATE_REQUEST, OPUS_SET_COMPLEXITY_REQUEST, OpusDecoder, OpusEncoder,
-    opus_decode_float, opus_decoder_create, opus_decoder_destroy, opus_encode_float, opus_encoder_create,
-    opus_encoder_ctl, opus_encoder_destroy,
+    OPUS_APPLICATION_AUDIO, OPUS_APPLICATION_VOIP, OPUS_OK, OPUS_SET_BITRATE_REQUEST, OPUS_SET_COMPLEXITY_REQUEST,
+    OPUS_SET_INBAND_FEC_REQUEST, OPUS_SET_PACKET_LOSS_PERC_REQUEST, OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE,
+    OpusDecoder, OpusEncoder, opus_decode_float, opus_decoder_create, opus_decoder_destroy, opus_encode_float,
+    opus_encoder_create, opus_encoder_ctl, opus_encoder_destroy,
 };
 
 use crate::{FRAME, MAX_PACKET, SAMPLE_RATE};
@@ -14,6 +15,10 @@ use crate::{FRAME, MAX_PACKET, SAMPLE_RATE};
 /// Bits a second for a voice. Friends connect straight to each other, so there is no server to spare: this is about
 /// where more stops making a measurable difference.
 const VOICE_BITRATE: i32 = 256_000;
+/// The same over a connection that loses packets or cannot carry that much. Each packet then also has a rough copy of
+/// the one before it.
+const LIGHT_BITRATE: i32 = 40_000;
+const LIGHT_EXPECTED_LOSS: i32 = 15;
 /// The largest packet we make. One that does not fit a single network packet, which can be as small as 1,200 bytes with
 /// everything around it, would not be sent at all.
 pub(crate) const MAX_SENT: usize = 1_000;
@@ -36,18 +41,14 @@ impl Encoder {
         Ok(encoder)
     }
 
-    /// How version 0.1.0 encoded voices, to check that we play them well.
-    #[cfg(test)]
-    pub fn voice_of_0_1_0() -> Result<Self> {
-        use unsafe_libopus::{
-            OPUS_APPLICATION_VOIP, OPUS_SET_INBAND_FEC_REQUEST, OPUS_SET_PACKET_LOSS_PERC_REQUEST,
-            OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE,
-        };
+    /// For a voice sent to someone with a weak connection.
+    pub fn light_voice() -> Result<Self> {
         let mut encoder = Self::create(1, OPUS_APPLICATION_VOIP)?;
-        encoder.set(OPUS_SET_BITRATE_REQUEST, 32_000)?;
+        encoder.set(OPUS_SET_BITRATE_REQUEST, LIGHT_BITRATE)?;
+        encoder.set(OPUS_SET_COMPLEXITY_REQUEST, 10)?;
         encoder.set(OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE)?;
         encoder.set(OPUS_SET_INBAND_FEC_REQUEST, 1)?;
-        encoder.set(OPUS_SET_PACKET_LOSS_PERC_REQUEST, 10)?;
+        encoder.set(OPUS_SET_PACKET_LOSS_PERC_REQUEST, LIGHT_EXPECTED_LOSS)?;
         Ok(encoder)
     }
 

@@ -3,7 +3,9 @@
 
 mod book;
 mod files;
+mod guest;
 mod hub;
+mod line;
 mod picture;
 mod screen;
 mod voice;
@@ -17,12 +19,14 @@ use std::thread::JoinHandle;
 use anyhow::{Context, Result, ensure};
 use earlybird_core::share::{free_place, free_space};
 use earlybird_core::{
-    Backup, ChannelKind, EventId, FriendNews, Key, Node, PictureId, Pictures, ServerId, ShareId, Shared as SharedFiles,
-    SignedEvent, Ticket, VideoFrame, now_ms,
+    Backup, ChannelKind, EventId, FriendNews, Key, Node, PictureId, Pictures, PutOut, ServerId, ShareId,
+    Shared as SharedFiles, SignedEvent, Ticket, VideoFrame, now_ms,
 };
 use iroh::EndpointAddr;
 
 pub use files::{Download, DownloadNow, DownloadState};
+pub use guest::Visiting;
+pub use screen::Ask;
 pub use voice::{Status, VoiceMember, VoiceSpot};
 
 pub use wire::InviteCode;
@@ -51,6 +55,8 @@ pub enum Update {
     Sound(PictureId),
     /// Someone asks to be our friend, or has agreed to be.
     Friend(Key, FriendNews),
+    /// We are no longer let into the call we were a guest in.
+    VisitOver,
 }
 
 pub(crate) enum Command {
@@ -111,6 +117,18 @@ pub(crate) enum Command {
         text: String,
         answer: async_channel::Sender<Result<InviteCode>>,
     },
+    /// Leave an invitation to the call we are in, and answer with its text.
+    InviteGuest {
+        answer: async_channel::Sender<Result<String>>,
+    },
+    /// Use such an invitation.
+    Visit {
+        text: String,
+        answer: async_channel::Sender<Result<Visiting>>,
+    },
+    /// We have left the call we were a guest in.
+    EndVisit(Box<guest::Visit>),
+    PutOut(Box<PutOut>),
     Stop,
 }
 
@@ -124,6 +142,7 @@ pub(crate) struct Shared {
     screen: Mutex<screen::ScreenBoard>,
     status: Mutex<voice::StatusBoard>,
     files: Mutex<files::Board>,
+    guests: Mutex<guest::Board>,
 }
 
 impl Shared {
@@ -134,12 +153,15 @@ impl Shared {
     }
 }
 
+/// 20 ms of our voice: its number, the packet, and a smaller one for those whose connection is weak, if there is one.
+pub type Said = (u32, Vec<u8>, Option<Vec<u8>>);
+
 /// Audio on its way in and out.
 pub(crate) struct AudioQueues {
     /// (who, number, packet) from the others in our voice channel.
     pub heard: async_channel::Sender<(Key, u32, Vec<u8>)>,
-    /// (number, packet) of our own, to send them.
-    pub said: async_channel::Receiver<(u32, Vec<u8>)>,
+    /// Our own, to send them.
+    pub said: async_channel::Receiver<Said>,
     /// (number, packet) of the sound of the screen we are watching.
     pub share_heard: async_channel::Sender<(u32, Vec<u8>)>,
     /// (number, packet) of our shared screen's sound, to send to those watching.
@@ -162,7 +184,7 @@ struct Network {
     commands: async_channel::Sender<Command>,
     updates: async_channel::Receiver<Update>,
     heard: async_channel::Receiver<(Key, u32, Vec<u8>)>,
-    said: async_channel::Sender<(u32, Vec<u8>)>,
+    said: async_channel::Sender<Said>,
     share_heard: async_channel::Receiver<(u32, Vec<u8>)>,
     share_said: async_channel::Sender<(u32, Vec<u8>)>,
     thread: Option<JoinHandle<()>>,
@@ -221,6 +243,7 @@ impl Client {
             screen: Mutex::default(),
             status: Mutex::default(),
             files: Mutex::new(files::Board { fetches, ..Default::default() }),
+            guests: Mutex::default(),
         });
         let network = Network::start(shared.clone(), reach)?;
         Ok(Self { shared, reach, network })
@@ -460,7 +483,8 @@ impl Client {
     /// Joins a voice channel, leaving any other. Others are told; the sound
     /// itself goes through `voice_heard` and `voice_said`.
     pub fn join_voice(&self, server: ServerId, channel: EventId, muted: bool, deafened: bool) -> Result<()> {
-        {
+        let visiting = self.visiting().is_some_and(|place| (place.server, place.channel) == (server, channel));
+        if !visiting {
             let node = self.node();
             let state = node.server(&server).context("no such server")?;
             ensure!(state.members.contains_key(&node.me()), "you are not a member");
@@ -471,6 +495,9 @@ impl Client {
         // Screens are shared within a channel.
         self.stop_sharing();
         self.stop_watching();
+        if !visiting {
+            self.end_visit();
+        }
         lock(&self.shared.voice).mine = Some(VoiceSpot { server, channel, muted, deafened });
         self.send(Command::Voice);
         Ok(())
@@ -481,6 +508,62 @@ impl Client {
         self.stop_watching();
         lock(&self.shared.voice).mine = None;
         self.send(Command::Voice);
+        self.end_visit();
+    }
+
+    /// Makes an invitation to the voice channel we are in, such as Earlybird/+KJEvSVbhk, for people who are not on the
+    /// server. It works for 12 hours, while we have Earlybird open. The answer comes once it can be used.
+    pub fn invite_guest(&self) -> async_channel::Receiver<Result<String>> {
+        let (answer, result) = async_channel::bounded(1);
+        self.send(Command::InviteGuest { answer });
+        result
+    }
+
+    /// Uses such an invitation. The answer comes once we are let in, and says which channel to join.
+    pub fn visit(&self, text: &str) -> async_channel::Receiver<Result<Visiting>> {
+        let (answer, result) = async_channel::bounded(1);
+        self.send(Command::Visit { text: text.to_owned(), answer });
+        result
+    }
+
+    /// The channel we are a guest in, or may be.
+    pub fn visiting(&self) -> Option<Visiting> {
+        lock(&self.shared.guests).visiting().cloned()
+    }
+
+    fn end_visit(&self) {
+        if let Some(visit) = lock(&self.shared.guests).visit.take() {
+            self.send(Command::EndVisit(Box::new(visit)));
+        }
+    }
+
+    /// What someone is called that we only know from a call with guests.
+    pub fn guest_name(&self, key: &Key) -> Option<String> {
+        lock(&self.shared.guests).name_of(key)
+    }
+
+    /// Who let this guest in. `None` for anyone who is not a guest of ours.
+    pub fn let_in_by(&self, key: &Key) -> Option<Key> {
+        lock(&self.shared.guests).guests.get(key).map(|guest| guest.pass.issuer)
+    }
+
+    pub fn may_put_out(&self, key: &Key) -> bool {
+        let node = self.node();
+        let board = lock(&self.shared.guests);
+        let Some(pass) = board.guests.get(key).map(|guest| &guest.pass) else { return false };
+        node.server(&pass.server).is_some_and(|state| state.may_put_out(&node.me(), pass, now_ms()))
+    }
+
+    /// Puts a guest out of the call. They cannot come back without a new invitation.
+    pub fn put_out(&self, key: &Key) -> Result<()> {
+        ensure!(self.may_put_out(key), "only whoever let them in, or someone who looks after people, can do that");
+        let out = {
+            let node = self.node();
+            let pass = lock(&self.shared.guests).guests.get(key).map(|guest| guest.pass.clone());
+            PutOut::new(pass.context("they have left")?, &node.secret_key())
+        };
+        self.send(Command::PutOut(Box::new(out)));
+        Ok(())
     }
 
     /// Changes what others see us doing.
@@ -532,7 +615,8 @@ impl Client {
             .map(|(key, p)| VoiceMember { key: *key, muted: p.spot.muted, deafened: p.spot.deafened })
             .collect();
         let node = self.node();
-        members.retain(|m| voice::both_members(&node, &server, &m.key));
+        let spot = VoiceSpot { server, channel, muted: false, deafened: false };
+        members.retain(|m| guest::together(&node, &self.shared.guests, &spot, &m.key));
         members
     }
 
@@ -541,23 +625,29 @@ impl Client {
         self.network.heard.clone()
     }
 
-    /// Takes our own audio to the others in our voice channel: (number, packet).
-    pub fn voice_said(&self) -> async_channel::Sender<(u32, Vec<u8>)> {
+    /// Takes our own audio to the others in our voice channel.
+    pub fn voice_said(&self) -> async_channel::Sender<Said> {
         self.network.said.clone()
     }
 
-    /// Offers our screen to the voice channel we are in. `pictures` go to whoever watches, and `request_key` is called
-    /// when a watcher needs a key frame.
+    /// How many in our voice channel have a connection too weak for our full voice. They get the light one.
+    pub fn weak_lines(&self) -> usize {
+        lock(&self.shared.voice).lines.values().filter(|line| line.weak).count()
+    }
+
+    /// Offers our screen to the voice channel we are in. `pictures`, of `bitrate` bits a second at most, go to whoever
+    /// watches. `ask` is called when they need something else.
     pub fn start_sharing(
         &self,
         pictures: async_channel::Receiver<Arc<VideoFrame>>,
-        request_key: impl Fn() + Send + Sync + 'static,
+        bitrate: u32,
+        ask: impl Fn(Ask) + Send + Sync + 'static,
     ) -> Result<()> {
         ensure!(self.voice().is_some(), "join a voice channel first");
         let mut id = [0; 4];
         getrandom::fill(&mut id).context("no random numbers")?;
         let share = u32::from_le_bytes(id);
-        lock(&self.shared.screen).offer = Some(screen::Offer::new(share, Arc::new(request_key)));
+        lock(&self.shared.screen).offer = Some(screen::Offer::new(share, bitrate, Arc::new(ask)));
         self.send(Command::Share { share, pictures });
         self.send(Command::Voice);
         Ok(())

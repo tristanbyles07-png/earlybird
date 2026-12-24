@@ -4,11 +4,11 @@
 //! that adds in delay. It says nothing about an internet connection.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use earlybird_core::ChannelKind;
-use earlybird_net::{Client, Reach};
+use earlybird_net::{Ask, Client, Reach};
 use tempfile::TempDir;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 
@@ -108,7 +108,16 @@ fn five_watchers_get_full_hd_at_sixty_a_second() {
     let (send, queued) = async_channel::bounded(8);
     let key_wanted = Arc::new(AtomicBool::new(true));
     let asked = key_wanted.clone();
-    ada.start_sharing(queued, move || asked.store(true, Ordering::Relaxed)).unwrap();
+    let (lowest, asked_rate) = (Arc::new(AtomicU32::new(BITRATE)), Arc::new(AtomicU32::new(BITRATE)));
+    let (lower, rate) = (lowest.clone(), asked_rate.clone());
+    ada.start_sharing(queued, BITRATE, move |ask| match ask {
+        Ask::KeyFrame => asked.store(true, Ordering::Relaxed),
+        Ask::Bitrate(bits) => {
+            rate.store(bits, Ordering::Relaxed);
+            lower.fetch_min(bits, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
     let ada_key = ada.node().me();
     let watchers: Vec<_> = friends
         .iter()
@@ -143,6 +152,7 @@ fn five_watchers_get_full_hd_at_sixty_a_second() {
         let picture = &pictures[index as usize % pictures.len()];
         converter.draw(&gpu, &screen, 0, whole(width, height), picture).unwrap();
         let force_key = key_wanted.swap(false, Ordering::Relaxed);
+        encoder.set_bitrate(asked_rate.load(Ordering::Relaxed));
         let mut out = encoder.encode(&gpu, picture, epoch.elapsed().as_micros() as u64, force_key).unwrap();
         index += 1;
         // As the app does: falling behind lowers the rate, it is not made up in a burst.
@@ -174,6 +184,7 @@ fn five_watchers_get_full_hd_at_sixty_a_second() {
     ada.stop_sharing();
 
     println!("encoder: {} (graphics card: {})", encoder.name, encoder.hardware);
+    println!("lowest rate asked for: {} kbit/s", lowest.load(Ordering::Relaxed) / 1000);
     println!(
         "sharer: {sent} pictures in {ran:.0} s = {:.2} a second, {:.2} Mbit/s, {keys} key frames, \
          {dropped} dropped before the network, worst loss {:.2}%",

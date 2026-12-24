@@ -39,6 +39,11 @@ const SPEAKING_LEVEL: f32 = 0.01;
 const SPEAKING_HOLD: u32 = 10;
 /// Most people decoded at once.
 const MAX_PEERS: usize = 64;
+/// Frames a new encoder for weak connections hears before its packets are used (200 ms), so that changing over to it is
+/// not heard.
+const WARM: u32 = 10;
+/// The loudest anyone can be made: twice as loud as they are sent.
+pub const MAX_VOLUME: f32 = 2.0;
 
 /// How long sound takes to come up from nothing, per channel (5 ms).
 const FADE_IN: usize = 240;
@@ -97,6 +102,59 @@ impl Incoming {
 struct Remote {
     sound: Incoming,
     speaking: u32,
+    loudness: Loudness,
+}
+
+/// How loud we like someone, and how loud they were at the end of the last frame.
+#[derive(Clone, Copy)]
+struct Loudness {
+    wanted: f32,
+    now: f32,
+}
+
+impl Loudness {
+    fn new(wanted: f32) -> Self {
+        Self { wanted, now: wanted }
+    }
+
+    /// Goes to the loudness wanted within the frame, so that a change does not click.
+    fn apply(&mut self, frame: &mut [f32], channels: usize) {
+        if (self.now, self.wanted) != (1.0, 1.0) {
+            let moments = (frame.len() / channels) as f32;
+            for (n, moment) in frame.chunks_exact_mut(channels).enumerate() {
+                let volume = self.now + (self.wanted - self.now) * (n + 1) as f32 / moments;
+                moment.iter_mut().for_each(|sample| *sample *= volume);
+            }
+        }
+        self.now = self.wanted;
+    }
+}
+
+/// How loud each person's voice should be here, and the screen being watched. One is as they are sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Volumes {
+    pub voices: HashMap<PeerId, f32>,
+    pub screen: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self { voices: HashMap::new(), screen: 1.0 }
+    }
+}
+
+impl Volumes {
+    fn of(&self, person: &PeerId) -> f32 {
+        self.voices.get(person).map_or(1.0, |volume| volume.clamp(0.0, MAX_VOLUME))
+    }
+}
+
+/// 20 ms of what we say.
+pub struct Spoken {
+    pub number: u32,
+    pub packet: Vec<u8>,
+    /// The same for weak connections, while anyone has one.
+    pub light: Option<Vec<u8>>,
 }
 
 pub struct Engine {
@@ -110,11 +168,15 @@ pub struct Engine {
     held: VecDeque<(u32, Box<[f32; FRAME]>)>,
     open_for: u32,
     encoder: Encoder,
+    /// The encoder for weak connections, and how many frames it has heard.
+    light: Option<(Encoder, u32)>,
     number: u32,
     sending: bool,
     peers: HashMap<PeerId, Remote>,
     /// The sound of a screen being watched, kept apart from voices as it is stereo.
     screen: Option<Incoming>,
+    screen_loudness: Loudness,
+    volumes: Volumes,
     /// Soundboard sounds (stereo) still to be mixed in. They are treated as someone's voice is.
     board: VecDeque<f32>,
     /// Sounds of our own (stereo), such as the one for someone joining, still to be mixed in.
@@ -210,10 +272,13 @@ impl Engine {
             held: VecDeque::new(),
             open_for: 0,
             encoder: Encoder::voice()?,
+            light: None,
             number: 0,
             sending: false,
             peers: HashMap::new(),
             screen: None,
+            screen_loudness: Loudness::new(1.0),
+            volumes: Volumes::default(),
             board: VecDeque::new(),
             own: VecDeque::new(),
             own_for: 0,
@@ -255,6 +320,22 @@ impl Engine {
         self.deafened = deafened;
     }
 
+    /// Whether to encode our voice for weak connections as well.
+    pub fn set_light(&mut self, wanted: bool) -> Result<()> {
+        if wanted != self.light.is_some() {
+            self.light = wanted.then(Encoder::light_voice).transpose()?.map(|encoder| (encoder, 0));
+        }
+        Ok(())
+    }
+
+    pub fn set_volumes(&mut self, volumes: Volumes) {
+        for (person, remote) in &mut self.peers {
+            remote.loudness.wanted = volumes.of(person);
+        }
+        self.screen_loudness.wanted = volumes.screen.clamp(0.0, MAX_VOLUME);
+        self.volumes = volumes;
+    }
+
     /// The microphone is gone, so nothing is being said.
     pub(crate) fn stop_capture(&mut self) {
         self.raw.clear();
@@ -265,7 +346,7 @@ impl Engine {
     }
 
     /// Takes microphone samples and appends the numbered packets to send.
-    pub fn capture(&mut self, samples: &[f32], packets: &mut Vec<(u32, Vec<u8>)>) -> Result<()> {
+    pub fn capture(&mut self, samples: &[f32], packets: &mut Vec<Spoken>) -> Result<()> {
         self.raw.extend_from_slice(samples);
         let block = self.capture_rate as usize / 100;
         let from = StreamConfig::new(self.capture_rate, 1);
@@ -291,7 +372,7 @@ impl Engine {
     }
 
     /// Sends the finished frame if someone is talking into the microphone.
-    fn gate(&mut self, packets: &mut Vec<(u32, Vec<u8>)>) -> Result<()> {
+    fn gate(&mut self, packets: &mut Vec<Spoken>) -> Result<()> {
         let mut frame = Box::new([0.0; FRAME]);
         frame.copy_from_slice(&self.frame[..FRAME]);
         // Every frame is numbered, sent or not, so listeners can tell a pause
@@ -303,10 +384,10 @@ impl Engine {
         let open = self.open_for > 0 && !self.muted;
         self.sending = open;
         if open {
-            for (number, before) in self.held.drain(..) {
-                packets.push((number, self.encoder.encode(&before[..])?));
+            self.held.push_back((number, frame));
+            while let Some((number, frame)) = self.held.pop_front() {
+                packets.push(self.encode(number, &frame[..])?);
             }
-            packets.push((number, self.encoder.encode(&frame[..])?));
         } else if !self.muted {
             if self.held.len() == LEAD_IN {
                 self.held.pop_front();
@@ -314,6 +395,18 @@ impl Engine {
             self.held.push_back((number, frame));
         }
         Ok(())
+    }
+
+    fn encode(&mut self, number: u32, frame: &[f32]) -> Result<Spoken> {
+        let light = match &mut self.light {
+            Some((encoder, heard)) => {
+                let packet = encoder.encode(frame)?;
+                *heard = heard.saturating_add(1);
+                (*heard > WARM).then_some(packet)
+            }
+            None => None,
+        };
+        Ok(Spoken { number, packet: self.encoder.encode(frame)?, light })
     }
 
     /// Whether all there is in a frame from the microphone may be one of our own sounds, coming out of the speakers.
@@ -335,7 +428,8 @@ impl Engine {
                 return;
             }
             let Ok(decoder) = Decoder::voice() else { return };
-            self.peers.insert(from, Remote { sound: Incoming::new(decoder, 1), speaking: 0 });
+            let loudness = Loudness::new(self.volumes.of(&from));
+            self.peers.insert(from, Remote { sound: Incoming::new(decoder, 1), speaking: 0, loudness });
         }
         if let Some(remote) = self.peers.get_mut(&from) {
             remote.sound.jitter.push(number, packet);
@@ -387,14 +481,17 @@ impl Engine {
             if level(&frame) > SPEAKING_LEVEL {
                 remote.speaking = SPEAKING_HOLD;
             }
+            remote.loudness.apply(&mut frame, 1);
             sum.iter_mut().zip(&frame).for_each(|(total, sample)| *total += sample);
         }
         // Voices in the middle, under the screen's sound if one is playing.
         let mut stereo = [0.0; FRAME * 2];
-        if let Some(screen) = &mut self.screen
-            && !screen.next(&mut stereo)
-        {
-            stereo = [0.0; FRAME * 2];
+        if let Some(screen) = &mut self.screen {
+            if screen.next(&mut stereo) {
+                self.screen_loudness.apply(&mut stereo, 2);
+            } else {
+                stereo = [0.0; FRAME * 2];
+            }
         }
         if !self.own.is_empty() && !self.deafened {
             self.own_for = OWN_HOLD;

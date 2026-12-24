@@ -336,9 +336,9 @@ fn list_of_friends(app: &Earlybird, all: bool, cx: &mut Context<Earlybird>) -> A
             .on_click(cx.listener(move |app, _, window, cx| app.message(key, window, cx)));
         let profile = tool("profile", IconName::User, "Profile")
             .accessibility_label(format!("Profile of {}", who.name))
-            .on_click(cx.listener(move |_, _, window, cx| {
+            .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();
-                profile::show(key, None, window, cx);
+                profile::show(app, key, None, window, cx);
             }));
         list = list.child(
             person(app, n, who, doing(app, &key), vec![message, profile], cx)

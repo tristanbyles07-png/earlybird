@@ -52,7 +52,7 @@ fn person(
         .when(!online, |this| this.opacity(0.5))
         .hover(|s| s.bg(p.hover).text_color(p.bright).opacity(1.))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
-        .on_click(cx.listener(move |_, _, window, cx| profile::show(key, Some(server), window, cx)))
+        .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, Some(server), window, cx)))
         .child(photo.relative().child(light(online, 32., p.sidebar, cx)))
         .child(
             div()

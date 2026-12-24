@@ -30,6 +30,7 @@ mod status;
 mod talks;
 mod theme;
 mod voice;
+mod volume;
 
 use std::path::PathBuf;
 

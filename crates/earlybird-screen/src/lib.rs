@@ -7,6 +7,7 @@ mod d3d;
 mod decoder;
 mod encoder;
 mod mf;
+mod pace;
 mod pattern;
 mod preview;
 mod share;
@@ -20,8 +21,9 @@ mod tests;
 
 pub use activity::{game, music};
 pub use earlybird_core::VideoFrame;
+pub use pace::Eased;
 pub use preview::{Picture, Preview, glimpses};
-pub use share::{Quality, Share, ShareSettings, ShareStats, sharpness};
+pub use share::{Control, Quality, Share, ShareSettings, ShareStats, sharpness};
 pub use sound_file::read_sound;
 pub use sources::{Source, sources};
 pub use viewer::{Viewer, ViewerStats};

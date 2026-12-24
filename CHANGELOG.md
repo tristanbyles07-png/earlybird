@@ -11,6 +11,8 @@
 - Files and folders of any size, sent straight from your computer
 - Profile photos and banners, GIFs included
 - Custom emoji, stickers, and a soundboard in voice channels
+- A volume and a mute button for each person in a call, remembered for the next one
+- Guests: let a friend into one voice channel with a short code, without joining the server
 - Events, with reminders and who is coming
 - AutoMod: words that are not allowed, and a limit on flooding
 - A status, and if you turn it on, the game or music you are on
@@ -22,6 +24,9 @@
 
 - A new look and a new logo
 - Voices are sent at 256 kbit/s, with their full range of sound
+- On a weak line, voices switch to a light, sturdy version and back
+- A stream lowers itself when the connection or the PC cannot keep up, and says so
+- Streams made without a graphics card's help take a fifth of the time per picture
 - Only the parts of the window that change are drawn again
 - No yellow border around what you share on Windows 11
 - Your identity key is locked to your Windows account

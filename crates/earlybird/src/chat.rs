@@ -379,7 +379,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
     } else {
         let key = m.author.key;
         let open = move |app: &mut Earlybird, _: &ClickEvent, window: &mut Window, cx: &mut Context<Earlybird>| {
-            profile::show(key, app.server, window, cx);
+            profile::show(app, key, app.server, window, cx);
         };
         let photo = div()
             .id("photo")

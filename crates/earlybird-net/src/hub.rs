@@ -1,7 +1,9 @@
 //! Keeps one connection to each member who is online and passes events along.
 //!
-//! Lock order: `peers`, then `told`, then `node`. `voice` and `screen` are each
+//! Lock order: `peers`, then `told`, then `node`, then `guests`. `voice` and `screen` are each
 //! taken on their own or after `peers`, and so is `files`. None is held across an await.
+
+mod guests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,19 +17,24 @@ use earlybird_core::{
     ServerId, ShareId, SignedEvent, Ticket, TicketKind, VideoFrame,
 };
 use iroh::endpoint::{
-    Connection, PortmapperConfig, QuicTransportConfig, RecvStream, RelayMode, SendStream, VarInt, presets,
+    Connection, PathList, PortmapperConfig, QuicTransportConfig, RecvStream, RelayMode, SendStream, VarInt, presets,
 };
 use iroh::{Endpoint, EndpointAddr, PublicKey};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::book::Book;
 use crate::files::{self, DownloadState, Stopped};
+use crate::guest::together;
+use crate::line::DATAGRAMS_WAITING;
 use crate::screen::{Listing, Watcher, read_header, read_picture, write_pictures};
-use crate::voice::{Datagram, PRESENCE_LIFETIME, Presence, STATUS_LIFETIME, VoiceSpot, both_members, on_board};
+use crate::voice::{
+    Datagram, PRESENCE_LIFETIME, Presence, STATUS_LIFETIME, VoiceBoard, VoiceSpot, both_members, on_board,
+};
 use crate::wire::{Frame, Want, read_frame, write_frame};
-use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Reach, Shared, Update, lock, picture};
+use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Reach, Said, Shared, Update, lock, picture};
 
-const ALPN: &[u8] = b"earlybird/1";
+/// What copies speak with each other. Version 0.1.0 spoke `earlybird/1`, and cannot be talked to.
+const ALPN: &[u8] = b"earlybird/2";
 /// Bytes on their way on one stream.
 const STREAM_WINDOW: VarInt = VarInt::from_u32(4 * 1024 * 1024);
 const TICK: Duration = Duration::from_secs(1);
@@ -162,8 +169,8 @@ pub(crate) fn run(
             let hub = hub.clone();
             let said = audio.said;
             async move {
-                while let Ok((number, packet)) = said.recv().await {
-                    hub.send_audio(number, packet);
+                while let Ok(said) = said.recv().await {
+                    hub.send_audio(said);
                 }
             }
         });
@@ -190,7 +197,10 @@ async fn bind(secret: SecretKey, reach: Reach) -> Result<Endpoint> {
             .portmapper_config(PortmapperConfig::Disabled),
     };
     // So that a shared folder can fill a fast line to someone far away.
-    let transport = QuicTransportConfig::builder().stream_receive_window(STREAM_WINDOW).build();
+    let transport = QuicTransportConfig::builder()
+        .stream_receive_window(STREAM_WINDOW)
+        .datagram_send_buffer_size(DATAGRAMS_WAITING)
+        .build();
     Ok(builder.secret_key(secret).alpns(vec![ALPN.to_vec()]).transport_config(transport).bind().await?)
 }
 
@@ -294,6 +304,20 @@ impl Hub {
                             let _ = tokio::task::spawn_blocking(move || files::clear_parts(&what, &into)).await;
                         });
                     }
+                    Ok(Command::InviteGuest { answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.invite_guest().await);
+                        });
+                    }
+                    Ok(Command::Visit { text, answer }) => {
+                        let hub = self.clone();
+                        tokio::spawn(async move {
+                            let _ = answer.try_send(hub.visit(text).await);
+                        });
+                    }
+                    Ok(Command::EndVisit(visit)) => self.part_from(Some(*visit)),
+                    Ok(Command::PutOut(out)) => self.put_out(*out),
                     Ok(Command::Stop) | Err(_) => break,
                 },
                 _ = tick.tick() => {
@@ -485,6 +509,7 @@ impl Hub {
             let node = lock(&self.shared.node);
             let mut targets = node.to_reach();
             targets.extend(node.pending_invites().iter().map(|i| i.issuer));
+            targets.extend(self.to_visit());
             targets
         };
         for key in targets {
@@ -504,10 +529,8 @@ impl Hub {
     async fn dial(self: Arc<Self>, key: Key) {
         let connection = match PublicKey::from_bytes(&key) {
             Ok(id) => {
-                let address = lock(&self.shared.node)
-                    .peer_hint(&key)
-                    .and_then(|hint| parse_address(&hint, &key))
-                    .unwrap_or_else(|| EndpointAddr::new(id));
+                let known = || lock(&self.shared.node).peer_hint(&key).and_then(|hint| parse_address(&hint, &key));
+                let address = self.visited_address(&key).or_else(known).unwrap_or_else(|| EndpointAddr::new(id));
                 tokio::time::timeout(DIAL_TIMEOUT, self.endpoint.connect(address, ALPN)).await.ok().and_then(Result::ok)
             }
             Err(_) => None,
@@ -694,9 +717,12 @@ impl Hub {
         });
         self.hello(key);
         self.tell_friend(&key);
+        self.greet(&key);
         self.announce();
         self.deliver();
         while let Ok(frame) = read_frame(&mut recv).await {
+            // From a later version: what we do not know we can do without.
+            let Some(frame) = frame else { continue };
             if let Err(error) = self.handle(key, frame) {
                 tracing::warn!("ignored something from a peer: {error:#}");
             }
@@ -749,6 +775,8 @@ impl Hub {
             peers.remove(&key);
             lock(&self.shared.online).remove(&key);
             lock(&self.shared.voice).others.remove(&key);
+            // They show their pass again if they come back.
+            lock(&self.shared.guests).guests.remove(&key);
             lock(&self.shared.status).others.remove(&key);
             lock(&self.told).remove(&key);
             {
@@ -798,7 +826,7 @@ impl Hub {
         }
     }
 
-    fn handle(&self, from: Key, frame: Frame) -> Result<()> {
+    fn handle(self: &Arc<Self>, from: Key, frame: Frame) -> Result<()> {
         match frame {
             Frame::Hello { address, wants } => self.on_hello(from, address, wants),
             Frame::Events { server, events } => self.on_events(from, server, events),
@@ -830,6 +858,7 @@ impl Hub {
                 self.changed();
                 Ok(())
             }
+            Frame::Guest(said) => self.on_guest(from, said),
             Frame::Friend(said) => {
                 let (result, friends) = {
                     let mut node = lock(&self.shared.node);
@@ -990,7 +1019,7 @@ impl Hub {
         let now: BTreeSet<Key> = match mine {
             Some(spot) => {
                 let node = lock(&self.shared.node);
-                peers.keys().filter(|key| both_members(&node, &spot.server, key)).copied().collect()
+                peers.keys().filter(|key| together(&node, &self.shared.guests, &spot, key)).copied().collect()
             }
             None => BTreeSet::new(),
         };
@@ -1018,7 +1047,10 @@ impl Hub {
                 let node = lock(&self.shared.node);
                 // Whoever is in a channel for an event may stay when that is over, but not once it is removed.
                 let there = node.server(&spot.server).is_some_and(|s| s.channel(&spot.channel).is_some());
-                there && both_members(&node, &spot.server, &self.me)
+                let visiting = lock(&self.shared.guests)
+                    .visiting()
+                    .is_some_and(|place| (place.server, place.channel) == (spot.server, spot.channel));
+                there && both_members(&node, &spot.server, &self.me) || visiting
             }
         {
             lock(&self.shared.voice).mine = None;
@@ -1033,8 +1065,26 @@ impl Hub {
         if expired {
             self.changed();
         }
+        self.check_guests();
+        self.check_lines();
         self.check_screens();
         self.announce();
+    }
+
+    /// Once a second: how well our voice gets to those who hear it.
+    fn check_lines(&self) {
+        let peers = lock(&self.peers);
+        let mut voice = lock(&self.shared.voice);
+        let VoiceBoard { mine, others, lines, .. } = &mut *voice;
+        let listens = |key: &Key| {
+            mine.as_ref().is_some_and(|mine| others.get(key).is_some_and(|other| other.spot.same_channel(mine)))
+        };
+        lines.retain(|key, _| listens(key));
+        for (key, peer) in peers.iter().filter(|(key, _)| listens(key)) {
+            let stats = peer.connection.stats();
+            let waiting = DATAGRAMS_WAITING.saturating_sub(peer.connection.datagram_send_buffer_space());
+            lines.entry(*key).or_default().judge((stats.sent_packets, stats.lost_packets), waiting);
+        }
     }
 
     /// Once a second: end sharing and watching outside voice, forget shares and watchers not heard from, and measure
@@ -1072,6 +1122,11 @@ impl Hub {
                 }
             }
             offer.loss = if sent == 0 { 0.0 } else { lost as f32 / sent as f32 };
+            offer.adapt(|key| {
+                let paths = peers.get(key).map(|peer| peer.connection.paths());
+                let in_use = |paths: PathList<'_>| paths.iter().find(|path| path.is_selected()).map(|path| path.rtt());
+                paths.and_then(in_use).unwrap_or_default()
+            });
         }
         if changed {
             self.changed();
@@ -1082,13 +1137,19 @@ impl Hub {
         let Ok(datagram) = postcard::from_bytes::<Datagram>(bytes) else { return };
         match datagram {
             Datagram::Here(spot) => {
-                if !both_members(&lock(&self.shared.node), &spot.server, &from) {
+                if !together(&lock(&self.shared.node), &self.shared.guests, &spot, &from) {
                     return;
                 }
                 let presence = Presence { spot, heard: Instant::now() };
-                let before = lock(&self.shared.voice).others.insert(from, presence);
-                if before.is_none_or(|p| p.spot != spot) {
+                let (before, mine) = {
+                    let mut voice = lock(&self.shared.voice);
+                    (voice.others.insert(from, presence), voice.mine)
+                };
+                if before.as_ref().is_none_or(|p| p.spot != spot) {
                     self.changed();
+                }
+                if before.is_none_or(|p| !p.spot.same_channel(&spot)) && mine.is_some_and(|m| m.same_channel(&spot)) {
+                    self.pass_on_put_out(&from);
                 }
             }
             Datagram::Gone => {
@@ -1098,7 +1159,7 @@ impl Hub {
             }
             Datagram::Audio { channel, number, packet } => {
                 let Some(spot) = self.listening_to(&from, channel) else { return };
-                if both_members(&lock(&self.shared.node), &spot.server, &from) {
+                if together(&lock(&self.shared.node), &self.shared.guests, &spot, &from) {
                     let _ = self.heard.try_send((from, number, packet));
                 }
             }
@@ -1115,7 +1176,7 @@ impl Hub {
             Datagram::Sound { channel, sound, number } => {
                 let Some(spot) = self.listening_to(&from, channel) else { return };
                 let node = lock(&self.shared.node);
-                if both_members(&node, &spot.server, &from) && on_board(&node, &spot.server, &sound) {
+                if together(&node, &self.shared.guests, &spot, &from) && on_board(&node, &spot.server, &sound) {
                     drop(node);
                     self.play_sound(from, sound, number);
                 }
@@ -1158,7 +1219,7 @@ impl Hub {
         }
     }
 
-    /// Someone wants our screen, or says how it is arriving. Only members in our voice channel get it.
+    /// Someone wants our screen, or says how it is arriving. Only those in our voice channel get it.
     fn on_watch(&self, from: Key, share: u32, arrived: u32, key_wanted: bool) {
         let spot = {
             let voice = lock(&self.shared.voice);
@@ -1168,7 +1229,7 @@ impl Hub {
             }
             mine
         };
-        if !both_members(&lock(&self.shared.node), &spot.server, &from) {
+        if !together(&lock(&self.shared.node), &self.shared.guests, &spot, &from) {
             return;
         }
         let Some(connection) = lock(&self.peers).get(&from).map(|p| p.connection.clone()) else { return };
@@ -1322,26 +1383,30 @@ impl Hub {
     }
 
     /// Sends our audio to everyone in the same channel who can hear.
-    fn send_audio(&self, number: u32, packet: Vec<u8>) {
+    fn send_audio(&self, (number, packet, light): Said) {
         let (spot, listeners) = {
             let voice = lock(&self.shared.voice);
             let Some(mine) = voice.mine else { return };
-            let listeners: Vec<Key> = voice
+            let weak = |key| voice.lines.get(key).is_some_and(|line| line.weak);
+            let listeners: Vec<(Key, bool)> = voice
                 .others
                 .iter()
                 .filter(|(_, p)| p.spot.same_channel(&mine) && !p.spot.deafened)
-                .map(|(key, _)| *key)
+                .map(|(key, _)| (*key, weak(key)))
                 .collect();
             (mine, listeners)
         };
-        let datagram = encode(&Datagram::Audio { channel: spot.tag(), number, packet });
+        let ready = |packet| encode(&Datagram::Audio { channel: spot.tag(), number, packet });
+        let light = light.map(ready);
+        let full = ready(packet);
         let peers = lock(&self.peers);
         let node = lock(&self.shared.node);
-        for key in listeners {
-            if both_members(&node, &spot.server, &key)
+        for (key, weak) in listeners {
+            if together(&node, &self.shared.guests, &spot, &key)
                 && let Some(peer) = peers.get(&key)
             {
                 // Lost audio is filled in at the other end.
+                let datagram = if weak { light.as_ref().unwrap_or(&full) } else { &full };
                 let _ = peer.connection.send_datagram(datagram.clone());
             }
         }

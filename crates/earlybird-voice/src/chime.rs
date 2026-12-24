@@ -219,14 +219,14 @@ mod tests {
         let mut friend = Engine::new(SAMPLE_RATE).unwrap();
         let mut engine = Engine::new(SAMPLE_RATE).unwrap();
         let chime = chime.map(|chime| chime.samples(1.0));
-        let (mut said, mut packets) = (Vec::new(), Vec::new());
+        let (mut said, mut packets): (Vec<crate::Spoken>, Vec<crate::Spoken>) = (Vec::new(), Vec::new());
         let mut air = VecDeque::from(vec![0.0f32; STEP * 4]);
         for step in 0..800 {
             let talk: Vec<f32> = (step * 480..(step + 1) * 480).map(|n| voice(n, SAMPLE_RATE)).collect();
             if friend_talks {
                 friend.capture(&talk, &mut said).unwrap();
             }
-            said.drain(..).for_each(|(number, packet)| engine.receive([1; 32], number, packet));
+            said.drain(..).for_each(|spoken| engine.receive([1; 32], spoken.number, spoken.packet));
             if let Some(chime) = &chime
                 && step % 200 == 100
             {
@@ -240,7 +240,7 @@ mod tests {
             let microphone: Vec<f32> = heard.zip(&talk).map(|(heard, own)| heard + own * loudness).collect();
             engine.capture(&microphone, &mut packets).unwrap();
         }
-        packets.into_iter().map(|(number, _)| number).collect()
+        packets.into_iter().map(|spoken| spoken.number).collect()
     }
 
     /// On speakers, the microphone hears the chime too. That is not someone talking. While a friend talks, a moment of

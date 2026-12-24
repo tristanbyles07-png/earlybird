@@ -5,6 +5,7 @@ mod asset;
 mod automod;
 mod backup;
 mod event;
+mod guest;
 mod invite;
 mod key_lock;
 mod media;
@@ -21,6 +22,7 @@ pub use asset::{Asset, AssetKind, Custom, MAX_ASSETS, Piece, files_shared_in, pi
 pub use automod::AutoMod;
 pub use backup::{Backup, MIN_PASSPHRASE_CHARS};
 pub use event::{Action, Body, Checked, Gathering, MAX_BODY_BYTES, SignedEvent};
+pub use guest::{GUEST_LIFETIME_MS, GuestPass, PutOut};
 pub use invite::Invite;
 pub use media::VideoFrame;
 pub use node::{

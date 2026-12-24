@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use earlybird_core::{AssetKind, EventId, Key, Node, PictureId, ServerId};
 use serde::{Deserialize, Serialize};
 
+use crate::line::Line;
+
 /// How long after the last word of it someone is taken to still be there.
 pub(crate) const PRESENCE_LIFETIME: Duration = Duration::from_secs(4);
 
@@ -136,6 +138,8 @@ pub(crate) struct Presence {
 pub(crate) struct VoiceBoard {
     pub mine: Option<VoiceSpot>,
     pub others: BTreeMap<Key, Presence>,
+    /// How well our voice gets to each person in our channel.
+    pub lines: BTreeMap<Key, Line>,
     /// The last soundboard sound from each person, and when it came.
     pub sounds: BTreeMap<Key, (u32, Instant)>,
 }

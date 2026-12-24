@@ -198,7 +198,7 @@ impl Earlybird {
             while let Ok(first) = updates.recv().await {
                 // Take everything waiting, then redraw once.
                 let (mut joined, mut sounds, mut friends) = (Vec::new(), Vec::new(), Vec::new());
-                let (mut changed, mut files) = (false, false);
+                let (mut changed, mut files, mut put_out) = (false, false, false);
                 let mut next = Some(first);
                 while let Some(update) = next {
                     match update {
@@ -209,6 +209,7 @@ impl Earlybird {
                         Update::Files => files = true,
                         Update::Sound(sound) => sounds.push(sound),
                         Update::Friend(key, news) => friends.push((key, news)),
+                        Update::VisitOver => put_out = true,
                         Update::Changed => changed = true,
                     }
                     next = updates.try_recv().ok();
@@ -221,6 +222,10 @@ impl Earlybird {
                         }
                         for (key, news) in friends {
                             this.on_friend_news(key, news, window, cx);
+                        }
+                        if put_out {
+                            let text = "You were put out of the call, or your invitation has run out.";
+                            window.push_notification((NotificationType::Info, text), cx);
                         }
                         if changed {
                             this.on_updates(joined, window, cx);

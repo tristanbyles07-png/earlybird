@@ -1,4 +1,5 @@
-//! Short codes, such as Earlybird/KJEvSVbhk for a server and Earlybird/@KJEvSVbhk for a person. What they lead to does
+//! Short codes, such as Earlybird/KJEvSVbhk for a server, Earlybird/@KJEvSVbhk for a person and Earlybird/+KJEvSVbhk for
+//! a call. What they lead to does
 //! not fit in nine letters, so those are only the key to it: a note with the rest is left, locked, in a public address
 //! book, under a name that also follows from the letters. Whoever keeps the address book can neither read the note nor
 //! work out the letters.
@@ -29,6 +30,8 @@ pub enum TicketKind {
     Invite,
     /// Leads to a person.
     Friend,
+    /// Leads to a person who lets us into a call.
+    Guest,
 }
 
 impl TicketKind {
@@ -37,6 +40,7 @@ impl TicketKind {
         match self {
             Self::Invite => "",
             Self::Friend => "@",
+            Self::Guest => "+",
         }
     }
 
@@ -44,6 +48,7 @@ impl TicketKind {
         match self {
             Self::Invite => b"earlybird/ticket/1",
             Self::Friend => b"earlybird/friend/1",
+            Self::Guest => b"earlybird/guest/1",
         }
     }
 }
@@ -95,23 +100,40 @@ impl Ticket {
     /// Whether this looks like a short code, rather than a long invite or none.
     pub fn is_one(text: &str) -> bool {
         let text = text.trim();
-        starts_with_prefix(text) || text.starts_with('@') || text.len() == LENGTH
+        starts_with_prefix(text) || text.starts_with(['@', '+']) || text.len() == LENGTH
+    }
+
+    /// Whether this looks like an invitation to a call.
+    pub fn is_for_a_call(text: &str) -> bool {
+        let text = text.trim();
+        text.strip_prefix('+').is_some() || (starts_with_prefix(text) && text[PREFIX.len()..].trim().starts_with('+'))
     }
 
     pub fn parse(kind: TicketKind, text: &str) -> Result<Self> {
         let text: String = text.split_whitespace().collect();
         let prefixed = starts_with_prefix(&text);
         let rest = if prefixed { &text[PREFIX.len()..] } else { &text };
-        let (person, letters) = rest.strip_prefix('@').map_or((false, rest), |letters| (true, letters));
+        let person = rest.starts_with('@');
+        let call = rest.starts_with('+');
+        let letters = rest.strip_prefix(['@', '+']).unwrap_or(rest);
+        let server = (prefixed && !person && !call) || text.starts_with("earlybird:");
         match kind {
-            TicketKind::Invite => ensure!(!person, "that is a friend code: use it under Add friend"),
-            // On their own, nine letters could be either.
-            TicketKind::Friend => {
-                let server = (prefixed && !person) || text.starts_with("earlybird:");
-                ensure!(!server, "that is an invite to a server, not a friend code: use Join with an invite");
+            TicketKind::Invite => {
+                ensure!(!person, "that is a friend code: use it under Add friend");
+                ensure!(!call, "that is an invitation to a call, not to a server");
             }
+            // On their own, nine letters could be any of them.
+            TicketKind::Friend => {
+                ensure!(!server, "that is an invite to a server, not a friend code: use Join with an invite");
+                ensure!(!call, "that is an invitation to a call, not a friend code: use Join with an invite");
+            }
+            TicketKind::Guest => ensure!(!server && !person, "that is not an invitation to a call"),
         }
-        let what = if kind == TicketKind::Invite { "invite" } else { "friend code" };
+        let what = match kind {
+            TicketKind::Invite => "invite",
+            TicketKind::Friend => "friend code",
+            TicketKind::Guest => "invitation",
+        };
         ensure!(
             letters.len() == LENGTH && letters.bytes().all(|letter| LETTERS.contains(&letter)),
             "that {what} is not complete: after {PREFIX}{} come {LENGTH} letters and digits, never 0, O, I or l",
@@ -169,7 +191,7 @@ impl Ticket {
         Ok(invite)
     }
 
-    /// Who we are, locked. Names change and the code stays, so there is a new nonce each time.
+    /// Who we are, locked, for a friend code or a call. Names change and the code stays, so there is a new nonce each time.
     pub fn seal_card(&self, card: &FriendCard) -> Result<String> {
         let mut nonce = [0; NONCE];
         random(&mut nonce)?;
@@ -178,7 +200,10 @@ impl Ticket {
     }
 
     pub fn open_card(&self, note: &str) -> Result<FriendCard> {
-        let gone = "that friend code is no longer in use, ask for their new one";
+        let gone = match self.kind {
+            TicketKind::Guest => "that invitation is damaged, ask for a new one",
+            _ => "that friend code is no longer in use, ask for their new one",
+        };
         let note = BASE64URL_NOPAD.decode(note.as_bytes()).context(gone)?;
         let (nonce, sealed) = note.split_first_chunk::<NONCE>().context(gone)?;
         let card: FriendCard = self.unlock(&(*nonce).into(), sealed).context(gone)?;
@@ -247,5 +272,26 @@ mod tests {
         assert!(why(TicketKind::Friend, "Earlybird/KJEvSVbhk").contains("invite to a server"));
         assert!(why(TicketKind::Friend, "earlybird:AAAA").contains("invite to a server"));
         assert!(ticket.open_card("-").unwrap_err().to_string().contains("no longer in use"));
+    }
+
+    #[test]
+    fn an_invitation_to_a_call_is_told_apart_from_the_others() {
+        let ticket = Ticket::new(TicketKind::Guest).unwrap();
+        let text = ticket.text();
+        assert!(text.starts_with("Earlybird/+") && text.len() == 20, "{text}");
+        let note = ticket.seal_card(&FriendCard::new([9; 32], "Ada")).unwrap();
+        for typed in [&text, &text[10..]] {
+            assert!(Ticket::is_one(typed) && Ticket::is_for_a_call(typed));
+            assert_eq!(Ticket::parse(TicketKind::Guest, typed).unwrap().open_card(&note).unwrap().name, "Ada");
+        }
+        for other in ["Earlybird/KJEvSVbhk", "Earlybird/@KJEvSVbhk", "earlybird:AAAA", "@KJEvSVbhk", "KJEvSVbhk", "é"]
+        {
+            assert!(!Ticket::is_for_a_call(other), "{other}");
+        }
+        let why = |kind, text: &str| Ticket::parse(kind, text).err().unwrap().to_string();
+        assert!(why(TicketKind::Invite, &text).contains("to a call"));
+        assert!(why(TicketKind::Friend, &text).contains("to a call"));
+        assert!(why(TicketKind::Guest, "Earlybird/KJEvSVbhk").contains("not an invitation"));
+        assert!(why(TicketKind::Guest, "Earlybird/@KJEvSVbhk").contains("not an invitation"));
     }
 }

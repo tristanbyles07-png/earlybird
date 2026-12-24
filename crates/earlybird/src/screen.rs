@@ -2,7 +2,8 @@
 
 use anyhow::{Context as _, Result};
 use earlybird_core::Key;
-use earlybird_screen::{Share, ShareSettings, Source, Viewer, rate_text, sharpness};
+use earlybird_net::Ask;
+use earlybird_screen::{Eased, Share, ShareSettings, Source, Viewer, rate_text, sharpness};
 use earlybird_voice::Chime;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
@@ -14,6 +15,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::golive::{self, Choice};
+use crate::profile;
 use crate::theme::palette;
 
 /// Our own screen, being shared.
@@ -35,6 +37,13 @@ impl Sharing {
             let on = if stats.hardware { "graphics card" } else { "processor" };
             lines.push(format!("H.264 on the {on} · {:.1}% lost", loss * 100.0));
         }
+        lines.extend(stats.eased.map(|why| {
+            let why = match why {
+                Eased::Connection => "Lowered for a slow connection",
+                Eased::Computer => "Lowered so this PC keeps up",
+            };
+            why.to_owned()
+        }));
         lines.extend(self.share.sound_problem());
         lines
     }
@@ -87,7 +96,12 @@ impl Earlybird {
         let (samples, sound) = async_channel::bounded(100);
         let name = short(&source.name());
         let share = Share::start(source, settings, pictures, choice.sound.then_some(samples))?;
-        self.client.start_sharing(queued, share.key_requests())?;
+        let control = share.control();
+        let bitrate = settings.quality.bitrate(settings.fps);
+        self.client.start_sharing(queued, bitrate, move |ask| match ask {
+            Ask::KeyFrame => control.request_key_frame(),
+            Ask::Bitrate(bitrate) => control.set_bitrate(bitrate),
+        })?;
         let sound = choice.sound.then_some(sound);
         call.session.share_sound(sound.clone());
         call.sharing = Some(Sharing { share, name, sound });
@@ -116,7 +130,8 @@ impl Earlybird {
         // One screen at a time. Let go of the old one first, so it is not left arriving if the new one fails.
         self.client.stop_watching();
         call.watching = None;
-        let name = self.client.node().server(&spot.server).map_or_else(String::new, |s| s.name_of(&key));
+        let who = profile::known(&self.client, &self.client.node(), Some(spot.server), &key);
+        let name = who.map_or_else(String::new, |who| who.name.to_string());
         let pictures = self.client.watch(key)?;
         // Test builds run on a desktop someone may be using, so their windows never take the keyboard.
         let viewer = Viewer::open(format!("{name}'s screen"), pictures, !cfg!(feature = "driver"))

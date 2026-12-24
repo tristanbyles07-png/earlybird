@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use earlybird_core::{ChannelKind, EventId, MIN_PASSPHRASE_CHARS, ServerId, now_ms};
+use earlybird_core::{ChannelKind, EventId, MIN_PASSPHRASE_CHARS, ServerId, Ticket, now_ms};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -152,9 +152,14 @@ impl Joiner {
         if self.looking {
             return;
         }
-        let found = self.app.read(cx).client.read_invite(&self.input.read(cx).value());
+        let code = self.input.read(cx).value();
         (self.looking, self.problem) = (true, None);
         cx.notify();
+        if Ticket::is_for_a_call(&code) {
+            self.visit(&code, window, cx);
+            return;
+        }
+        let found = self.app.read(cx).client.read_invite(&code);
         self.work = cx.spawn_in(window, async move |this, cx| {
             let found = found.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!("the network has stopped")));
             let _ = this.update_in(cx, |this, window, cx| {
@@ -174,6 +179,27 @@ impl Joiner {
     }
 }
 
+impl Joiner {
+    /// Goes into a call as a guest.
+    fn visit(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.app.read(cx).client.visit(code);
+        self.work = cx.spawn_in(window, async move |this, cx| {
+            let place = place.recv().await.unwrap_or_else(|_| Err(anyhow::anyhow!("the network has stopped")));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.looking = false;
+                match place {
+                    Ok(place) => {
+                        window.close_dialog(cx);
+                        this.app.update(cx, |app, cx| app.join_voice(place.server, place.channel, window, cx));
+                    }
+                    Err(error) => this.problem = Some(format!("That did not work: {error:#}.").into()),
+                }
+                cx.notify();
+            });
+        });
+    }
+}
+
 impl Render for Joiner {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
@@ -181,7 +207,11 @@ impl Render for Joiner {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_color(p.secondary).child("Paste or type the invite a friend sent you."))
+            .child(
+                div()
+                    .text_color(p.secondary)
+                    .child("Paste or type the invite a friend sent you, to a server or to a call."),
+            )
             .child(Input::new(&self.input))
             .children(self.problem.clone().map(|problem| div().text_color(p.danger).child(problem)))
             .child(
@@ -212,7 +242,8 @@ impl Render for Joiner {
 /// An invite being made, and then shown.
 struct Invitation {
     app: Entity<Earlybird>,
-    server: ServerId,
+    /// To this server, or else to the call we are in.
+    server: Option<ServerId>,
     code: Option<SharedString>,
     /// Why there is no short one.
     problem: Option<SharedString>,
@@ -221,6 +252,22 @@ struct Invitation {
 
 pub fn invite(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
     let made = app.client.short_invite(server);
+    show_invitation(Some(server), "Invite people", made, window, cx);
+}
+
+/// Lets someone into the call who is not on the server.
+pub fn invite_guest(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let made = app.client.invite_guest();
+    show_invitation(None, "Invite a guest", made, window, cx);
+}
+
+fn show_invitation(
+    server: Option<ServerId>,
+    title: &'static str,
+    made: async_channel::Receiver<anyhow::Result<String>>,
+    window: &mut Window,
+    cx: &mut Context<Earlybird>,
+) {
     let app = cx.entity();
     let invitation = cx.new(|cx| Invitation {
         app,
@@ -234,16 +281,19 @@ pub fn invite(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &m
             });
         }),
     });
-    window.open_dialog(cx, move |dialog, _, _| dialog.title("Invite people").w(px(480.)).child(invitation.clone()));
+    window.open_dialog(cx, move |dialog, _, _| dialog.title(title).w(px(480.)).child(invitation.clone()));
 }
 
 impl Invitation {
     fn show(&mut self, made: anyhow::Result<String>, cx: &mut Context<Self>) {
-        let made = made.or_else(|error| {
-            // The long kind holds everything itself.
-            self.problem = Some(format!("No short invite this time: {error:#}. This long one works too.").into());
-            self.app.read(cx).client.invite_code(self.server)
-        });
+        let made = match (made, self.server) {
+            (Err(error), Some(server)) => {
+                // The long kind holds everything itself.
+                self.problem = Some(format!("No short invite this time: {error:#}. This long one works too.").into());
+                self.app.read(cx).client.invite_code(server)
+            }
+            (made, _) => made,
+        };
         match made {
             Ok(code) => self.code = Some(code.into()),
             Err(error) => self.problem = Some(format!("That did not work: {error:#}.").into()),
@@ -256,8 +306,17 @@ impl Render for Invitation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let waiting = self.code.is_none() && self.problem.is_none();
-        let about = "Send this to friends. It works for 7 days, for anyone who has it. \
-                     Keep Earlybird open so they can reach you the first time.";
+        let about = match self.server {
+            Some(_) => {
+                "Send this to friends. It works for 7 days, for anyone who has it. \
+                 Keep Earlybird open so they can reach you the first time."
+            }
+            None => {
+                "For friends with Earlybird who are not on this server. They come into this call and see nothing else. \
+                 It works for 12 hours, for anyone who has it, while you have Earlybird open. Everyone in the call and \
+                 the guest learn each other's names and network addresses."
+            }
+        };
         let copy = self.code.clone().map(|code| {
             Button::new("copy").primary().icon(Icon::new(IconName::Copy)).label("Copy invite").on_click(
                 move |_, window, cx| {

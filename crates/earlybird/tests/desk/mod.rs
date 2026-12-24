@@ -126,6 +126,18 @@ impl Desk {
         self.tell(&format!("click label:{}", Value::from(label)));
     }
 
+    /// Clicks a part of the way across something, from 0 to 1.
+    pub fn click_across(&self, label: &str, across: f64) {
+        let found = self.select(&format!("label:{}", Value::from(label))).pop();
+        let found = found.unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        self.tell(&format!("click {} {}", found.left + found.width * across, found.top + found.height / 2.));
+    }
+
+    /// Clicks it if it is still there.
+    pub fn try_click(&self, label: &str) {
+        let _ = self.ask(&format!("click label:{}", Value::from(label)));
+    }
+
     /// Clicks what has this id.
     pub fn press(&self, id: &str) {
         self.tell(&format!("click id:{id}"));

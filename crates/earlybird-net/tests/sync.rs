@@ -1,74 +1,19 @@
 //! Real connections between copies on this computer. Nothing leaves it.
 
+mod people;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use earlybird_core::share::gather;
 use earlybird_core::{
-    AssetKind, Backup, ChannelKind, EventId, FriendNews, Key, PictureId, Pictures, RoleInfo, ServerId, Shared,
-    Standing, VideoFrame, now_ms,
+    AssetKind, Backup, FriendNews, PictureId, Pictures, RoleInfo, ServerId, Shared, Standing, VideoFrame, now_ms,
 };
-use earlybird_net::{Client, DownloadState, Reach, Status, Update};
+use earlybird_net::{Ask, Client, DownloadState, Status, Update};
+use people::{channel, friends, join, key, lounge, members, open, person, say, texts, wait};
 use tempfile::TempDir;
-
-fn open(dir: &Path) -> Client {
-    Client::start(dir, Reach::ThisComputer).unwrap()
-}
-
-fn person(name: &str) -> (TempDir, Client) {
-    let dir = TempDir::new().unwrap();
-    let client = open(dir.path());
-    client.set_display_name(name).unwrap();
-    (dir, client)
-}
-
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn members(client: &Client, server: ServerId) -> usize {
-    client.node().server(&server).map_or(0, |s| s.members.len())
-}
-
-fn texts(client: &Client, server: ServerId) -> Vec<String> {
-    let node = client.node();
-    let Some(state) = node.server(&server) else { return Vec::new() };
-    let Some(general) = state.channels.first() else { return Vec::new() };
-    state.messages(&general.id).iter().map(|m| m.text.clone()).collect()
-}
-
-fn say(client: &Client, server: ServerId, text: &str) {
-    let channel = client.node().server(&server).unwrap().channels[0].id;
-    client.act(server, |node| node.post(server, channel, text, None)).unwrap();
-}
-
-fn key(client: &Client) -> Key {
-    client.node().me()
-}
-
-fn join(client: &Client, inviter: &Client, server: ServerId) {
-    client.join(&inviter.invite_code(server).unwrap()).unwrap();
-    wait("the join to finish", || client.node().my_servers().contains(&server));
-    wait("the inviter to see the join", || inviter.node().server(&server).unwrap().members.contains_key(&key(client)));
-}
-
-/// A server the first of them made and the others joined.
-fn friends(people: &[&Client]) -> ServerId {
-    let server = people[0].create_server("Friends").unwrap();
-    people[1..].iter().for_each(|client| join(client, people[0], server));
-    wait("everyone to see everyone", || people.iter().all(|client| members(client, server) == people.len()));
-    server
-}
-
-fn channel(client: &Client, server: ServerId) -> EventId {
-    client.node().server(&server).unwrap().channels[0].id
-}
 
 #[test]
 fn three_friends_see_the_same_conversation() {
@@ -281,7 +226,7 @@ fn a_screen_reaches_those_who_watch_it() {
     let server = ada.create_server("Friends").unwrap();
     join(&bo, &ada, server);
     join(&cy, &ada, server);
-    let lounge = ada.node().server(&server).unwrap().channels_of(ChannelKind::Voice).next().unwrap().id;
+    let lounge = lounge(&ada, server);
     ada.join_voice(server, lounge, false, false).unwrap();
     bo.join_voice(server, lounge, false, false).unwrap();
     wait("Ada and Bo to meet", || ada.voice_members(server, lounge).len() == 1);
@@ -289,7 +234,8 @@ fn a_screen_reaches_those_who_watch_it() {
     let (pictures, queued) = async_channel::bounded(16);
     let asked = Arc::new(AtomicUsize::new(0));
     let counted = asked.clone();
-    ada.start_sharing(queued, move || {
+    ada.start_sharing(queued, 8_000_000, move |ask| {
+        assert_eq!(ask, Ask::KeyFrame, "nothing here is slow");
         counted.fetch_add(1, Ordering::Relaxed);
     })
     .unwrap();
@@ -337,7 +283,7 @@ fn voice_reaches_only_those_in_the_same_channel() {
     let server = ada.create_server("Friends").unwrap();
     join(&bo, &ada, server);
     join(&cy, &ada, server);
-    let lounge = ada.node().server(&server).unwrap().channels_of(ChannelKind::Voice).next().unwrap().id;
+    let lounge = lounge(&ada, server);
     let present = |client: &Client| client.voice_members(server, lounge).len();
 
     ada.join_voice(server, lounge, false, false).unwrap();
@@ -350,7 +296,7 @@ fn voice_reaches_only_those_in_the_same_channel() {
     // The largest packet `earlybird-voice` makes: it has to fit one network packet.
     let largest = vec![9; 1000];
     wait("audio to arrive", || {
-        let _ = said.try_send((1, largest.clone()));
+        let _ = said.try_send((1, largest.clone(), None));
         !at_bo.is_empty()
     });
     assert_eq!(at_bo.try_recv().unwrap(), (key(&ada), 1, largest));
@@ -362,7 +308,7 @@ fn voice_reaches_only_those_in_the_same_channel() {
     bo.leave_voice();
     wait("Ada to see Bo gone", || present(&ada) == 0);
     while at_bo.try_recv().is_ok() {}
-    said.try_send((2, vec![9; 80])).unwrap();
+    said.try_send((2, vec![9; 80], None)).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert!(at_bo.is_empty(), "nothing is sent to someone who left");
 
@@ -418,7 +364,7 @@ fn a_soundboard_sound_plays_once_for_everyone_in_the_channel() {
     ada.act(server, |node| node.add_asset(server, AssetKind::Sound, "caw", b"a sound")).unwrap();
     let file = ada.node().server(&server).unwrap().assets[0].file;
     wait("the sound to reach the others", || [&bo, &cy].iter().all(|c| c.node().picture(&file).is_some()));
-    let lounge = ada.node().server(&server).unwrap().channels_of(ChannelKind::Voice).next().unwrap().id;
+    let lounge = lounge(&ada, server);
     assert!(ada.play_sound(file).is_err(), "not outside a voice channel");
     ada.join_voice(server, lounge, false, false).unwrap();
     bo.join_voice(server, lounge, false, false).unwrap();
@@ -478,7 +424,7 @@ fn a_private_message_reaches_someone_through_a_friend() {
     wait("Hal to hold it", || ada.node().delivery(&talk).holders == 1);
     drop(ada);
     assert!(said(&hal).is_empty() && hal.node().talks().is_empty());
-    let bo = Client::start(b.path(), Reach::ThisComputer).unwrap();
+    let bo = open(b.path());
     wait("Bo to get it from Hal", || said(&bo) == ["hello", "are you there?"]);
 }
 

@@ -15,8 +15,8 @@ mod synth;
 pub use board::{MAX_BOARD_SECONDS, pack_sound, unpack_sound};
 pub use chime::{Chime, play_alone};
 pub use devices::{DeviceInfo, input_devices, output_devices};
-pub use engine::Engine;
-pub use session::{Audio, ScreenLinks, Session, Status};
+pub use engine::{Engine, MAX_VOLUME, Spoken, Volumes};
+pub use session::{Audio, Said, ScreenLinks, Session, Status};
 
 /// Voices are processed as 48 kHz mono; screens' sound and playback are stereo.
 pub const SAMPLE_RATE: u32 = 48_000;

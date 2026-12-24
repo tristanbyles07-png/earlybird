@@ -21,6 +21,10 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const WAIT_FOR_OUTPUT: Duration = Duration::from_millis(30);
 /// Seconds between key frames when nobody asks for one.
 const KEY_EVERY: u32 = 4;
+/// For the software encoder: how many of the processor's threads it may use at most, and how much care it takes over
+/// each picture, of 100. A smooth screen matters more than the last bit of sharpness.
+const MOST_THREADS: usize = 8;
+const CARE: u32 = 20;
 
 #[derive(Clone, Copy)]
 pub struct EncoderSettings {
@@ -126,6 +130,12 @@ impl Encoder {
         self.control(&CODECAPI_AVLowLatencyMode, true);
         self.control(&CODECAPI_AVEncMPVGOPSize, fps * KEY_EVERY);
         self.control(&CODECAPI_AVEncMPVDefaultBPictureCount, 0u32);
+        if !self.hardware {
+            // Half of what there is, as whatever is shared needs the processor too.
+            let threads = std::thread::available_parallelism().map_or(2, |all| (all.get() / 2).clamp(1, MOST_THREADS));
+            self.control(&CODECAPI_AVEncNumWorkerThreads, threads as u32);
+            self.control(&CODECAPI_AVEncCommonQualityVsSpeed, CARE);
+        }
         unsafe {
             let output = video_type(&MFVideoFormat_H264)?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
@@ -149,6 +159,14 @@ impl Encoder {
         }
         self.read_header();
         Ok(())
+    }
+
+    /// Changes how many bits a second the pictures take, from the next one on.
+    pub fn set_bitrate(&mut self, bitrate: u32) {
+        if bitrate != self.settings.bitrate {
+            self.settings.bitrate = bitrate;
+            self.control(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
+        }
     }
 
     /// Best effort: not every encoder supports every setting.

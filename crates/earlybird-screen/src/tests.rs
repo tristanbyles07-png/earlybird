@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 use windows::Win32::Graphics::Gdi::{
@@ -24,8 +25,9 @@ use crate::decoder::Decoder;
 use crate::encoder::{Encoder, EncoderSettings, nal_types};
 use crate::mf::Media;
 use crate::pattern::{BARS, Pattern};
+use crate::share::With;
 use crate::sound::{Sound, Tap};
-use crate::{Preview, Quality, Share, ShareSettings, Source, VideoFrame, Viewer, glimpses, sources};
+use crate::{Eased, Preview, Quality, Share, ShareSettings, Source, VideoFrame, Viewer, glimpses, sources};
 
 mod load;
 
@@ -119,7 +121,7 @@ fn a_shared_test_pattern_arrives_at_sixty_frames_a_second() {
     let share =
         Share::start(Source::Pattern, ShareSettings { fps: 60, quality: Quality::P1080 }, sender, None).unwrap();
     let first = receive(&frames, Duration::from_millis(1500));
-    share.request_key_frame();
+    share.control().request_key_frame();
     let later = receive(&frames, Duration::from_millis(700));
     let stats = share.stats();
     println!("{stats:?}; {} then {} frames", first.len(), later.len());
@@ -568,4 +570,127 @@ fn this_programs_sound_is_captured() {
     // A 0.2 tone has a loudness of 0.14; the virtual speaker's volume may change it.
     assert!(loudness > 0.01, "nothing was heard: {loudness}");
     drop(playing);
+}
+
+/// A screen where a lot changes: the test pattern, with static over its lowest quarter.
+struct Busy {
+    pattern: Pattern,
+    screen: ID3D11Texture2D,
+    /// The NV12 picture, ready to be encoded.
+    picture: ID3D11Texture2D,
+    converter: Converter,
+    noise: u64,
+    count: u64,
+}
+
+impl Busy {
+    fn new(gpu: &Gpu, (width, height): (u32, u32)) -> Self {
+        let size = (width, height);
+        Self {
+            pattern: Pattern::new(width, height),
+            screen: gpu.texture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap(),
+            picture: gpu.texture(width, height, DXGI_FORMAT_NV12).unwrap(),
+            converter: Converter::new(gpu, size, Colour::Rgb, size, Colour::Video).unwrap(),
+            noise: 0x2545_f491_4f6c_dd1d,
+            count: 0,
+        }
+    }
+
+    fn draw(&mut self, gpu: &Gpu) {
+        self.pattern.draw(self.count);
+        self.count += 1;
+        let (width, height) = (self.pattern.width, self.pattern.height);
+        for pixel in self.pattern.pixels[(width * height * 3) as usize..].as_chunks_mut::<4>().0 {
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 7;
+            self.noise ^= self.noise << 17;
+            *pixel = (self.noise as u32 & 0x3f3f_3f3f | 0xff00_0000).to_le_bytes();
+        }
+        let pixels = self.pattern.pixels.as_ptr().cast();
+        unsafe { gpu.context.UpdateSubresource(&self.screen, 0, None, pixels, width * 4, 0) };
+        self.converter.draw(gpu, &self.screen, 0, whole(width, height), &self.picture).unwrap();
+    }
+}
+
+/// Without a graphics card that can, the processor has to make the pictures in the time there is.
+#[test]
+fn the_processor_makes_full_hd_pictures_in_time() {
+    let _media = Media::start().unwrap();
+    let gpu = Gpu::new().unwrap();
+    let (width, height, fps) = (1920, 1080, 60);
+    let bitrate = Quality::P1080.bitrate(fps);
+    let mut encoder = Encoder::software(EncoderSettings { width, height, fps, bitrate }).unwrap();
+    let mut busy = Busy::new(&gpu, (width, height));
+    let (mut spent, mut bytes) = (Duration::ZERO, 0);
+    const COUNT: u32 = 60;
+    for index in 0..COUNT {
+        busy.draw(&gpu);
+        let started = Instant::now();
+        let frames = encoder.encode(&gpu, &busy.picture, u64::from(index) * 1_000_000 / 60, false).unwrap();
+        spent += started.elapsed();
+        bytes += frames.iter().map(|frame| frame.data.len()).sum::<usize>();
+    }
+    let each = spent.as_secs_f64() * 1000.0 / f64::from(COUNT);
+    println!("{each:.1} ms a picture, {:.1} Mbit/s", bytes as f64 * 8.0 / 1e6);
+    // Slow computers send less instead, so this only catches the encoder being left at its slowest.
+    assert!(each < 35.0, "{each} ms a picture");
+}
+
+/// The bits a second, for each of three stretches with a different wish.
+fn rates(gpu: &Gpu, mut encoder: Encoder, wishes: [u32; 3], fps: u32) -> [f64; 3] {
+    let mut busy = Busy::new(gpu, (1280, 720));
+    let mut index = 0;
+    wishes.map(|wish| {
+        encoder.set_bitrate(wish);
+        let mut bytes = 0;
+        // The first second is for getting there.
+        for n in 0..fps * 4 {
+            busy.draw(gpu);
+            let mut frames = encoder.encode(gpu, &busy.picture, index * 1_000_000 / u64::from(fps), false).unwrap();
+            frames.extend(encoder.collect().unwrap());
+            index += 1;
+            if n >= fps {
+                bytes += frames.iter().map(|frame| frame.data.len()).sum::<usize>();
+            }
+        }
+        bytes as f64 * 8.0 / 3.0
+    })
+}
+
+#[test]
+fn encoders_change_their_bitrate_at_once() {
+    let _media = Media::start().unwrap();
+    let gpu = Gpu::new().unwrap();
+    let settings = EncoderSettings { width: 1280, height: 720, fps: 60, bitrate: 6_000_000 };
+    let wishes = [6_000_000, 2_000_000, 6_000_000];
+    for encoder in [Encoder::new(&gpu, settings).unwrap(), Encoder::software(settings).unwrap()] {
+        let name = encoder.name.clone();
+        let got = rates(&gpu, encoder, wishes, settings.fps);
+        println!("{name}: asked for {wishes:?}, got {:?}", got.map(|rate| rate as u32));
+        assert!(got[1] < got[0] * 0.6 && got[1] < got[2] * 0.6, "{name}: {got:?}");
+        assert!(got[1] < 3_500_000.0, "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn a_share_slows_down_for_a_slow_connection_and_says_so() {
+    for with in [With::Best, With::Processor] {
+        let (sender, frames) = async_channel::unbounded();
+        let settings = ShareSettings { fps: 60, quality: Quality::P720 };
+        let share = Share::start_with(with, Source::Pattern, settings, sender, None).unwrap();
+        receive(&frames, Duration::from_millis(2200));
+        let before = share.stats();
+        assert!(before.fps >= 50 && before.eased.is_none(), "{before:?}");
+        assert!(with == With::Best || !before.hardware, "{before:?}");
+        share.control().set_bitrate(1_250_000);
+        receive(&frames, Duration::from_millis(2300));
+        let slow = share.stats();
+        assert!((25..=35).contains(&slow.fps) && slow.eased == Some(Eased::Connection), "{slow:?}");
+        assert!(slow.bitrate < 2_000_000, "{slow:?}");
+        share.control().set_bitrate(u32::MAX);
+        receive(&frames, Duration::from_millis(2300));
+        let after = share.stats();
+        assert!(after.fps >= 50 && after.eased.is_none(), "{after:?}");
+        assert_eq!(share.problem(), None);
+    }
 }

@@ -337,7 +337,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
                 .cursor_pointer()
                 .hover(|s| s.bg(p.hover))
                 .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
-                .on_click(cx.listener(move |app, _, window, cx| profile::show(key, app.server, window, cx)))
+                .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
                 .child(photo.relative().child(light(true, 32., p.panel, cx)))
                 .child(
                     div()

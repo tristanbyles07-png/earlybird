@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use earlybird_core::{EventId, Key, Power, Rank, Role, ServerId, Standing, now_ms};
+use earlybird_core::{EventId, Key, Node, Pictures, Power, Rank, Role, ServerId, Standing, now_ms};
+use earlybird_net::Client;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -22,7 +23,7 @@ use crate::model::Who;
 use crate::pictures::{self, Kind};
 use crate::roles::{self, tinted};
 use crate::theme::palette;
-use crate::{dialogs, friends, status};
+use crate::{dialogs, friends, status, volume};
 
 /// The parts of a profile: how high the banner is, and the gap cut around the photo.
 const BANNER: f32 = 120.;
@@ -36,6 +37,14 @@ pub enum Pointed {
     Message(EventId),
     /// The buttons that appear over a message.
     Tools(EventId),
+}
+
+/// Someone we know, or have met in a call with guests.
+pub fn known(client: &Client, node: &Node, server: Option<ServerId>, key: &Key) -> Option<Who> {
+    Who::find(node, server, key).or_else(|| {
+        let name = client.guest_name(key)?.into();
+        Some(Who { key: *key, name, pictures: Pictures::default(), tint: None })
+    })
 }
 
 impl Earlybird {
@@ -172,15 +181,23 @@ fn details(cx: &App) -> Div {
 }
 
 /// Opens someone's profile, with what an admin can do about them. Ours leads to where it is changed.
-pub fn show(key: Key, server: Option<ServerId>, window: &mut Window, cx: &mut Context<Earlybird>) {
+pub fn show(app: &Earlybird, key: Key, server: Option<ServerId>, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let who = known(&app.client, &app.client.node(), server, &key);
+    let volumes = who.and_then(|who| volume::panel(app, key, &who.name, cx));
     let app = cx.entity();
     window.open_dialog(cx, move |dialog, _, cx| {
-        let card = app.update(cx, |app, cx| card(app, key, server, cx));
+        let card = app.update(cx, |app, cx| card(app, key, server, volumes.clone(), cx));
         dialog.p_0().w(px(Spot::Banner.width())).border_0().bg(palette(cx).panel).close_button(false).child(card)
     });
 }
 
-pub fn card(app: &Earlybird, key: Key, server: Option<ServerId>, cx: &mut Context<Earlybird>) -> AnyElement {
+pub fn card(
+    app: &Earlybird,
+    key: Key,
+    server: Option<ServerId>,
+    volumes: Option<Entity<volume::Panel>>,
+    cx: &mut Context<Earlybird>,
+) -> AnyElement {
     let p = palette(cx);
     let (who, mine, place, rank, my_rank, standing, in_touch, held, may_remove, owners) = {
         let node = app.client.node();
@@ -195,7 +212,7 @@ pub fn card(app: &Earlybird, key: Key, server: Option<ServerId>, cx: &mut Contex
         let owners = state.map_or(0, |s| s.owners());
         let standing = node.friend(&key).map(|friend| friend.standing.clone());
         let in_touch = node.people().contains(&key);
-        let who = Who::find(&node, server, &key).map(|who| {
+        let who = known(&app.client, &node, server, &key).map(|who| {
             // Ours has no colour by itself: it is the server that gives it.
             let tint = state.and_then(|s| roles::tint_of(s, &key));
             Who { tint: who.tint.or(tint), ..who }
@@ -344,11 +361,25 @@ pub fn card(app: &Earlybird, key: Key, server: Option<ServerId>, cx: &mut Contex
         }
     }
 
-    let place = place.map(|place| match rank {
+    if app.client.may_put_out(&key) {
+        actions.push(Button::new("put-out").small().danger().label("Put out of the call").on_click(cx.listener(
+            move |app, _, window, cx| {
+                window.close_dialog(cx);
+                let result = app.client.put_out(&key);
+                app.report(result, window, cx);
+            },
+        )));
+    }
+
+    let guest = app.client.let_in_by(&key).map(|host| match known(&app.client, &app.client.node(), server, &host) {
+        Some(host) => format!("A guest in this call, let in by {}", host.name),
+        None => "A guest in this call".to_owned(),
+    });
+    let place = guest.or(place.map(|place| match rank {
         Some(Rank::Owner) => format!("Owner of {place}"),
         Some(Rank::Admin) => format!("Admin of {place}"),
         _ => format!("Member of {place}"),
-    });
+    }));
     let fingerprint = hex(&key[..16]);
     div()
         .id("profile")
@@ -364,6 +395,7 @@ pub fn card(app: &Earlybird, key: Key, server: Option<ServerId>, cx: &mut Contex
                     let chips = held.iter().enumerate().map(|(n, role)| roles::chip(n, role, &key, cx));
                     this.child(div().flex().flex_wrap().gap(px(6.)).children(chips))
                 })
+                .children(volumes)
                 .child(
                     div()
                         .flex()

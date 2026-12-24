@@ -162,7 +162,7 @@ impl Settings {
 
     fn profile(&self, cx: &mut Context<Self>) -> Div {
         let me = self.me;
-        let card = self.app.update(cx, |app, cx| card(app, me, None, cx));
+        let card = self.app.update(cx, |app, cx| card(app, me, None, None, cx));
         div()
             .flex()
             .flex_col()
