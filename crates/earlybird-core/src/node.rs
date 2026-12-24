@@ -12,6 +12,7 @@ mod archive;
 mod copy;
 mod friends;
 mod joining;
+mod mail;
 mod pictures;
 mod shares;
 mod sync;
@@ -20,6 +21,9 @@ mod talks;
 pub use archive::{Archive, MAX_ARCHIVE_BYTES};
 pub use friends::{Friend, FriendCode, FriendNews, Friended, Friending, Look, Standing};
 pub use joining::LeftInvite;
+pub(crate) use mail::Left;
+use mail::Mail;
+pub use mail::{CheckedLoad, Lacks, Leaving, Taken};
 pub(crate) use shares::KeptShare;
 pub use sync::{Ingested, VersionVector};
 pub(crate) use talks::Held;
@@ -64,6 +68,7 @@ pub struct Node {
     /// Which pictures the store holds.
     held: BTreeSet<PictureId>,
     talks: Talks,
+    mail: Mail,
     friends: BTreeMap<Key, Friend>,
     /// Servers we have an invite to and only look at so far.
     looking: BTreeSet<ServerId>,
@@ -95,6 +100,7 @@ impl Node {
         }
         let held = store.picture_ids()?;
         let talks = Talks::open(&store, &secret)?;
+        let mail = Mail::open(&store)?;
         let friends = store.friends()?.into_iter().map(|friend| (friend.key, friend)).collect();
         let marked = |key: fn(&ServerId) -> String| {
             let found = servers.keys().filter(|id| store.meta(&key(id)).ok().flatten().is_some());
@@ -102,8 +108,19 @@ impl Node {
         };
         let looking = marked(looking_key);
         let catching_up = marked(archive::catching_up_key).into_iter().map(|server| (server, None)).collect();
-        let mut node =
-            Self { store, secret, servers, pending, held, talks, friends, looking, catching_up, order: Vec::new() };
+        let mut node = Self {
+            store,
+            secret,
+            servers,
+            pending,
+            held,
+            talks,
+            mail,
+            friends,
+            looking,
+            catching_up,
+            order: Vec::new(),
+        };
         node.order = node.setting(ORDER).map_or_else(Vec::new, |kept| kept.split(' ').filter_map(server_id).collect());
         node.dress_talks();
         node.tidy_shares()?;

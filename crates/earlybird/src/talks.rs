@@ -83,7 +83,7 @@ pub fn beginning(node: &Node, id: &TalkId) -> &'static str {
 
 /// What is left to happen to what we said.
 pub fn progress(node: &Node, id: &TalkId) -> Option<String> {
-    let Delivery { waiting, holders } = node.delivery(id);
+    let Delivery { waiting, holders, .. } = node.delivery(id);
     let state = node.server(id)?;
     let names: Vec<String> = waiting.iter().map(|key| state.name_of(key)).collect();
     let who = match names.len() {
