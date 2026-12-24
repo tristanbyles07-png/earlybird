@@ -1,8 +1,7 @@
 //! Short codes, such as Earlybird/KJEvSVbhk for a server, Earlybird/@KJEvSVbhk for a person and Earlybird/+KJEvSVbhk for
-//! a call. What they lead to does
-//! not fit in nine letters, so those are only the key to it: a note with the rest is left, locked, in a public address
-//! book, under a name that also follows from the letters. Whoever keeps the address book can neither read the note nor
-//! work out the letters.
+//! a call. What they lead to does not fit in nine letters, so those are only the key to it: a note with the rest is
+//! left, locked, in a public address book, under a name that also follows from the letters. Whoever keeps the address
+//! book can neither read the note nor work out the letters.
 
 use anyhow::{Context, Result, anyhow, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -68,6 +67,31 @@ impl FriendCard {
         let fits = name.char_indices().map(|(at, c)| at + c.len_utf8()).take_while(|end| *end <= Self::MAX_NAME_BYTES);
         Self { key, name: name[..fits.last().unwrap_or(0)].trim().to_owned() }
     }
+}
+
+/// Most codes a message is searched for.
+const MOST_CODES: usize = 3;
+
+/// The short codes in a message, as they are to be typed.
+pub fn codes_in(text: &str) -> Vec<(TicketKind, String)> {
+    let mut codes = Vec::new();
+    for (at, _) in text.match_indices(PREFIX) {
+        let rest = &text[at + PREFIX.len()..];
+        let kinds = [TicketKind::Friend, TicketKind::Guest, TicketKind::Invite];
+        let Some((kind, rest)) = kinds.into_iter().find_map(|kind| Some((kind, rest.strip_prefix(kind.mark())?)))
+        else {
+            continue;
+        };
+        // Letters that are part of something longer are not a code.
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        if end == LENGTH && rest.bytes().take(LENGTH).all(|letter| LETTERS.contains(&letter)) {
+            let code = (kind, format!("{PREFIX}{}{}", kind.mark(), &rest[..LENGTH]));
+            if !codes.contains(&code) && codes.len() < MOST_CODES {
+                codes.push(code);
+            }
+        }
+    }
+    codes
 }
 
 pub struct Ticket {
@@ -272,6 +296,21 @@ mod tests {
         assert!(why(TicketKind::Friend, "Earlybird/KJEvSVbhk").contains("invite to a server"));
         assert!(why(TicketKind::Friend, "earlybird:AAAA").contains("invite to a server"));
         assert!(ticket.open_card("-").unwrap_err().to_string().contains("no longer in use"));
+    }
+
+    #[test]
+    fn codes_are_found_in_messages() {
+        let found = |text: &str| codes_in(text).into_iter().map(|(_, code)| code).collect::<Vec<_>>();
+        let text = "Come! Earlybird/KJEvSVbhk, or add me: Earlybird/@KJEvSVbhk. (Earlybird/+KJEvSVbhk)";
+        assert_eq!(found(text), ["Earlybird/KJEvSVbhk", "Earlybird/@KJEvSVbhk", "Earlybird/+KJEvSVbhk"]);
+        let kinds: Vec<_> = codes_in(text).into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(kinds, [TicketKind::Invite, TicketKind::Friend, TicketKind::Guest]);
+        for none in ["Earlybird/KJEvSVbh", "Earlybird/KJEvSVbhkk", "Earlybird/KJEvSVbh0", "Earlybird/é", "KJEvSVbhk"] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+        assert_eq!(found("Earlybird/KJEvSVbhk Earlybird/KJEvSVbhk").len(), 1);
+        let many: String = LETTERS.iter().map(|&letter| format!("Earlybird/KJEvSVbh{} ", char::from(letter))).collect();
+        assert_eq!(found(&many).len(), MOST_CODES);
     }
 
     #[test]

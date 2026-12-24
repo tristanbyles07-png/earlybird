@@ -15,7 +15,7 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::chimes::Played;
+use crate::chimes::Chimes;
 use crate::format::hex;
 use crate::gallery::Gallery;
 use crate::model::{self, Row};
@@ -23,11 +23,13 @@ use crate::part::Parts;
 use crate::profile::Pointed;
 use crate::roles::Sight;
 use crate::settings::Section;
+use crate::sounds::Kept;
+use crate::theme::Look;
 use crate::voice::Call;
 use crate::{
     NextChannel, OpenSettings, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, chat, dialogs, emoji, friends, home, settings, sidebar, talks, theme};
+use crate::{channels, chat, dialogs, emoji, friends, home, looks, settings, sidebar, sounds, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -54,7 +56,9 @@ pub struct Earlybird {
     /// The role we see a server as, instead of as ourselves.
     pub sight: Sight,
     pub show_members: bool,
-    pub dark: bool,
+    /// The theme in use, and those that did not come with the app.
+    pub look: Look,
+    pub looks: Vec<Look>,
     /// Whether photos that are GIFs play all the time, or only when pointed at.
     pub always_move: bool,
     /// What the pointer is on.
@@ -68,10 +72,14 @@ pub struct Earlybird {
     /// Kept from one call to the next.
     pub muted: bool,
     pub deafened: bool,
-    pub chimes: Played,
+    pub chimes: Chimes,
+    /// The sound packs we have.
+    pub sounds: Vec<Kept>,
     pub gallery: Gallery,
     pub parts: Parts,
     pub friends: friends::Page,
+    /// The picture of our profile, while it is made.
+    pub making_card: Option<Task<()>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _listen: Task<()>,
@@ -104,8 +112,9 @@ pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
 impl Earlybird {
     pub fn new(client: Client, data_dir: PathBuf, reach: Reach, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = Rc::new(client);
-        let dark = client.node().setting("theme").as_deref() != Some("light");
-        theme::apply(dark, cx);
+        let (look, looks) = looks::kept(&client.node());
+        let sounds = sounds::kept(&data_dir);
+        theme::apply(&look, cx);
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
@@ -155,7 +164,8 @@ impl Earlybird {
             replying: Vec::new(),
             sight: None,
             show_members: true,
-            dark,
+            look,
+            looks,
             always_move,
             pointed: None,
             writing: false,
@@ -163,10 +173,12 @@ impl Earlybird {
             call: None,
             muted: false,
             deafened: false,
-            chimes: Played::default(),
+            chimes: Chimes::default(),
+            sounds,
             gallery: Gallery::default(),
             parts: Parts::new(&cx.entity(), cx),
             friends: friends::Page::new(window, cx),
+            making_card: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
             _listen: listen,
@@ -175,6 +187,7 @@ impl Earlybird {
             arriving: BTreeSet::new(),
         };
         this.refresh(window, cx);
+        this.load_sounds(cx);
         if this.client.node().display_name().is_none() {
             this.name_input.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -717,13 +730,6 @@ impl Earlybird {
         // Leaving on purpose needs no warning.
         self.member_of.remove(&server);
         let result = self.client.act(server, |node| node.leave(server));
-        self.report(result, window, cx);
-    }
-
-    pub fn set_dark(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = dark;
-        theme::apply(dark, cx);
-        let result = self.client.node().set_setting("theme", if dark { "dark" } else { "light" });
         self.report(result, window, cx);
     }
 

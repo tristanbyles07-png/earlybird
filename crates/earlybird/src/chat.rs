@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::about;
 use crate::app::Earlybird;
 use crate::channels;
+use crate::codes;
 use crate::dialogs;
 use crate::emoji;
 use crate::files;
@@ -438,7 +439,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             emoji::text(app, text, cx)
         });
     }
-    block = block.children(cards);
+    block = block.children(cards).children(codes::cards(&m.text, m.mine, cx));
     if m.edited {
         block = block.child(div().text_size(px(11.)).text_color(p.muted).child("(edited)"));
     }

@@ -42,7 +42,7 @@ pub struct Desk {
     size: (u32, u32),
     pipe: RefCell<BufReader<File>>,
     process: RefCell<Child>,
-    pictures: PathBuf,
+    pub pictures: PathBuf,
     taken: Cell<u32>,
     _data: TempDir,
 }
@@ -96,7 +96,7 @@ impl Desk {
         reply
     }
 
-    fn select(&self, selector: &str) -> Vec<Found> {
+    pub fn select(&self, selector: &str) -> Vec<Found> {
         let reply = self.ask(&format!("find {selector}")).unwrap();
         let elements = reply["elements"].as_array().cloned().unwrap_or_default();
         let found = |element: &Value| {
@@ -120,6 +120,12 @@ impl Desk {
     /// Whether something is called exactly this.
     pub fn shows(&self, label: &str) -> bool {
         !self.select(&format!("label:{}", Value::from(label))).is_empty()
+    }
+
+    /// Whether the copy has written this to its log.
+    pub fn said(&self, text: &str) -> bool {
+        let log = std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name)));
+        log.is_ok_and(|log| log.contains(text))
     }
 
     pub fn click(&self, label: &str) {

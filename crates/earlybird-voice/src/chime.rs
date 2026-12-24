@@ -57,6 +57,8 @@ const LIVE: &[Note] = &[
 ];
 
 impl Chime {
+    pub const ALL: [Self; 3] = [Self::Join, Self::Leave, Self::Live];
+
     /// The notes, and how loud the sound is beside the loudest of the three.
     fn score(self) -> (&'static [Note], f32) {
         match self {
@@ -92,15 +94,6 @@ impl Chime {
             *sample *= scale * ((end - 1 - n) as f32 / (rate / 50.0)).min(1.0);
         }
         out
-    }
-
-    /// Plays it outside a call, through these speakers or the system's default, and returns at once. `volume` is from 0
-    /// to 1.
-    pub fn play(self, volume: f32, output: Option<String>) {
-        if volume <= 0.0 {
-            return;
-        }
-        play_alone(self.samples(volume), output);
     }
 }
 

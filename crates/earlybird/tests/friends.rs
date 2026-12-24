@@ -65,6 +65,28 @@ fn two_people_become_friends() {
     ada.key("enter");
     until("it reaches Bo", || bo.shows("Conversation Ada"));
     ada.picture("conversation");
+    // A code in a message is a card. It opens the pop-up for it, and goes no further by itself.
+    ada.write("join us: Earlybird/KJEvSVbhk");
+    ada.key("enter");
+    until("Ada has a card", || ada.shows("An invite to a server, Earlybird/KJEvSVbhk"));
+    assert!(!ada.shows("Look at it"), "her own has no button");
+    bo.click("Conversation Ada");
+    until("Bo has a card", || bo.shows("Look at it"));
+    pause(300);
+    bo.picture("card");
+    bo.click("Look at it");
+    until("Bo can join", || bo.shows("Join"));
+    pause(300);
+    bo.picture("join");
+    bo.key("escape");
+    until("the pop-up goes", || !bo.shows("Join"));
+    bo.write(&code.replace("Earlybird/@", "add my brother: Earlybird/@"));
+    bo.key("enter");
+    until("Ada has a button", || ada.shows("Add friend"));
+    ada.click("Add friend");
+    until("the code is filled in", || ada.part("tab-add").is_some());
+    pause(300);
+    ada.picture("filled");
     ada.click("Notes to self");
     pause(300);
     ada.write("buy flour");
@@ -74,6 +96,8 @@ fn two_people_become_friends() {
 
     // Small windows have room for everything.
     bo.resize((900, 560));
+    bo.click("Friends");
+    pause(300);
     bo.click("Add friend");
     pause(400);
     bo.picture("small");

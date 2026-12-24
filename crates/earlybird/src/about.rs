@@ -304,13 +304,8 @@ pub fn save(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut
 }
 
 fn write(folder: &Path, (name, whole, text): (String, Vec<u8>, String)) -> Result<PathBuf> {
-    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
     let today = chrono::Local::now().format("%Y-%m-%d");
-    let stem = format!("{} {today}", safe.trim());
-    // Never over something that is there.
-    let free = |stem: &str| ["earlybird", "txt"].iter().all(|end| !folder.join(format!("{stem}.{end}")).exists());
-    let numbered = (2..1000).map(|n| format!("{stem} ({n})"));
-    let stem = std::iter::once(stem.clone()).chain(numbered).find(|stem| free(stem)).context("no name is free")?;
+    let stem = files::free_name(folder, &format!("{name} {today}"), &["earlybird", "txt"])?;
     let file = folder.join(format!("{stem}.earlybird"));
     std::fs::write(&file, whole).with_context(|| format!("cannot write to {}", folder.display()))?;
     std::fs::write(folder.join(format!("{stem}.txt")), text)?;

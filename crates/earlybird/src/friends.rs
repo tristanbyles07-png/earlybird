@@ -100,6 +100,12 @@ impl Earlybird {
         cx.notify();
     }
 
+    /// Opens the page for adding someone, with their code filled in.
+    pub fn ask_with(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_friends(Tab::Add, window, cx);
+        self.friends.code.update(cx, |input, cx| input.set_value(code.to_owned(), window, cx));
+    }
+
     fn show_my_code(&mut self, fresh: bool, cx: &mut Context<Self>) {
         self.friends.mine = Said::Waiting;
         let made = self.client.friend_code(fresh);

@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use crate::devices::{Capture, Playback};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
-use crate::{Chime, Engine, PeerId, SAMPLE_RATE, Spoken, Volumes, priority};
+use crate::{Engine, PeerId, SAMPLE_RATE, Spoken, Volumes, priority};
 
 /// 10 ms at 48 kHz.
 const BLOCK: usize = 480;
@@ -137,11 +137,11 @@ impl Session {
         lock(&self.control.status).clone()
     }
 
-    /// Plays a chime along with the call, for us alone. `volume` is from 0 to 1.
-    pub fn chime(&self, chime: Chime, volume: f32) {
+    /// Plays a chime (48 kHz stereo) along with the call, for us alone.
+    pub fn chime(&self, sound: Vec<f32>) {
         let mut chimes = lock(&self.control.chimes);
         chimes.retain(|(asked, _)| asked.elapsed() < CHIME_KEEPS);
-        chimes.push((Instant::now(), chime.samples(volume)));
+        chimes.push((Instant::now(), sound));
     }
 
     /// Plays a soundboard sound (48 kHz stereo) along with the call.

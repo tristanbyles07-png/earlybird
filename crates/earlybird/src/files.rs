@@ -1,12 +1,12 @@
 //! Folders and files in the chat: the cards they show as, sharing them and fetching them.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use earlybird_core::share::{downloads_folder, gather};
 use earlybird_core::{EventId, Gathered, Key, Node, ServerId, ShareId, Shared, files_shared_in};
 use earlybird_net::{DownloadNow, DownloadState};
@@ -264,6 +264,47 @@ pub fn pick(folders: bool, button: &'static str, cx: &mut App) -> Task<Result<Ve
         prompt: Some(button.into()),
     });
     cx.background_executor().spawn(async move { Ok(picked.await??.unwrap_or_default()) })
+}
+
+/// A name for new files in `folder`, one with each of `ends`, that is never one of something that is there.
+pub fn free_name(folder: &Path, name: &str, ends: &[&str]) -> Result<String> {
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
+    let stem = match safe.trim() {
+        "" => "Earlybird",
+        stem => stem,
+    };
+    let free = |stem: &String| ends.iter().all(|end| !folder.join(format!("{stem}.{end}")).exists());
+    let numbered = (2..1000).map(|n| format!("{stem} ({n})"));
+    std::iter::once(stem.to_owned()).chain(numbered).find(free).context("no name is free in that folder")
+}
+
+/// Asks for a folder, and writes a file there.
+pub fn keep(name: &str, end: &'static str, data: Vec<u8>, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let (picked, name) = (pick(true, "Save it here", cx), name.to_owned());
+    cx.spawn_in(window, async move |this, cx| {
+        let written = match picked.await.map(|folders| folders.into_iter().next()) {
+            Ok(None) => return,
+            Ok(Some(folder)) => {
+                let write = async move {
+                    let file = folder.join(format!("{}.{end}", free_name(&folder, &name, &[end])?));
+                    std::fs::write(&file, data).with_context(|| format!("cannot write to {}", folder.display()))?;
+                    Ok(file)
+                };
+                cx.background_executor().spawn(write).await
+            }
+            Err(error) => Err(error),
+        };
+        let _ = this.update_in(cx, |app, window, cx| match written {
+            Ok(file) => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let note = Notification::success(format!("Saved as {name}. Click here to see it."))
+                    .on_click(move |_, _, cx| cx.reveal_path(&file));
+                window.push_notification(note, cx);
+            }
+            Err(error) => drop(app.report(Err(error), window, cx)),
+        });
+    })
+    .detach();
 }
 
 fn choose_and_download(from: Key, what: Shared, window: &mut Window, cx: &mut Context<Earlybird>) {

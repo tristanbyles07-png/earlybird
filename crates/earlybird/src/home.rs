@@ -148,7 +148,7 @@ pub fn start(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                     .child(
                         way("join", IconName::Mail, "Join with an invite", "Paste what a friend sent you.", cx)
                             .test_support()
-                            .on_click(cx.listener(|_, _, window, cx| dialogs::join(window, cx))),
+                            .on_click(cx.listener(|_, _, window, cx| dialogs::join("", window, cx))),
                     )
                     .child(
                         way("befriend", IconName::UserPlus, "Add a friend", "With a code, and no server needed.", cx)

@@ -37,7 +37,7 @@ pub fn add(window: &mut Window, cx: &mut Context<Earlybird>) {
             .test_support()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                second.update(cx, |_, cx| self::join(window, cx));
+                second.update(cx, |_, cx| self::join("", window, cx));
             });
         let back = way("add-saved", IconName::ArchiveRestore, "Open a saved server", "From a file you kept.", cx)
             .test_support()
@@ -131,9 +131,10 @@ struct Joiner {
     work: Task<()>,
 }
 
-pub fn join(window: &mut Window, cx: &mut Context<Earlybird>) {
+/// Asks for an invite. `code` is one to start with.
+pub fn join(code: &str, window: &mut Window, cx: &mut Context<Earlybird>) {
     let app = cx.entity();
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder("Earlybird/…"));
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("Earlybird/…").default_value(code.to_owned()));
     focus_later(&input, window, cx);
     let joiner = cx.new(|_| Joiner { app, input, problem: None, looking: false, work: Task::ready(()) });
     window.open_dialog(cx, move |dialog, _, _| {

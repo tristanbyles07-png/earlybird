@@ -14,7 +14,7 @@ use crate::app::{BACKED_UP, Earlybird};
 use crate::format::{day_label, hex, local};
 use crate::profile::{card, small_heading};
 use crate::theme::palette;
-use crate::{chimes, dialogs, files, theme, voice};
+use crate::{card, chimes, dialogs, files, looks, sounds, voice};
 
 /// How large the window is, if there is room for it.
 const SIZE: (f32, f32) = (820., 580.);
@@ -87,7 +87,7 @@ fn note(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// The ring beside things to choose from, filled for the one chosen.
-fn ring(on: bool, cx: &App) -> Div {
+pub fn ring(on: bool, cx: &App) -> Div {
     let p = palette(cx);
     div()
         .flex_none()
@@ -99,41 +99,6 @@ fn ring(on: bool, cx: &App) -> Div {
         .items_center()
         .justify_center()
         .when(on, |this| this.child(div().size(px(8.)).rounded_full().bg(p.accent)))
-}
-
-/// The window in small, in the colours of one of the themes.
-fn miniature(dark: bool) -> Div {
-    let p = theme::of(dark);
-    let line = |width: f32, colour: Hsla| div().flex_none().w(px(width)).h(px(5.)).rounded_full().bg(colour);
-    let dot = |colour: Hsla| div().flex_none().size(px(12.)).rounded_full().bg(colour);
-    let message = |photo: Hsla, words: f32| {
-        let words = div().flex().flex_col().gap(px(4.)).child(line(26., p.bright)).child(line(words, p.muted));
-        div().flex().gap(px(6.)).child(dot(photo)).child(words)
-    };
-    let column = |colour: Hsla| div().h_full().flex().flex_col().gap(px(8.)).py(px(9.)).bg(colour);
-    div()
-        .w_full()
-        .h(px(112.))
-        .flex()
-        .child(column(p.rail).w(px(24.)).items_center().rounded_l(px(6.)).child(dot(p.accent)).child(dot(p.field)))
-        .child(
-            column(p.sidebar)
-                .w(px(56.))
-                .px(px(8.))
-                .child(line(26., p.muted))
-                .child(line(38., p.bright))
-                .child(line(32., p.muted)),
-        )
-        .child(
-            column(p.bg)
-                .flex_1()
-                .px(px(9.))
-                .justify_end()
-                .rounded_r(px(6.))
-                .child(message(p.online, 70.))
-                .child(message(p.accent, 48.))
-                .child(div().w_full().h(px(14.)).rounded(px(4.)).bg(p.field)),
-        )
 }
 
 /// One of a few things to choose from. The one chosen stands out.
@@ -169,52 +134,28 @@ impl Settings {
             .gap_4()
             .child(note("Your name, photo and banner, as your friends see them.", cx))
             .child(div().w(px(340.)).rounded(px(8.)).bg(palette(cx).panel).child(card))
+            .child(card::buttons(&self.app, cx))
+            .child(note(
+                "A picture of your profile with your friend code on it, to share anywhere. Whoever sees the code can ask \
+                 to be your friend.",
+                cx,
+            ))
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Div {
-        let (dark, always) = {
-            let app = self.app.read(cx);
-            (app.dark, app.always_move)
-        };
-        let p = palette(cx);
-        let theme = |label: &'static str, value: bool| {
-            let on = dark == value;
-            let name = div().flex().items_center().gap_2().text_color(p.bright).child(ring(on, cx)).child(label);
-            Button::new(label)
-                .ghost()
-                .selected(on)
-                .accessibility_label(label)
-                .w(px(220.))
-                .h_auto()
-                .p(px(6.))
-                .rounded(px(8.))
-                .border_2()
-                .border_color(if on { p.accent } else { p.border })
-                .bg(p.surface)
-                .cursor_pointer()
-                .child(div().w_full().flex().flex_col().gap_2().child(miniature(value)).child(name.px_1().pb_1()))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.act(|app, window, cx| app.set_dark(value, window, cx), window, cx);
-                }))
-        };
+        let always = self.app.read(cx).always_move;
         let motion = |id: &'static str, label: &'static str, on: bool, value: bool| {
             choice(id, label, on, cx).on_click(cx.listener(move |this, _, window, cx| {
                 this.act(|app, window, cx| app.set_always_move(value, window, cx), window, cx);
             }))
         };
-        let themes = [theme("Dark", true), theme("Light", false)];
         let motions =
             [motion("when-pointed", "When pointed at", !always, false), motion("always-move", "Always", always, true)];
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .child(part("THEME", cx).child(div().flex().flex_wrap().gap_3().children(themes)))
-            .child(
-                part("PLAY GIF PHOTOS", cx)
-                    .child(div().flex().gap_2().children(motions))
-                    .child(note("In lists and messages. On a profile they always play.", cx)),
-            )
+        div().flex().flex_col().gap_6().child(part("THEME", cx).child(looks::chooser(&self.app, cx))).child(
+            part("PLAY GIF PHOTOS", cx)
+                .child(div().flex().gap_2().children(motions))
+                .child(note("In lists and messages. On a profile they always play.", cx)),
+        )
     }
 
     fn voice(&self, cx: &mut Context<Self>) -> Div {
@@ -263,9 +204,11 @@ impl Settings {
                     this.act(|app, window, cx| app.choose_volume(level, window, cx), window, cx);
                 }))
         });
-        part("VOICE CHANNEL SOUNDS", cx)
+        let volumes = part("HOW LOUD", cx)
             .child(div().flex().gap_2().children(volumes))
-            .child(note("For someone joining or leaving your voice channel, or going live.", cx))
+            .child(note("For someone joining or leaving your voice channel, or going live. Only you hear them.", cx));
+        let packs = part("SOUNDS", cx).child(sounds::chooser(&self.app, cx));
+        div().flex().flex_col().gap_6().child(volumes).child(packs)
     }
 
     fn identity(&self, cx: &mut Context<Self>) -> Div {

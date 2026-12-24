@@ -35,7 +35,7 @@ pub use share::{Gathered, ShareId, Shared};
 pub use state::{Channel, ChannelKind, MAX_REPLIES, Member, Message, Rank, Scheduled, ServerState};
 
 pub use talk::{MAX_PEOPLE, Talk, TalkId};
-pub use ticket::{FriendCard, Ticket, TicketKind, TicketProof};
+pub use ticket::{FriendCard, Ticket, TicketKind, TicketProof, codes_in};
 
 pub use iroh_base::SecretKey;
 

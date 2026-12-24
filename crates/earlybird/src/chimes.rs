@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use earlybird_core::{Key, Node};
 use earlybird_voice::Chime;
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, Task, Window};
 
 use crate::app::Earlybird;
 use crate::voice::OUTPUT;
@@ -42,7 +42,20 @@ impl Room {
 
 /// When each sound was last played.
 #[derive(Default)]
-pub struct Played(Vec<(Chime, Instant)>);
+struct Played(Vec<(Chime, Instant)>);
+
+pub struct Chimes {
+    played: Played,
+    /// Those of the sound pack in use, at full volume, in the order of `Chime::ALL`.
+    pub sounds: [Option<Vec<f32>>; 3],
+    pub loading: Task<()>,
+}
+
+impl Default for Chimes {
+    fn default() -> Self {
+        Self { played: Played::default(), sounds: Default::default(), loading: Task::ready(()) }
+    }
+}
 
 impl Played {
     /// Whether `chime` may be played at `now`, which counts as playing it.
@@ -86,12 +99,17 @@ impl Earlybird {
 
     /// Plays a sound, for us alone, unless we have turned them off or do not want to hear anything.
     pub fn chime(&mut self, chime: Chime) {
-        if !self.deafened && self.chimes.allow(chime, Instant::now()) {
+        if !self.deafened && self.chimes.played.allow(chime, Instant::now()) {
             self.play_chime(chime);
         }
     }
 
-    fn play_chime(&self, chime: Chime) {
+    pub fn play_chime(&self, chime: Chime) {
+        self.play_sound_of(chime, self.chimes.sounds[chime as usize].clone());
+    }
+
+    /// Plays `sound`, or Earlybird's own if there is none.
+    pub fn play_sound_of(&self, chime: Chime, sound: Option<Vec<f32>>) {
         let (volume, output) = {
             let node = self.client.node();
             (volume(&node), node.setting(OUTPUT).filter(|id| !id.is_empty()))
@@ -101,14 +119,22 @@ impl Earlybird {
         }
         // Test builds make no sound, and say so instead.
         if cfg!(feature = "driver") {
-            eprintln!("chime: {chime:?} at {volume}%");
+            let whose = if sound.is_some() { " from the pack" } else { "" };
+            eprintln!("chime: {chime:?} at {volume}%{whose}");
         }
         let loudness = volume as f32 / 100.0;
+        let sound = match sound {
+            Some(mut sound) => {
+                sound.iter_mut().for_each(|sample| *sample *= loudness);
+                sound
+            }
+            None => chime.samples(loudness),
+        };
         match &self.call {
             // Through the call, so that its echo canceller knows about it.
-            Some(call) => call.session.chime(chime, loudness),
+            Some(call) => call.session.chime(sound),
             None if cfg!(feature = "driver") => {}
-            None => chime.play(loudness, output),
+            None => earlybird_voice::play_alone(sound, output),
         }
     }
 

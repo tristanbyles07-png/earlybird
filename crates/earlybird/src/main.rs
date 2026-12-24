@@ -4,9 +4,11 @@
 mod about;
 mod app;
 mod automod;
+mod card;
 mod channels;
 mod chat;
 mod chimes;
+mod codes;
 mod dialogs;
 mod emoji;
 mod events;
@@ -17,6 +19,7 @@ mod friends;
 mod gallery;
 mod golive;
 mod home;
+mod looks;
 mod members;
 mod model;
 mod part;
@@ -26,6 +29,7 @@ mod roles;
 mod screen;
 mod settings;
 mod sidebar;
+mod sounds;
 mod status;
 mod talks;
 mod theme;
@@ -81,7 +85,7 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        theme::apply(true, cx);
+        theme::apply(&theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
