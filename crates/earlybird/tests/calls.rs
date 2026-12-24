@@ -73,6 +73,48 @@ fn each_person_has_a_volume_that_is_remembered() {
 }
 
 #[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn noise_cancelling_can_be_chosen_in_a_call() {
+    let ada = Desk::open("calls", "noise", SIZE, &[]);
+    let bo = Desk::open("calls", "listener", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    go_in(&ada);
+    go_in(&bo);
+    let heard = |now: &str| until(now, || bo.shows("Ada in voice, speaking"));
+    heard("Bo hears Ada");
+
+    let open_settings = || {
+        ada.key("ctrl-,");
+        until("the settings open", || ada.shows("Voice and screen"));
+        ada.click("Voice and screen");
+        until("the page opens", || ada.shows("Settings: Voice and screen"));
+        pause(300);
+    };
+    let means = |words: &str| ada.part("noise-meaning").is_some_and(|text| text.label.contains(words));
+    open_settings();
+    assert!(means("takes out all but voices"), "strong, unless told otherwise");
+    ada.picture("noise-cancelling");
+    for (choice, meaning) in [
+        ("Off", "hear everything around you"),
+        ("Standard", "Takes out steady noise"),
+        ("Strong", "takes out all but voices"),
+        ("Off", "hear everything around you"),
+    ] {
+        ada.click(&format!("Noise cancelling: {choice}"));
+        until(choice, || means(meaning));
+        // Longer than anyone still shows as speaking once they have stopped.
+        pause(600);
+        heard(choice);
+    }
+    ada.key("escape");
+    pause(300);
+    open_settings();
+    assert!(means("hear everything around you"), "it is remembered");
+}
+
+#[test]
 #[ignore = "opens three copies of the app on the desktop"]
 fn a_guest_comes_into_the_call_and_is_put_out() {
     let ada = Desk::open("calls", "host", SIZE, &[]);

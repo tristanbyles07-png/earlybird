@@ -327,7 +327,7 @@ mod tests {
         let (outgoing, sent) = async_channel::unbounded();
         let audio = Audio::Devices { input: id, output: None };
         let screen = ScreenLinks { heard: async_channel::unbounded().1, said: async_channel::unbounded().0 };
-        let session = Session::start(audio, false, false, incoming, outgoing, screen).unwrap();
+        let session = Session::start(audio, false, false, crate::Noise::Strong, incoming, outgoing, screen).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         println!("call: {:?}, {} packets to send", session.status(), sent.len());
         assert_eq!(session.status().problem, None);

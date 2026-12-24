@@ -13,10 +13,8 @@ use async_channel::{Receiver, Sender};
 use crate::devices::{Capture, Playback};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
-use crate::{Engine, PeerId, SAMPLE_RATE, Spoken, Volumes, priority};
+use crate::{BLOCK, Engine, Noise, PeerId, SAMPLE_RATE, Spoken, Volumes, noise, priority};
 
-/// 10 ms at 48 kHz.
-const BLOCK: usize = 480;
 /// Sound kept ready for the speakers: 40 ms, growing to 120 ms if it runs out.
 const MIN_BUFFER: usize = 4 * BLOCK;
 const MAX_BUFFER: usize = 12 * BLOCK;
@@ -50,6 +48,7 @@ struct Control {
     /// Someone's connection needs less than our full voice.
     light: AtomicBool,
     stop: AtomicBool,
+    noise: Mutex<Noise>,
     status: Mutex<Status>,
     /// Volumes the engine has yet to hear of.
     volumes: Mutex<Option<Volumes>>,
@@ -88,6 +87,7 @@ impl Session {
         audio: Audio,
         muted: bool,
         deafened: bool,
+        noise: Noise,
         incoming: Receiver<(PeerId, u32, Vec<u8>)>,
         outgoing: Sender<Said>,
         screen: ScreenLinks,
@@ -112,7 +112,19 @@ impl Session {
             }
         })?;
         started.recv().context("the audio thread stopped while starting")??;
-        Ok(Self { control, thread: Some(thread) })
+        let session = Self { control, thread: Some(thread) };
+        session.set_noise(noise);
+        Ok(session)
+    }
+
+    /// What to do about noise around the microphone.
+    pub fn set_noise(&self, noise: Noise) {
+        *lock(&self.control.noise) = noise;
+        if noise == Noise::Strong && !noise::is_ready() {
+            // The call goes on meanwhile, with what it has.
+            let load = noise::get_ready;
+            let _ = std::thread::Builder::new().name("earlybird-noise".into()).spawn(load);
+        }
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -192,7 +204,8 @@ fn run(
     let mut spoken = Vec::new();
     let mut packets = Vec::new();
     let mut block = [0.0; BLOCK * 2];
-    let mut problem = None;
+    let mut noise = engine.noise();
+    let (mut problem, mut noise_problem) = (None, None);
     let mut screen_sound = ScreenSound::default();
     while !control.stop.load(Ordering::Relaxed) {
         let deafened = control.deafened.load(Ordering::Relaxed);
@@ -204,6 +217,15 @@ fn run(
         }
         if let Err(error) = engine.set_light(control.light.load(Ordering::Relaxed)) {
             problem = Some(format!("{error:#}"));
+        }
+        let wanted = *lock(&control.noise);
+        if wanted != noise && (wanted != Noise::Strong || noise::is_ready()) {
+            noise = wanted;
+            noise_problem = None;
+            if let Err(error) = engine.set_noise(noise) {
+                let _ = engine.set_noise(Noise::Standard);
+                noise_problem = Some(format!("Strong noise cancelling does not work here: {error:#}"));
+            }
         }
         while let Ok((from, number, packet)) = incoming.try_recv() {
             engine.receive(from, number, packet);
@@ -254,7 +276,7 @@ fn run(
         let status = Status {
             talking: engine.talking(),
             speakers: engine.speakers(),
-            problem: io.problem().or(problem.clone()),
+            problem: io.problem().or(problem.clone()).or(noise_problem.clone()),
         };
         *lock(&control.status) = status;
         std::thread::sleep(Duration::from_millis(5));
@@ -395,8 +417,8 @@ mod tests {
         let (to_ada, ada_in) = async_channel::unbounded();
         let (bo_out, from_bo) = async_channel::unbounded();
         let (to_bo, bo_in) = async_channel::unbounded();
-        let ada = Session::start(Audio::Test, false, false, ada_in, ada_out, no_screen()).unwrap();
-        let bo = Session::start(Audio::Test, false, false, bo_in, bo_out, no_screen()).unwrap();
+        let ada = Session::start(Audio::Test, false, false, Noise::Strong, ada_in, ada_out, no_screen()).unwrap();
+        let bo = Session::start(Audio::Test, false, false, Noise::Strong, bo_in, bo_out, no_screen()).unwrap();
         let pass_on = |for_ms: u64| {
             let until = Instant::now() + Duration::from_millis(for_ms);
             let mut from_ada_count = 0;

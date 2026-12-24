@@ -18,7 +18,7 @@ The split into crates is good, and stays:
 |---|---|---|
 | `earlybird-core` | identity, signed events, rules, storage | no other crate of ours |
 | `earlybird-net` | connections, syncing, carrying calls | core |
-| `earlybird-voice` | microphone, speakers, Opus | no other crate of ours |
+| `earlybird-voice` | microphone, speakers, [noise](decisions/0009-noise-is-taken-out-by-a-network.md), Opus | no other crate of ours |
 | `earlybird-screen` | capture, H.264, viewer | core (net in tests only) |
 | `earlybird` | the window | all of them |
 

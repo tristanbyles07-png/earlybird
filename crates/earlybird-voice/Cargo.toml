@@ -11,6 +11,10 @@ async-channel = "2.5.0"
 cpal = "0.18.2"
 # Echo cancellation, noise suppression and volume levelling, from WebRTC.
 sonora = "0.3.0"
+# Takes sound apart into its pitches. Part of sonora.
+sonora-fft = "0.3.0"
+# Unpacks the network of strong noise cancelling.
+flate2 = "1.1.11"
 # libopus, the reference Opus codec, translated to Rust (no C toolchain).
 unsafe-libopus = "0.2.0"
 windows = { version = "0.62.2", features = ["Win32_System_Threading"] }

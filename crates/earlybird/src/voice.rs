@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use earlybird_core::{EventId, Key, Node, ServerId};
-use earlybird_voice::{Audio, Chime, ScreenLinks, Session, Status, Volumes};
+use earlybird_voice::{Audio, Chime, Noise, ScreenLinks, Session, Status, Volumes};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -25,6 +25,9 @@ use crate::{dialogs, extras};
 /// Settings holding the chosen devices. Empty means the system's default.
 pub const INPUT: &str = "voice/input";
 pub const OUTPUT: &str = "voice/output";
+/// The one holding what to do about noise around the microphone, and what it says for each choice.
+const NOISE: &str = "voice/noise";
+const NOISES: [(Noise, &str); 3] = [(Noise::Off, "off"), (Noise::Standard, "standard"), (Noise::Strong, "strong")];
 
 pub struct Call {
     pub session: Session,
@@ -48,6 +51,12 @@ fn audio(node: &Node) -> Audio {
     }
     let chosen = |key| node.setting(key).filter(|id| !id.is_empty());
     Audio::Devices { input: chosen(INPUT), output: chosen(OUTPUT) }
+}
+
+/// What to do about noise around the microphone.
+pub fn noise(node: &Node) -> Noise {
+    let saved = node.setting(NOISE);
+    NOISES.into_iter().find(|(_, name)| saved.as_deref() == Some(name)).map_or_else(Noise::default, |(noise, _)| noise)
 }
 
 impl Earlybird {
@@ -108,10 +117,11 @@ impl Earlybird {
 
     /// Sound for the call we are in.
     fn start_session(&self) -> Result<Session> {
-        let audio = audio(&self.client.node());
+        let node = self.client.node();
+        let (audio, noise) = (audio(&node), noise(&node));
         let heard = self.client.voice_heard();
         let screen = ScreenLinks { heard: self.client.share_heard(), said: self.client.share_said() };
-        Session::start(audio, self.muted, self.deafened, heard, self.client.voice_said(), screen)
+        Session::start(audio, self.muted, self.deafened, noise, heard, self.client.voice_said(), screen)
     }
 
     /// Redraws when who is speaking changes. False once there is no call.
@@ -177,6 +187,16 @@ impl Earlybird {
         let saved = self.client.node().set_setting(key, id);
         let result = saved.and_then(|()| self.switch_devices());
         self.report(result, window, cx);
+    }
+
+    /// Remembers what to do about noise around the microphone, and does so at once.
+    pub fn choose_noise(&mut self, noise: Noise, window: &mut Window, cx: &mut Context<Self>) {
+        let name = NOISES.into_iter().find(|(one, _)| *one == noise).map_or("", |(_, name)| name);
+        let saved = self.client.node().set_setting(NOISE, name);
+        if let Some(call) = &self.call {
+            call.session.set_noise(noise);
+        }
+        self.report(saved, window, cx);
     }
 
     /// Moves the call to the chosen devices without leaving it, so sharing carries on.

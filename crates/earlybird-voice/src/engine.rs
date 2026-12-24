@@ -13,10 +13,9 @@ use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::codec::{Decoder, Encoder};
 use crate::jitter::{Jitter, MAX_CONCEALED, Slot};
-use crate::{FRAME, MAX_PACKET, PeerId, SAMPLE_RATE};
+use crate::noise::{Cleaner, Noise};
+use crate::{BLOCK, FRAME, MAX_PACKET, PeerId, SAMPLE_RATE};
 
-/// 10 ms at 48 kHz, the piece the audio processing works in.
-const BLOCK: usize = 480;
 /// The mic opens above this loudness (about -45 dBFS)...
 const GATE_LEVEL: f32 = 0.0056;
 /// ...and stays open this many frames after it drops (300 ms).
@@ -159,6 +158,9 @@ pub struct Spoken {
 
 pub struct Engine {
     processing: AudioProcessing,
+    noise: Noise,
+    /// With strong noise cancelling: the network, and the volume control, which then comes after it.
+    strong: Option<(Cleaner, AudioProcessing)>,
     capture_rate: u32,
     /// Microphone samples not yet processed, at the microphone's rate.
     raw: Vec<f32>,
@@ -181,8 +183,9 @@ pub struct Engine {
     board: VecDeque<f32>,
     /// Sounds of our own (stereo), such as the one for someone joining, still to be mixed in.
     own: VecDeque<f32>,
-    /// For how many more frames the microphone may be hearing one of those.
+    /// For how many more frames the microphone may be hearing one of those, and how many in a row were speech as well.
     own_for: u32,
+    speech_for: usize,
     treble: HighPass,
     /// Mixed stereo sound waiting to be played.
     mixed: VecDeque<f32>,
@@ -190,7 +193,7 @@ pub struct Engine {
     deafened: bool,
 }
 
-fn level(samples: &[f32]) -> f32 {
+pub(crate) fn level(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
 }
 
@@ -247,25 +250,44 @@ fn soften(sample: f32) -> f32 {
     (KNEE + (1.0 - KNEE) * ((size - KNEE) / (1.0 - KNEE)).tanh()).copysign(sample)
 }
 
+/// Left alone, the processing would drop everything above 16 kHz.
+fn full_range() -> Config {
+    Config {
+        pipeline: Pipeline { maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// Makes quiet people louder and loud ones quieter.
+fn volume_control() -> GainController2 {
+    GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }
+}
+
+/// The processing of the microphone, but for the network of strong noise cancelling and what comes after it.
+fn processing_with(noise: Noise) -> Config {
+    Config {
+        high_pass_filter: Some(HighPassFilter::default()),
+        echo_canceller: Some(EchoCanceller::default()),
+        noise_suppression: (noise == Noise::Standard)
+            .then(|| NoiseSuppression { level: NoiseSuppressionLevel::High, ..Default::default() }),
+        gain_controller2: (noise != Noise::Strong).then(volume_control),
+        ..full_range()
+    }
+}
+
+fn process_with(config: Config) -> AudioProcessing {
+    let stream = StreamConfig::new(SAMPLE_RATE, 1);
+    AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build()
+}
+
 impl Engine {
-    /// `capture_rate` is the microphone's sample rate.
+    /// `capture_rate` is the microphone's sample rate. Noise cancelling starts out as `Noise::Standard`.
     pub fn new(capture_rate: u32) -> Result<Self> {
-        let config = Config {
-            // Left alone, it would drop everything above 16 kHz.
-            pipeline: Pipeline { maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz, ..Default::default() },
-            high_pass_filter: Some(HighPassFilter::default()),
-            echo_canceller: Some(EchoCanceller::default()),
-            noise_suppression: Some(NoiseSuppression { level: NoiseSuppressionLevel::High, ..Default::default() }),
-            gain_controller2: Some(GainController2 {
-                adaptive_digital: Some(AdaptiveDigital::default()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let stream = StreamConfig::new(SAMPLE_RATE, 1);
-        let processing = AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build();
+        let noise = Noise::Standard;
         let mut engine = Self {
-            processing,
+            processing: process_with(processing_with(noise)),
+            noise,
+            strong: None,
             capture_rate: SAMPLE_RATE,
             raw: Vec::new(),
             frame: Vec::with_capacity(FRAME),
@@ -282,6 +304,7 @@ impl Engine {
             board: VecDeque::new(),
             own: VecDeque::new(),
             own_for: 0,
+            speech_for: 0,
             treble: HighPass::new(SPEECH_ABOVE),
             mixed: VecDeque::new(),
             muted: false,
@@ -300,6 +323,27 @@ impl Engine {
         self.capture_rate = rate;
         self.raw.clear();
         Ok(())
+    }
+
+    /// What to do about noise. `Noise::Strong` takes a moment the first time.
+    pub fn set_noise(&mut self, noise: Noise) -> Result<()> {
+        if noise == self.noise {
+            return Ok(());
+        }
+        self.strong = match noise {
+            Noise::Strong => {
+                let config = Config { gain_controller2: Some(volume_control()), ..full_range() };
+                Some((Cleaner::new()?, process_with(config)))
+            }
+            _ => None,
+        };
+        self.processing.apply_config(processing_with(noise));
+        self.noise = noise;
+        Ok(())
+    }
+
+    pub(crate) fn noise(&self) -> Noise {
+        self.noise
     }
 
     /// Roughly how long after we play something the microphone hears it.
@@ -347,7 +391,8 @@ impl Engine {
 
     /// Takes microphone samples and appends the numbered packets to send.
     pub fn capture(&mut self, samples: &[f32], packets: &mut Vec<Spoken>) -> Result<()> {
-        self.raw.extend_from_slice(samples);
+        // A faulty driver may hand us what is not a number. The processing cannot take that.
+        self.raw.extend(samples.iter().map(|sample| if sample.is_finite() { *sample } else { 0.0 }));
         let block = self.capture_rate as usize / 100;
         let from = StreamConfig::new(self.capture_rate, 1);
         let to = StreamConfig::new(SAMPLE_RATE, 1);
@@ -361,6 +406,11 @@ impl Engine {
                 &mut [&mut clean],
             )?;
             at += block;
+            if let Some((cleaner, volume)) = &mut self.strong {
+                cleaner.clean(&mut clean);
+                let noisy = clean;
+                volume.process_capture_f32(&[&noisy], &mut [&mut clean])?;
+            }
             self.frame.extend_from_slice(&clean);
             if self.frame.len() >= FRAME {
                 self.gate(packets)?;
@@ -379,8 +429,7 @@ impl Engine {
         // from a loss.
         let number = self.number;
         self.number = self.number.wrapping_add(1);
-        let talking = level(&frame[..]) > GATE_LEVEL && !self.only_our_own_sound(&frame);
-        self.open_for = if talking { GATE_HOLD } else { self.open_for.saturating_sub(1) };
+        self.open_for = if self.is_speech(&frame) { GATE_HOLD } else { self.open_for.saturating_sub(1) };
         let open = self.open_for > 0 && !self.muted;
         self.sending = open;
         if open {
@@ -409,13 +458,22 @@ impl Engine {
         Ok(Spoken { number, packet: self.encoder.encode(frame)?, light })
     }
 
-    /// Whether all there is in a frame from the microphone may be one of our own sounds, coming out of the speakers.
-    fn only_our_own_sound(&mut self, frame: &[f32; FRAME]) -> bool {
+    /// Whether someone is talking in a frame from the microphone, and it is not just one of our own sounds coming out of
+    /// the speakers.
+    fn is_speech(&mut self, frame: &[f32; FRAME]) -> bool {
         // Always run, so that it has settled by the time it matters.
         let mut treble = *frame;
         self.treble.run(&mut treble);
         self.own_for = self.own_for.saturating_sub(1);
-        self.own_for > 0 && level(&treble) < SPEECH_LEVEL.max(SPEECH_SHARE * level(frame))
+        let loudness = level(frame);
+        if self.own_for == 0 {
+            return loudness > GATE_LEVEL;
+        }
+        let speech = loudness > GATE_LEVEL && level(&treble) >= SPEECH_LEVEL.max(SPEECH_SHARE * loudness);
+        self.speech_for = if speech { self.speech_for + 1 } else { 0 };
+        // What is left of an echo can sound like speech, but not for long. Waiting for as many frames as are sent from
+        // before the mic opens cuts nothing off.
+        speech && (self.open_for > 0 || self.speech_for > LEAD_IN)
     }
 
     /// Takes a packet from someone in the call.

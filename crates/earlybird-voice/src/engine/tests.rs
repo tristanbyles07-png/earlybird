@@ -25,9 +25,22 @@ fn capture(engine: &mut Engine, samples: &[f32]) -> Vec<(u32, Vec<u8>)> {
     spoken.into_iter().map(|Spoken { number, packet, .. }| (number, packet)).collect()
 }
 
+fn engine_with(noise: Noise) -> Engine {
+    let mut engine = Engine::new(SAMPLE_RATE).unwrap();
+    engine.set_noise(noise).unwrap();
+    engine
+}
+
 /// Ada talks for two seconds; `deliver` decides what reaches Bo.
-fn talk(mut deliver: impl FnMut(&mut Engine, Vec<(u32, Vec<u8>)>)) -> (Engine, Engine, Vec<f32>, bool) {
-    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
+fn talk(deliver: impl FnMut(&mut Engine, Vec<(u32, Vec<u8>)>)) -> (Engine, Engine, Vec<f32>, bool) {
+    talk_with(Noise::Standard, deliver)
+}
+
+fn talk_with(
+    noise: Noise,
+    mut deliver: impl FnMut(&mut Engine, Vec<(u32, Vec<u8>)>),
+) -> (Engine, Engine, Vec<f32>, bool) {
+    let mut ada = engine_with(noise);
     let mut bo = Engine::new(SAMPLE_RATE).unwrap();
     let mut heard = Vec::new();
     let mut lit = false;
@@ -43,10 +56,56 @@ fn talk(mut deliver: impl FnMut(&mut Engine, Vec<(u32, Vec<u8>)>)) -> (Engine, E
 
 #[test]
 fn what_one_says_the_other_hears() {
-    let (ada, _, heard, lit) = talk(|bo, packets| packets.into_iter().for_each(|(n, p)| bo.receive(ADA, n, p)));
-    assert!(ada.talking());
-    assert!(lit, "Ada should have been shown as speaking");
-    assert!(level(&heard[SAMPLE_RATE as usize / 2..]) > 0.02, "heard only {}", level(&heard));
+    for noise in [Noise::Off, Noise::Standard, Noise::Strong] {
+        let deliver = |bo: &mut Engine, packets: Vec<(u32, Vec<u8>)>| {
+            packets.into_iter().for_each(|(n, p)| bo.receive(ADA, n, p));
+        };
+        let (ada, _, heard, lit) = talk_with(noise, deliver);
+        assert!(ada.talking());
+        assert!(lit, "Ada should have been shown as speaking");
+        assert!(level(&heard[SAMPLE_RATE as usize / 2..]) > 0.02, "{noise:?}: heard only {}", level(&heard));
+    }
+}
+
+/// Someone types, without a word. Only strong noise cancelling keeps that from the others.
+#[test]
+fn typing_is_not_sent() {
+    let sent = |noise: Noise| {
+        let mut ada = engine_with(noise);
+        let mut dice = 1u32;
+        let clicks: Vec<f32> = (0..SAMPLE_RATE * 5)
+            .map(|n| {
+                dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let random = (dice >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                random * (0.001 + 0.2 * (-((n % 7919) as f32) / 60.0).exp())
+            })
+            .collect();
+        capture(&mut ada, &clicks).len()
+    };
+    let (standard, strong) = (sent(Noise::Standard), sent(Noise::Strong));
+    println!("of 250 packets, {standard} are sent with standard noise cancelling, and {strong} with strong");
+    assert!(standard > 200 && strong == 0);
+}
+
+/// Each second of a call with another kind of noise cancelling sounds like the one before.
+#[test]
+fn noise_cancelling_can_change_in_a_call() {
+    let (mut ada, mut bo) = (engine_with(Noise::Strong), engine_with(Noise::Strong));
+    let mut heard = Vec::new();
+    for step in 0..900 {
+        if step >= 300 && step % 100 == 0 {
+            let noise = [Noise::Off, Noise::Strong, Noise::Standard, Noise::Strong][step / 100 % 4];
+            ada.set_noise(noise).unwrap();
+        }
+        capture(&mut ada, &step_of_voice(step, SAMPLE_RATE)).into_iter().for_each(|(n, p)| bo.receive(ADA, n, p));
+        heard.extend(hear(&mut bo, STEP));
+    }
+    let usual = level(&heard[STEP * 200..STEP * 300]);
+    for (n, second) in heard.chunks(STEP * 100).enumerate().skip(3) {
+        let change = level(second) / usual;
+        assert!((0.4..2.5).contains(&change), "second {n} is {change} times as loud");
+        assert!(peak(second) < 1.0, "second {n} blasts");
+    }
 }
 
 #[test]
@@ -83,13 +142,37 @@ fn rubbish_from_a_peer_is_ignored() {
     assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
 }
 
+/// A faulty driver may hand us what is not a number. That must not be the last that is heard of Ada in this call.
+#[test]
+fn rubbish_from_a_microphone_is_soon_over() {
+    for noise in [Noise::Off, Noise::Standard, Noise::Strong] {
+        let [with, without] = [true, false].map(|rubbish| {
+            let (mut ada, mut bo) = (engine_with(noise), Engine::new(SAMPLE_RATE).unwrap());
+            let mut heard = Vec::new();
+            for step in 0..200 {
+                let mut sound = step_of_voice(step, SAMPLE_RATE);
+                if rubbish && step == 50 {
+                    sound[..3].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
+                }
+                capture(&mut ada, &sound).into_iter().for_each(|(n, p)| bo.receive(ADA, n, p));
+                heard.extend(hear(&mut bo, STEP));
+            }
+            assert!(heard.iter().all(|sample| sample.abs() < 1.0));
+            level(&heard[STEP * 100..])
+        });
+        assert!(with > without * 0.9 && without > 0.02, "{noise:?}: {with} with rubbish, {without} without");
+    }
+}
+
 #[test]
 fn quiet_is_not_sent() {
-    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
     let hiss: Vec<f32> = (0..SAMPLE_RATE).map(|n| ((n * 7919) % 101) as f32 / 101.0 * 0.002 - 0.001).collect();
-    assert!(capture(&mut ada, &vec![0.0; SAMPLE_RATE as usize]).is_empty());
-    assert!(capture(&mut ada, &hiss).is_empty());
-    assert!(!ada.talking());
+    for noise in [Noise::Standard, Noise::Strong] {
+        let mut ada = engine_with(noise);
+        assert!(capture(&mut ada, &vec![0.0; SAMPLE_RATE as usize]).is_empty());
+        assert!(capture(&mut ada, &hiss).is_empty());
+        assert!(!ada.talking());
+    }
 }
 
 #[test]
@@ -131,9 +214,9 @@ fn microphones_at_other_rates_work() {
 /// Bo plays Ada's voice through speakers and it comes back into Bo's
 /// microphone, quieter and 40 ms later, while Bo may be talking too. Returns how
 /// many packets Bo sends back once the canceller has had two seconds to learn.
-fn packets_of_echo(cancel: bool, bo_talks: bool) -> usize {
+fn packets_of_echo(noise: Noise, cancel: bool, bo_talks: bool) -> usize {
     let mut ada = Engine::new(SAMPLE_RATE).unwrap();
-    let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+    let mut bo = engine_with(noise);
     let mut room: VecDeque<f32> = vec![0.0; STEP * 4].into();
     let mut sent = 0;
     let mut reached_mic = Vec::new();
@@ -162,22 +245,26 @@ fn packets_of_echo(cancel: bool, bo_talks: bool) -> usize {
     }
     // Well above the gate, so only cancelling it can keep it from being sent.
     assert!(level(&reached_mic) > GATE_LEVEL * 3.0, "echo level {}", level(&reached_mic));
-    eprintln!("mic level {:.4}, cancel {cancel}, talking {bo_talks}: {sent} packets", level(&reached_mic));
+    eprintln!("{noise:?}, mic level {:.4}, cancel {cancel}, talking {bo_talks}: {sent} packets", level(&reached_mic));
     sent
 }
 
 #[test]
 fn echo_from_speakers_is_taken_out() {
-    let (with, without) = (packets_of_echo(true, false), packets_of_echo(false, false));
-    assert!(without > 100, "the test echo was too quiet to matter: {without}");
-    assert!(with * 4 < without, "{with} packets of echo got through, against {without} uncancelled");
+    for noise in [Noise::Standard, Noise::Strong] {
+        let (with, without) = (packets_of_echo(noise, true, false), packets_of_echo(noise, false, false));
+        assert!(without > 100, "the test echo was too quiet to matter: {without}");
+        assert!(with * 4 < without, "{noise:?}: {with} packets of echo got through, against {without} uncancelled");
+    }
 }
 
 #[test]
 fn talking_over_someone_still_gets_through() {
-    // 200 frames of 20 ms.
-    let sent = packets_of_echo(true, true);
-    assert!(sent > 150, "only {sent} of 200 packets got through while both talked");
+    for noise in [Noise::Standard, Noise::Strong] {
+        // 200 frames of 20 ms.
+        let sent = packets_of_echo(noise, true, true);
+        assert!(sent > 150, "{noise:?}: only {sent} of 200 packets got through while both talked");
+    }
 }
 
 #[test]

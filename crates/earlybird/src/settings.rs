@@ -2,7 +2,7 @@
 
 use earlybird_core::Key;
 use earlybird_net::Reach;
-use earlybird_voice::DeviceInfo;
+use earlybird_voice::{DeviceInfo, Noise};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -196,12 +196,37 @@ impl Settings {
                 );
             }
             page = page.child(list);
+            if key == voice::INPUT {
+                page = page.child(self.noise(cx));
+            }
         }
         page.child(note(
             "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
              Nothing is recorded.",
             cx,
         ))
+    }
+
+    fn noise(&self, cx: &mut Context<Self>) -> Div {
+        let now = voice::noise(&self.app.read(cx).client.node());
+        let choices = [(Noise::Off, "Off"), (Noise::Standard, "Standard"), (Noise::Strong, "Strong")];
+        let choices = choices.map(|(noise, label)| {
+            choice(("noise", noise as usize), label, noise == now, cx)
+                .accessibility_label(format!("Noise cancelling: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.choose_noise(noise, window, cx), window, cx);
+                }))
+        });
+        let meaning = match now {
+            Noise::Off => "The others hear everything around you.",
+            Noise::Standard => "Takes out steady noise, such as a fan. Typing and clicks can still be heard.",
+            Noise::Strong => {
+                "AI on this PC takes out all but voices: typing, clicks, fans, knocking. \
+                 You are heard 0.02 seconds later."
+            }
+        };
+        let meaning = div().id("noise-meaning").aria_label(meaning).test_support().child(note(meaning, cx));
+        part("NOISE CANCELLING", cx).child(div().flex().gap_2().children(choices)).child(meaning)
     }
 
     fn sounds(&self, cx: &mut Context<Self>) -> Div {

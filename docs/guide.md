@@ -56,6 +56,12 @@ Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
   only while you talk.
+- **Noise cancelling** is under Voice and screen in Settings. *Strong*, the
+  usual choice, lets only voices through: typing, clicks, fans, knocking and
+  the like are taken out, also while you talk. It runs on your PC. *Standard*
+  takes out steady noise such as a fan, and is 0.02 seconds faster. Choose *Off*
+  to play an instrument for the others.
+- It cannot tell your voice from that of someone else in the room.
 - It is not lossless. Cancelling echo and noise changes the sound more than
   packing it does: at 256 kbit/s what comes out is within a fraction of a decibel
   of what went in.

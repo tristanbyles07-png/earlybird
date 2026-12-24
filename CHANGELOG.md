@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-Works together with 0.1.1. Friends who still have that one send calls along with a stream, until they change to this one
-too.
+Works together with 0.1.1. Friends who still have that one send the noise around them, and calls along with a stream, until
+they change to this one too.
 
 ### New
 
+- Noise cancelling with AI, on your own PC: the others hear your voice, not your typing, clicks or fan. It is on from the
+  start. Settings, under Voice and screen, has the lighter kind from before, and none at all
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
 
@@ -18,6 +20,8 @@ too.
 ### Fixed
 
 - Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
+- The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
+- A microphone driver with a fault could silence you for the rest of a call
 
 ## 0.1.1 - 2026-12-23
 

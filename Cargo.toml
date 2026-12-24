@@ -27,6 +27,10 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Strong noise cancelling has to keep up with someone talking.
+[profile.dev.package.earlybird-voice]
+opt-level = 2
+
 # The Opus codec with a mistake corrected that made a blast of noise. See vendor/unsafe-libopus/CHANGES.md.
 [patch.crates-io]
 unsafe-libopus = { path = "vendor/unsafe-libopus" }

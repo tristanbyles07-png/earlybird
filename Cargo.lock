@@ -1919,7 +1919,9 @@ dependencies = [
  "anyhow",
  "async-channel",
  "cpal",
+ "flate2",
  "sonora",
+ "sonora-fft",
  "unsafe-libopus",
  "windows 0.62.2",
 ]
