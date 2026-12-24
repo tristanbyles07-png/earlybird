@@ -81,7 +81,18 @@ cargo test -p earlybird --features driver -- --ignored --nocapture --test-thread
 ```
 
 To run one group, add `--test` and its name: `calls`, `files`, `friends`, `golive`,
-`looks`, `memory`, `popouts`, `servers`, `updates` or `watching`.
+`looks`, `memory`, `popouts`, `servers`, `skies`, `updates` or `watching`.
+
+They run in Skies, the usual look. Run them once more in the other one, as all of them have
+to pass in both:
+
+```powershell
+$env:EARLYBIRD_DESIGN = "simple"; cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
+```
+
+The `skies` group leaves a picture of every screen, in the look that is set, in `target/tmp/skies` and
+`target/tmp/skies-settings`: light and dark, in a small and a large window. Look through them
+after changing how something is drawn.
 
 ## Home connections
 
@@ -111,7 +122,7 @@ cargo test --release -p earlybird-core long_history -- --ignored --nocapture
 
 ## Pictures for the README
 
-These take new ones from test copies of the app, then crop them into `docs/images`.
+These take new ones from test copies of the app, then copy them into `docs/images`.
 Look at them before committing:
 
 ```powershell

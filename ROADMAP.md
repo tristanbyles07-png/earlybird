@@ -46,6 +46,7 @@ means built and tested.
 - [x] Opening where you left it, with what was half written
 - [x] Files at full speed that make room for calls and streams
 - [x] Noise cancelling with AI, on your own PC
+- [x] Two looks to choose from: Skies, with a view for each server, and Simple
 - [x] Streams watched in the app, in full screen or in a window of their own, and never with a call in their sound
 
 ## Next

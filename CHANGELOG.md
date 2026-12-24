@@ -7,6 +7,20 @@ they change to this one too.
 
 ### New
 
+- A new look, called **Skies**. Each server has a view of its own and fills the window, with voice and chat channels on the
+  left and its people on the right. Whoever is in voice sits on a wire across the view
+- The look you know is still there, as **Simple**. Settings, under Look, changes between the two at any time, also in the
+  middle of a call. Everything works the same in both, and only you see which one you use
+- One home for all of it: your servers side by side, who is talking in them, what is new, and your own conversations. You can
+  join a call from there
+- A click on a server's name opens one menu: invite friends, what is planned, and where else you can go
+- Server settings hold everything about a server on pages of their own: name and view, roles, people, channels, emoji, events,
+  rules, the message filter, saving a copy, and leaving
+- A server can get another name, and one of six views. Friends on 0.1.1 keep seeing the old name
+- Drag your servers into the order you like. It is yours alone
+- Ctrl+K finds settings too, and people, besides servers and channels
+- Changes you have not saved are kept when you leave a page, and marked until you come back to them
+- Skies by night or by day, or as Windows is set
 - Noise cancelling with AI, on your own PC: the others hear your voice, not your typing, clicks or fan. It is on from the
   start. Settings, under Voice and screen, has the lighter kind from before, and none at all
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
@@ -14,6 +28,8 @@ they change to this one too.
 
 ### Better
 
+- Your name, photo, status and friend code are on one page, instead of in pop-ups
+- AutoMod is called the message filter now, and says what it does
 - A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for
   a whole screen as well as for a window
 
@@ -22,6 +38,7 @@ they change to this one too.
 - Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
 - The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
 - A microphone driver with a fault could silence you for the rest of a call
+- In a small window, the button to join a server you look at first was cut off, and so was the name of a channel
 
 ## 0.1.1 - 2026-12-23
 

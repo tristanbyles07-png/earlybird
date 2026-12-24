@@ -18,7 +18,7 @@ One file. Run it, pick a name, invite a friend.
 [Features](#features) · [Compare](#how-it-compares) · [Get started](#get-started) · [What is next](#what-is-next) ·
 [Guide](docs/guide.md) · [Privacy](docs/privacy.md)
 
-<img src="docs/images/chat.png" width="860" alt="A server called Friends: channels on the left, a conversation about a film night with a shared file in the middle, members listed by role on the right">
+<img src="docs/images/home.png" width="860" alt="Home: a tall panel for each of three servers, each with a view of its own. In the one called Friends, two people sit on a wire at sunrise, because they are in voice">
 
 </div>
 
@@ -41,6 +41,8 @@ better picture.
 - **Your messages stay.** Close the app and come back: servers, private messages, even the sentence you had not finished
   are where you left them. What friends said meanwhile arrives by itself.
 - **Nobody in the middle.** Private messages are end-to-end encrypted. There is no company that stores your chats.
+- **A place, not a list.** Each server has a view of its own and fills the window, and you see who is around at a glance.
+  Prefer it plain? One switch, and it is.
 - **A real desktop app.** Written in Rust, drawn by your graphics card, with no web browser inside. It updates itself with
   one click.
 
@@ -54,16 +56,23 @@ better picture.
 | **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans |
 | **Screen sharing** | A screen or one window, with its sound but never your call. Watch it in the app, in full screen or in a window of its own. It uses your graphics card, and adapts when a connection cannot keep up |
 | **Files and folders** | Any size, dragged in, sent straight from your PC. They make room for calls and streams on the same connection |
-| **Making it yours** | Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and themes that set every colour |
+| **Two looks** | Skies, with a view for each server, by night or by day. Or Simple, with plain colours and themes. Change at any time, also during a call |
+| **Making it yours** | Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and for Simple themes that set every colour |
 | **Getting together** | Events with reminders, guests who join one call with a code, and a look around a server before joining |
-| **Keeping order** | Rules, kicking and banning with a reason, AutoMod, and more than one owner |
+| **Keeping order** | Rules, kicking and banning with a reason, a message filter, and more than one owner |
 | **Yours to keep** | A server saved as a file, and a backup of who you are that only opens with your passphrase |
 
 <div align="center">
-<img src="docs/images/go-live.png" width="425" alt="Choosing what to share, with a preview, resolution and frame rate">
+<img src="docs/images/chat.png" width="425" alt="A server called Friends: channels on the left, a conversation about a film night with a shared file in the middle, members listed by role on the right">
+<img src="docs/images/menu.png" width="425" alt="The menu under a server's name: invite friends, server settings, what is planned, and other servers to go to">
 <img src="docs/images/call.png" width="425" alt="Three friends in a voice channel, one of them sharing a screen">
+<img src="docs/images/go-live.png" width="425" alt="Choosing what to share, with a preview, resolution and frame rate">
 <img src="docs/images/role.png" width="425" alt="Making a role called Film crew, with two colours and a list of what it may do">
 <img src="docs/images/files.png" width="425" alt="Dragging a large file into the chat">
+<br>
+<img src="docs/images/simple.png" width="425" alt="The same server in Simple: plain colours, small lists, and servers down the side">
+<br>
+<sub>The last one is the other look, Simple.</sub>
 </div>
 
 ## How it compares
@@ -98,7 +107,8 @@ rent a server. With Earlybird nobody does.
 2. Pick a name. There is no password: you are a key kept on your computer.
 3. Create a server, choose **Invite people** and send your friends the code, such as `Earlybird/KJEvSVbhk`.
 4. Keep Earlybird open until they have joined for the first time.
-5. In Settings, choose **Back up identity**. Without a backup, losing your PC means starting again as someone new.
+5. In Settings, under **Identity and backup**, choose **Back up identity**. Without a backup, losing your PC means starting
+   again as someone new.
 
 <details>
 <summary><b>Windows warns me, or it does not start</b></summary>

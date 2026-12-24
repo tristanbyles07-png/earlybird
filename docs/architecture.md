@@ -85,6 +85,10 @@ Queues to a peer get a limit. A peer too slow to keep up is disconnected and syn
 that redraw by themselves, which carries on what `part.rs` started. Settings become typed values in one file instead of text
 keys spread over the app.
 
+The window comes in [two looks](decisions/0010-two-designs.md). What a feature does and says is written once, in its own
+file. Only where things are, and what they are drawn with, differs: `skies/` has Skies, while `simple.rs` and `sidebar.rs`
+have Simple. Both use the same pages for settings (`pages.rs`).
+
 ## Rules that keep old copies working
 
 These matter more than the layout. There is no server to update, so what one release does, later ones have to live with.
@@ -135,6 +139,7 @@ roadmap's "written proposals for bigger changes".
 - [ ] Tests: allowed, refused, arriving out of order, and an older copy that does not know it
 - [ ] `CHANGELOG.md` says what is new, and what older versions will miss
 - [ ] Ticked in `ROADMAP.md`
+- [ ] Looked at in [both looks](decisions/0010-two-designs.md), by day and by night, and in a small window
 
 ## Order of work
 

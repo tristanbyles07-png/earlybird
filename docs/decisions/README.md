@@ -13,6 +13,7 @@ What was hard to choose, or would be costly to change: what was chosen, what els
 | [7](0007-files-make-room.md) | Files make room for calls |
 | [8](0008-video-inside-the-window.md) | Video goes into the window past the interface |
 | [9](0009-noise-is-taken-out-by-a-network.md) | Noise is taken out by a small network on this PC |
+| [10](0010-two-designs.md) | One app, two looks |
 
 ## Proposing a bigger change
 

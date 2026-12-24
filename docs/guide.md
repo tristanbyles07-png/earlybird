@@ -2,6 +2,8 @@
 
 How to do things, and what to expect. For who can see what, read [Privacy and security](privacy.md).
 
+- [Finding your way](#finding-your-way)
+- [Two looks](#two-looks)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
 - [Sharing files](#sharing-files)
@@ -10,6 +12,47 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 - [Back up your identity](#back-up-your-identity-or-move-to-another-pc)
 - [Updates](#updates)
 - [Shortcuts](#shortcuts)
+
+## Finding your way
+
+This is how it goes in Skies, the usual look. In [Simple](#two-looks) your servers are a
+strip down the left side instead, and the rest is much the same.
+
+**Home** has a panel for each of your servers: who is in voice, what is new, and
+what was said last. The last panel has your private conversations and friends. The
+crow at the top left always brings you back here. Drag a panel to put your servers in
+another order, which is yours alone.
+
+Click a server and it fills the window: voice and chat channels on the left, the
+conversation in the middle, people on the right. Whoever is in a voice channel sits
+on its wire. In a small window the people fold away behind the button at the top.
+
+Click the **server's name** for its menu: invite friends, see what is planned, add a
+channel, or go straight to another server. **Server settings** has the rest, each
+thing on a page of its own. Everybody can read the roles, the people and the rules there.
+
+**Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
+page of the settings.
+
+While you are in a call, a bar at the bottom has all of it at hand, wherever you go.
+
+Leave a page with changes you have not saved, and they are kept until you are back or
+close Earlybird. A dot marks the page.
+
+## Two looks
+
+In Settings, **Look** has two. Everything works the same in both, and nobody else sees
+which one you use. You can change at any time, also during a call.
+
+- **Skies**, the usual one, gives each server a view. Whoever may change the
+  server's rules picks it in Server settings, under **Name and view**, and everyone
+  there sees the same. It has a night and a day side; the sun or moon at the top
+  switches, or it follows Windows.
+- **Simple** has plain colours and small lists, with your servers down the side.
+  Only here you can choose a theme, make your own, and send it to friends.
+
+The little that moves answers something: a server you open, or a friend who joins a call.
+If *Animation effects* are off in Windows, nothing does.
 
 ## Friends and servers
 
@@ -26,7 +69,7 @@ where you left it, with whatever you had not finished writing.
 
 ## Roles
 
-Click the server's name at the top left and choose **Roles**. A role has a name,
+Click the server's name, then **Server settings** and **Roles**. A role has a name,
 a colour, and what its people may do: delete messages, remove people, look after
 channels, and so on. **All of it** allows as much as an admin may.
 
@@ -51,7 +94,7 @@ screens by themselves.
 ## Voice
 
 A new server has a voice channel called Lounge. Owners and admins add more
-with **+** next to VOICE CHANNELS. Click one to join. Ctrl+Shift+M mutes and
+with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
 Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
@@ -76,19 +119,19 @@ Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
 A call has been tried between two copies on one computer with a made-up voice, not
 yet between two PCs with this version.
 
-If the call panel says the microphone cannot be used, check that Windows lets
+If the call bar says the microphone cannot be used, check that Windows lets
 desktop apps use it (Settings, Privacy & security, Microphone).
 
 ## Screen sharing
 
-Join a voice channel, press the screen button in the call panel (or
+Join a voice channel, press **Share my screen** in the call bar (or
 Ctrl+Shift+S) and click what to share. Others in the channel get a **Watch**
 button beside your name.
 
 The picture opens in Earlybird, where the chat is. Move the pointer over it for
 its volume, full screen, a window of its own, and to stop. A double-click or F11
 fills your screen, and Esc goes back. Open any channel to read or write while the
-stream goes on: you still hear it, and **Show** in the call panel, or a click on
+stream goes on: you still hear it, and **Show** in the call bar, or a click on
 the voice channel, brings the picture back. Closing its own window also does.
 
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
@@ -101,12 +144,12 @@ the voice channel, brings the picture back. Closing its own window also does.
 - Two kinds of call cannot be told apart from the rest: voice chat built into a
   game, and a call in a browser tab.
 - Windows documents the feature used for this from build 20348 (Windows 11);
-  where it is missing, the picture is shared without sound and the panel says so.
+  where it is missing, the picture is shared without sound and the call bar says so.
 - Use headphones while sharing sound, or your microphone picks it up too and the
   others hear it twice.
 - On Windows 11 nothing on screen marks what is being shared, so look at the call
-  panel to see that you still are. Windows 10 draws a yellow border around it.
-- The call panel shows the size, frame rate, bitrate, encoder and loss of what
+  bar to see that you still are. Windows 10 draws a yellow border around it.
+- The call bar shows the size, frame rate, bitrate, encoder and loss of what
   you send. What arrives is shown over the picture.
 - H.264 only (no AV1).
 
@@ -117,7 +160,7 @@ between two computers yet.
 
 ## Back up your identity, or move to another PC
 
-In Settings, choose **Back up identity**, pick a passphrase of at least 12
+In Settings, under **Identity and backup**, choose **Back up identity**, pick a passphrase of at least 12
 characters and keep the text it gives you somewhere other than this PC, such as a
 password manager. Nobody can reset the passphrase.
 
@@ -151,7 +194,7 @@ installed apps: your identity, servers and messages stay on the PC.
 
 | Keys | Does |
 |---|---|
-| Ctrl+K | Jump to a server, channel or person |
+| Ctrl+K | Find a server, channel, person or setting |
 | Alt+Up, Alt+Down | Previous or next channel |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |
