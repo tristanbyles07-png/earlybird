@@ -252,7 +252,14 @@ mod tests {
         let dressed = card(Some(png([200, 30, 30, 255])), Some(png([30, 200, 30, 255])));
         assert_eq!(dressed.get_pixel(116, 240).0, [200, 30, 30, 255]);
         assert_eq!(dressed.get_pixel(400, 40).0, [30, 200, 30, 255]);
+        // Windows does not always smooth the edges of a letter the same way, so a few pixels may differ.
+        let same = |one: &RgbaImage, other: &RgbaImage| {
+            one.dimensions() == other.dimensions()
+                && one.pixels().zip(other.pixels()).filter(|(one, other)| one != other).count() < 200
+        };
+        assert!(!same(&dressed, &plain));
+        assert!(!same(&card(Some(png([200, 30, 30, 255])), None), &plain), "a photo alone is noticed");
         // What is no picture is left out, not a reason to fail.
-        assert_eq!(card(Some(b"hello".to_vec()), None), plain);
+        assert!(same(&card(Some(b"hello".to_vec()), None), &plain));
     }
 }
