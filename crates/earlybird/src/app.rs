@@ -20,6 +20,7 @@ use crate::format::hex;
 use crate::gallery::Gallery;
 use crate::model::{self, Row};
 use crate::part::Parts;
+use crate::popout::{Main, Outside};
 use crate::profile::Pointed;
 use crate::roles::Sight;
 use crate::settings::Section;
@@ -27,7 +28,8 @@ use crate::sounds::Kept;
 use crate::theme::Look;
 use crate::voice::Call;
 use crate::{
-    NextChannel, OpenSettings, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
+    NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute,
+    ToggleShare,
 };
 use crate::{channels, chat, dialogs, emoji, friends, home, looks, settings, sidebar, sounds, talks, theme};
 
@@ -80,6 +82,12 @@ pub struct Earlybird {
     pub friends: friends::Page,
     /// The picture of our profile, while it is made.
     pub making_card: Option<Task<()>>,
+    /// In a window with one conversation: the main window.
+    pub main: Option<Main>,
+    /// In the main window: those with one conversation.
+    pub outside: Vec<Outside>,
+    /// The small window with the call.
+    pub small_call: Option<AnyWindowHandle>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _listen: Task<()>,
@@ -111,10 +119,56 @@ pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
 
 impl Earlybird {
     pub fn new(client: Client, data_dir: PathBuf, reach: Reach, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let client = Rc::new(client);
+        let mut this = Self::empty(Rc::new(client), data_dir, reach, None, window, cx);
+        theme::apply(&this.look, cx);
+        this._listen = Self::listen(&this.client, window, cx);
+        this.sounds = sounds::kept(&this.data_dir);
+        this.refresh(window, cx);
+        this.load_sounds(cx);
+        if this.client.node().display_name().is_none() {
+            this.name_input.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            this.focus_composer(window, cx);
+        }
+        // Once the window exists: until then it cannot show notifications, and panics.
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.remind_to_back_up(window, cx);
+                this.clockwork = Self::keep_time(window, cx);
+            });
+        })
+        .detach();
+        this
+    }
+
+    /// One conversation, in a window beside the main one.
+    pub fn beside_main(
+        client: Rc<Client>,
+        data_dir: PathBuf,
+        reach: Reach,
+        main: Main,
+        place: (ServerId, EventId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::empty(client, data_dir, reach, Some(main), window, cx);
+        (this.server, this.channel) = (Some(place.0), Some(place.1));
+        (this.at_home, this.show_members) = (true, false);
+        this.refresh(window, cx);
+        this.focus_composer(window, cx);
+        this
+    }
+
+    /// Everything a window needs, with nothing in it yet.
+    fn empty(
+        client: Rc<Client>,
+        data_dir: PathBuf,
+        reach: Reach,
+        main: Option<Main>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (look, looks) = looks::kept(&client.node());
-        let sounds = sounds::kept(&data_dir);
-        theme::apply(&look, cx);
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
@@ -144,10 +198,9 @@ impl Earlybird {
                 }
             }),
         ];
-        let listen = Self::listen(&client, window, cx);
         let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
-        let mut this = Self {
+        Self {
             client,
             data_dir,
             reach,
@@ -174,34 +227,21 @@ impl Earlybird {
             muted: false,
             deafened: false,
             chimes: Chimes::default(),
-            sounds,
+            sounds: Vec::new(),
             gallery: Gallery::default(),
             parts: Parts::new(&cx.entity(), cx),
             friends: friends::Page::new(window, cx),
             making_card: None,
+            main,
+            outside: Vec::new(),
+            small_call: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-            _listen: listen,
+            _listen: Task::ready(()),
             clockwork: Task::ready(()),
             looked_at_events: now_ms(),
             arriving: BTreeSet::new(),
-        };
-        this.refresh(window, cx);
-        this.load_sounds(cx);
-        if this.client.node().display_name().is_none() {
-            this.name_input.update(cx, |s, cx| s.focus(window, cx));
-        } else {
-            this.focus_composer(window, cx);
         }
-        // Once the window exists: until then it cannot show notifications, and panics.
-        cx.spawn_in(window, async move |this, cx| {
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.remind_to_back_up(window, cx);
-                this.clockwork = Self::keep_time(window, cx);
-            });
-        })
-        .detach();
-        this
     }
 
     /// Keeps the screen up to date with what the network brings.
@@ -302,6 +342,10 @@ impl Earlybird {
 
     /// Brings the screen up to date with our copy.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.main.is_some() && !self.still_there() {
+            // The main window says why.
+            return window.remove_window();
+        }
         let client = self.client.clone();
         let lost: Vec<String>;
         {
@@ -318,7 +362,9 @@ impl Earlybird {
             let seen =
                 |(server, role): &(ServerId, EventId)| node.server(server).is_some_and(|s| s.role(role).is_some());
             self.sight = self.sight.filter(seen).filter(|(server, _)| mine.contains(server));
-            self.member_of = mine.iter().filter_map(|id| Some((*id, node.server(id)?.name.clone()))).collect();
+            // Losing one is said in the main window, once.
+            let watched = mine.iter().filter(|_| self.main.is_none());
+            self.member_of = watched.filter_map(|id| Some((*id, node.server(id)?.name.clone()))).collect();
             let waiting: Vec<_> =
                 node.pending_invites().iter().map(|i| i.server).filter(|s| !mine.contains(s)).collect();
             let here =
@@ -349,7 +395,10 @@ impl Earlybird {
             window.push_notification(Notification::warning(message).autohide(false), cx);
         }
         self.rebuild_rows();
-        self.mark_read(window);
+        if self.mark_read(window) {
+            // It counts them.
+            self.tell_main(cx, |_, _, cx| cx.notify());
+        }
         let name = self
             .server
             .zip(self.channel)
@@ -362,6 +411,11 @@ impl Earlybird {
             (None, None) => "Message".to_owned(),
         };
         self.composer.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+        let always_move = self.always_move;
+        self.tell_outside(cx, move |app, window, cx| {
+            app.always_move = always_move;
+            app.refresh(window, cx);
+        });
         cx.notify();
     }
 
@@ -381,16 +435,19 @@ impl Earlybird {
         self.rows = rows;
     }
 
-    fn mark_read(&self, window: &Window) {
-        let Some((server, channel)) = self.server.zip(self.channel) else { return };
+    /// Whether there was anything new.
+    fn mark_read(&self, window: &Window) -> bool {
+        let Some((server, channel)) = self.server.zip(self.channel) else { return false };
         if !window.is_window_active() {
-            return;
+            return false;
         }
         let node = self.client.node();
         let latest = node.server(&server).and_then(|s| s.messages(&channel).last()).map_or(0, |m| m.ts);
-        if latest > read_up_to(&node, &server, &channel) {
+        let new = latest > read_up_to(&node, &server, &channel);
+        if new {
             let _ = node.set_setting(&format!("read/{}", hex(&channel)), &latest.to_string());
         }
+        new
     }
 
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -422,6 +479,9 @@ impl Earlybird {
     }
 
     pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, |app, window, cx| app.go_home(window, cx)) {
+            return;
+        }
         if self.server.take().is_some() {
             self.channel = None;
             self.set_composer("", window, cx);
@@ -432,6 +492,9 @@ impl Earlybird {
     }
 
     pub fn select_server(&mut self, server: ServerId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, move |app, window, cx| app.select_server(server, window, cx)) {
+            return;
+        }
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
             self.server = Some(server);
@@ -443,7 +506,22 @@ impl Earlybird {
         self.focus_composer(window, cx);
     }
 
+    pub fn open_channel(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, move |app, window, cx| app.open_channel(server, channel, window, cx)) {
+            return;
+        }
+        self.select_server(server, window, cx);
+        self.select_channel(channel, window, cx);
+    }
+
+    /// Opens a channel of the server on screen.
     pub fn select_channel(&mut self, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.main.is_some() {
+            if let Some(server) = self.server {
+                self.open_channel(server, channel, window, cx);
+            }
+            return;
+        }
         if self.channel != Some(channel) {
             self.channel = Some(channel);
             if let Some(server) = self.server {
@@ -485,6 +563,8 @@ impl Earlybird {
             window.push_notification((NotificationType::Error, SharedString::from(format!("{error:#}"))), cx);
         }
         self.refresh(window, cx);
+        // Whatever was done here shows there too.
+        self.tell_main(cx, |app, window, cx| app.refresh(window, cx));
         worked
     }
 
@@ -749,6 +829,24 @@ impl Render for Earlybird {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette(cx);
         self.gallery.scale = window.scale_factor();
+        if let Some(server) = self.server.filter(|_| self.main.is_some()) {
+            return div()
+                .key_context("Earlybird")
+                .track_focus(&self.focus)
+                .on_any_mouse_down(|_, window, _| window.prevent_default())
+                .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
+                .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
+                    this.tell_main(cx, |app, _, cx| app.toggle_mute(cx));
+                }))
+                .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
+                    this.tell_main(cx, |app, _, cx| app.toggle_deafen(cx));
+                }))
+                .size_full()
+                .bg(p.rail)
+                .text_color(p.text)
+                .text_size(px(14.))
+                .child(self.alone(server, cx));
+        }
         let named = self.client.node().display_name().is_some();
         if named && self.keyless(window, cx) {
             // Unless it only has yet to be drawn.
@@ -784,6 +882,7 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))
+            .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
             .size_full()
             .flex()
             .flex_col()

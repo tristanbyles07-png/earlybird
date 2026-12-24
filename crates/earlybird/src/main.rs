@@ -24,6 +24,7 @@ mod members;
 mod model;
 mod part;
 mod pictures;
+mod popout;
 mod profile;
 mod roles;
 mod screen;
@@ -36,7 +37,9 @@ mod theme;
 mod voice;
 mod volume;
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use earlybird_net::{Client, Reach};
 use gpui_kit::component::TitleBar;
@@ -46,7 +49,17 @@ use gpui_kit::*;
 
 actions!(
     earlybird,
-    [QuickSwitch, NextChannel, PreviousChannel, ToggleMembers, OpenSettings, ToggleMute, ToggleDeafen, ToggleShare]
+    [
+        QuickSwitch,
+        NextChannel,
+        PreviousChannel,
+        ToggleMembers,
+        OpenSettings,
+        ToggleMute,
+        ToggleDeafen,
+        ToggleShare,
+        PopOut
+    ]
 );
 
 /// Where this copy keeps its identity and messages.
@@ -96,9 +109,13 @@ fn main() {
             KeyBinding::new("ctrl-shift-m", ToggleMute, None),
             KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
             KeyBinding::new("ctrl-shift-s", ToggleShare, None),
+            KeyBinding::new("ctrl-shift-o", PopOut, None),
         ]);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+        // The other windows only show what the main one has.
+        let main_window = Rc::new(Cell::new(None));
+        let closing = main_window.clone();
+        cx.on_window_closed(move |cx, window| {
+            if closing.get() == Some(window) || cx.windows().is_empty() {
                 cx.quit();
             }
         })
@@ -111,6 +128,7 @@ fn main() {
         };
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
+                main_window.set(Some(window.window_handle().window_id()));
                 cx.new(|cx| app::Earlybird::new(client, dir, reach, window, cx))
             })
             .detach_and_log_err(cx),

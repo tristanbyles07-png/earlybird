@@ -397,6 +397,7 @@ impl Earlybird {
             window.push_notification(news, cx);
         }
         self.arriving = still;
+        self.tell_outside(cx, |_, _, cx| cx.notify());
         cx.notify();
     }
 }

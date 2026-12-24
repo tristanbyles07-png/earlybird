@@ -62,6 +62,9 @@ impl Earlybird {
     }
 
     fn restart_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tell_main(cx, Self::restart_status) {
+            return;
+        }
         self.clockwork = Self::keep_time(window, cx);
     }
 }

@@ -25,6 +25,7 @@
 - A status, and if you turn it on, the game or music you are on
 - Going live shows a preview and lets you choose the resolution and frame rate
 - Soft sounds when someone joins, leaves or goes live
+- Any conversation in a window of its own, and the call in a small one that stays on top
 - Themes that set every colour, and packs of your own sounds, to send to friends as a file
 - A picture of your profile with your friend code on it, and codes in messages you can click
 - A passphrase-protected backup of your identity

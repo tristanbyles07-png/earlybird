@@ -171,6 +171,35 @@ impl Desk {
         Shot { scale: f64::from(picture.width()) / f64::from(self.size.0), picture }
     }
 
+    fn open_windows(&self) -> Vec<Value> {
+        self.ask("windows").ok().and_then(|reply| reply["windows"].as_array().cloned()).unwrap_or_default()
+    }
+
+    pub fn windows(&self) -> usize {
+        self.open_windows().len()
+    }
+
+    /// Goes on in another window. They count from 0, in the order they were opened.
+    pub fn turn_to(&self, window: usize) {
+        self.tell(&format!("target {}", self.open_windows()[window]["id"]));
+    }
+
+    /// How wide and high the window is.
+    pub fn shape(&self) -> (f64, f64) {
+        let windows = self.open_windows();
+        let window = windows.iter().find(|window| window["target"] == true).unwrap();
+        (window["width"].as_f64().unwrap(), window["height"].as_f64().unwrap())
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.process.borrow().id()
+    }
+
+    /// Whether the copy has closed.
+    pub fn ended(&self) -> bool {
+        self.process.borrow_mut().try_wait().is_ok_and(|ended| ended.is_some())
+    }
+
     /// The first page, where a name is asked for.
     pub fn go_by(&self, name: &str) {
         until(&format!("{name} is asked for a name"), || self.shows("Your name"));

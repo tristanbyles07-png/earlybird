@@ -470,8 +470,7 @@ fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Early
             .test_support()
             .on_click(cx.listener(move |app, _, window, cx| {
                 // A group or private channel shown here may be what is open.
-                app.select_server(server, window, cx);
-                app.select_channel(id, window, cx);
+                app.open_channel(server, id, window, cx);
             }))
             .when(new > 0, |this| this.child(count_badge(new, cx))),
     )

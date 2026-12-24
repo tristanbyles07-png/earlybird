@@ -618,11 +618,11 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
             let (entity, server, channel, voice) = (entity.clone(), place.server, place.channel, place.voice);
             move |window: &mut Window, cx: &mut App| {
                 entity.update(cx, |app, cx| {
-                    app.select_server(server, window, cx);
                     if voice {
+                        app.select_server(server, window, cx);
                         app.join_voice(server, channel, window, cx);
                     } else {
-                        app.select_channel(channel, window, cx);
+                        app.open_channel(server, channel, window, cx);
                     }
                 });
             }

@@ -148,11 +148,9 @@ impl NewChannel {
         match result {
             Ok((place, channel)) => {
                 window.close_dialog(cx);
-                self.app.update(cx, |app, cx| {
-                    app.select_server(place, window, cx);
-                    if let Some(channel) = channel {
-                        app.select_channel(channel, window, cx);
-                    }
+                self.app.update(cx, |app, cx| match channel {
+                    Some(channel) => app.open_channel(place, channel, window, cx),
+                    None => app.select_server(place, window, cx),
                 });
             }
             Err(error) => self.problem = Some(format!("That did not work: {error:#}.").into()),
@@ -389,8 +387,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     app.update(cx, |app, cx| {
-                        app.select_server(server, window, cx);
-                        app.select_channel(id, window, cx);
+                        app.open_channel(server, id, window, cx);
                     });
                 })
         });

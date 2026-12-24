@@ -91,7 +91,14 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 .text_color(if app.show_members { p.bright } else { p.muted })
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))),
         )
-        .child(div().w(px(150.)).child(find("Jump to…", cx)));
+        // In a window of its own there is nowhere else to go.
+        .when(app.main.is_none(), |this| {
+            this.child(
+                tool("pop-out", IconName::PictureInPicture2, "Open in its own window (Ctrl+Shift+O)")
+                    .on_click(cx.listener(|app, _, window, cx| app.pop_out(window, cx))),
+            )
+            .child(div().w(px(150.)).child(find("Jump to…", cx)))
+        });
     let drop_here = div()
         .absolute()
         .size_full()
@@ -389,6 +396,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             .left_4()
             .top(px(4. + 22. * m.replies.len() as f32))
             .cursor_pointer()
+            .test_support()
             .on_click(cx.listener(open))
             .child(face(app, &m.author, PHOTO, pointed, cx));
         let name = div()

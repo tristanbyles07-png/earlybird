@@ -52,3 +52,7 @@ required-features = ["driver"]
 [[test]]
 name = "servers"
 required-features = ["driver"]
+
+[[test]]
+name = "popouts"
+required-features = ["driver"]

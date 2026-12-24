@@ -18,7 +18,7 @@ pub struct Part {
 }
 
 impl Part {
-    fn new(app: &Entity<Earlybird>, draw: Draw, cx: &mut App) -> Entity<Self> {
+    pub fn new(app: &Entity<Earlybird>, draw: Draw, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             app: app.downgrade(),
             draw,

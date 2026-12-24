@@ -88,6 +88,9 @@ fn stopped<T>(_: impl std::error::Error) -> Result<T> {
 
 impl Earlybird {
     pub fn open_friends(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, move |app, window, cx| app.open_friends(tab, window, cx)) {
+            return;
+        }
         self.go_home(window, cx);
         self.friends.tab = tab;
         if tab == Tab::Add {
@@ -102,6 +105,10 @@ impl Earlybird {
 
     /// Opens the page for adding someone, with their code filled in.
     pub fn ask_with(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let there = code.to_owned();
+        if self.in_main(cx, move |app, window, cx| app.ask_with(&there, window, cx)) {
+            return;
+        }
         self.open_friends(Tab::Add, window, cx);
         self.friends.code.update(cx, |input, cx| input.set_value(code.to_owned(), window, cx));
     }
