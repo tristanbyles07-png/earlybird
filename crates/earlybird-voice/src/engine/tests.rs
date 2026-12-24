@@ -20,9 +20,9 @@ fn hear(engine: &mut Engine, samples: usize) -> Vec<f32> {
 }
 
 fn capture(engine: &mut Engine, samples: &[f32]) -> Vec<(u32, Vec<u8>)> {
-    let mut packets = Vec::new();
-    engine.capture(samples, &mut packets).unwrap();
-    packets
+    let mut spoken = Vec::new();
+    engine.capture(samples, &mut spoken).unwrap();
+    spoken.into_iter().map(|Spoken { number, packet, .. }| (number, packet)).collect()
 }
 
 /// Ada talks for two seconds; `deliver` decides what reaches Bo.
@@ -220,4 +220,289 @@ fn a_shared_screens_sound_plays_in_stereo() {
     bo.receive_screen_sound(50, encoder.encode(&left_tone(50)).unwrap());
     let quiet = hear(&mut bo, FRAME * 3);
     assert!(quiet[FRAME * 2..].iter().all(|s| *s == 0.0));
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |most, sample| most.max(sample.abs()))
+}
+
+/// A decoder that has just heard a second of `encoder`'s version of a voice, how loud it was, and the packet after.
+fn mid_sentence(mut encoder: Encoder) -> (Decoder, f32, Vec<u8>) {
+    let mut decoder = Decoder::voice().unwrap();
+    let mut loudest = 0.0f32;
+    let mut frames = (0..52).map(|n| {
+        let sound: Vec<f32> = (n * FRAME..(n + 1) * FRAME).map(|n| voice(n, SAMPLE_RATE) * 0.3).collect();
+        encoder.encode(&sound).unwrap()
+    });
+    for packet in frames.by_ref().take(50) {
+        let mut out = [0.0; FRAME];
+        decoder.decode(Some(&packet), false, &mut out).unwrap();
+        loudest = loudest.max(peak(&out));
+    }
+    (decoder, loudest, frames.nth(1).unwrap())
+}
+
+/// The blast of noise in version 0.1.0: filling a gap must never be louder than the voice around it.
+#[test]
+fn a_gap_is_never_filled_with_a_blast() {
+    for (name, encoder) in [("our light voice", Encoder::light_voice()), ("our voice", Encoder::voice())] {
+        let (mut decoder, loudest, next) = mid_sentence(encoder.unwrap());
+        assert!(loudest < 0.5, "{name}: the voice itself is at {loudest}");
+        for (step, packet, recover) in
+            [("filled in", None, false), ("rebuilt", Some(&next[..]), true), ("after it", Some(&next[..]), false)]
+        {
+            let mut out = [0.0; FRAME];
+            decoder.decode(packet, recover, &mut out).unwrap();
+            assert!(peak(&out) <= loudest * 1.5, "{name}, {step}: {} after a voice at {loudest}", peak(&out));
+        }
+    }
+}
+
+/// The same through a whole call: someone says something, stops, and starts again.
+#[test]
+fn stopping_and_starting_makes_no_blast() {
+    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
+    let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+    let (mut said, mut heard) = (0.0f32, 0.0f32);
+    let mut direct = Decoder::voice().unwrap();
+    for step in 0..600 {
+        // Two seconds of talking, one of silence, by turns.
+        let talking = step % 300 < 200;
+        let sound: Vec<f32> =
+            step_of_voice(step, SAMPLE_RATE).iter().map(|s| if talking { s * 0.1 } else { 0.0 }).collect();
+        for (number, packet) in capture(&mut ada, &sound) {
+            let mut out = [0.0; FRAME];
+            direct.decode(Some(&packet), false, &mut out).unwrap();
+            said = said.max(peak(&out));
+            bo.receive(ADA, number, packet);
+        }
+        heard = heard.max(peak(&hear(&mut bo, STEP)));
+    }
+    assert!((0.05..0.8).contains(&said), "the packets hold a voice at {said}");
+    assert!(heard <= said * 1.1, "heard {heard}, but only {said} was said");
+}
+
+/// How far `heard` is from `said`, in decibels: the size of the sound against the size of the mistake in it.
+fn closeness(said: &[f32], heard: &[f32]) -> f32 {
+    let mistake: Vec<f32> = said.iter().zip(heard).map(|(said, heard)| heard - said).collect();
+    20.0 * (level(&said[..mistake.len()]) / level(&mistake)).log10()
+}
+
+#[test]
+fn a_voice_is_heard_as_it_was_said() {
+    let said: Vec<f32> = (0..FRAME * 100).map(|n| voice(n, SAMPLE_RATE) * 0.3).collect();
+    let through = |mut encoder: Encoder| {
+        let mut decoder = Decoder::voice().unwrap();
+        let mut heard = Vec::new();
+        for frame in said.as_chunks::<FRAME>().0 {
+            let mut out = [0.0; FRAME];
+            decoder.decode(Some(&encoder.encode(frame).unwrap()), false, &mut out).unwrap();
+            heard.extend(out);
+        }
+        // Opus is 6.5 ms late.
+        closeness(&said, &heard[312..])
+    };
+    let (light, full) = (through(Encoder::light_voice().unwrap()), through(Encoder::voice().unwrap()));
+    println!("light: {light:.1} dB, full: {full:.1} dB");
+    assert!(full > 30.0 && full > light + 15.0, "{full} dB, against {light} dB for the light one");
+}
+
+/// How strong one pitch is in a sound.
+fn strength(samples: &[f32], pitch: f32) -> f32 {
+    let turn = |n: usize| (n as f64 * f64::from(pitch) / f64::from(SAMPLE_RATE)).fract() as f32 * std::f32::consts::TAU;
+    let (across, up) = samples
+        .iter()
+        .enumerate()
+        .fold((0.0, 0.0), |(across, up), (n, sample)| (across + sample * turn(n).cos(), up + sample * turn(n).sin()));
+    across.hypot(up) * 2.0 / samples.len() as f32
+}
+
+/// The hiss of an "s" reaches 18 kHz. It comes with a voice, as noise suppression takes out steady tones.
+#[test]
+fn the_highest_sounds_of_a_voice_are_heard() {
+    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
+    let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+    let (mut said, mut heard) = (Vec::new(), Vec::new());
+    for step in 0..300 {
+        let mut sound = step_of_voice(step, SAMPLE_RATE);
+        for (n, sample) in sound.iter_mut().enumerate() {
+            let hiss = (((step * STEP + n) as f64 * 17_500.0 / f64::from(SAMPLE_RATE)).fract() as f32
+                * std::f32::consts::TAU)
+                .sin();
+            *sample = *sample * 0.3 + if *sample == 0.0 { 0.0 } else { hiss * 0.03 };
+        }
+        capture(&mut ada, &sound).into_iter().for_each(|(n, p)| bo.receive(ADA, n, p));
+        said.extend(sound);
+        heard.extend(hear(&mut bo, STEP));
+    }
+    // Over a second, as the pieces of tone would cancel out. The volume control makes everything louder alike.
+    let second = SAMPLE_RATE as usize * 2..;
+    let kept = |samples: &[f32]| {
+        samples[second.clone()].chunks(FRAME).map(|piece| strength(piece, 17_500.0)).sum::<f32>()
+            / level(&samples[second.clone()])
+    };
+    let share = kept(&heard) / kept(&said);
+    assert!(share > 0.5, "only {share} of it was left");
+}
+
+/// Whatever the sound, a packet must fit the network's, or it is never sent.
+#[test]
+fn packets_are_never_too_large_to_send() {
+    let mut dice = 1u32;
+    let mut noise = || {
+        dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (dice >> 8) as f32 / (1 << 23) as f32 - 1.0
+    };
+    let mut largest = 0;
+    for (channels, mut encoder) in [(1, Encoder::voice().unwrap()), (2, Encoder::music().unwrap())] {
+        for frame in 0..100 {
+            // Noise is the hardest to pack, and its sudden start the hardest moment of all.
+            let sound: Vec<f32> = (0..FRAME * channels).map(|_| if frame % 10 < 5 { 0.0 } else { noise() }).collect();
+            largest = largest.max(encoder.encode(&sound).unwrap().len());
+        }
+    }
+    println!("largest packet: {largest} bytes");
+    // The same as in the network's test of what gets through, in earlybird-net/tests/sync.rs.
+    assert!(largest <= 1_000, "{largest} bytes");
+}
+
+#[test]
+fn the_moment_before_a_word_is_sent_too() {
+    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
+    assert!(capture(&mut ada, &vec![0.0; FRAME * 10]).is_empty());
+    let mut packets = Vec::new();
+    let mut step = 0;
+    while packets.is_empty() {
+        packets = capture(&mut ada, &step_of_voice(step, SAMPLE_RATE));
+        step += 1;
+        assert!(step < 100, "never started talking");
+    }
+    let numbers: Vec<_> = packets.iter().map(|(number, _)| *number).collect();
+    let opened = ada.number - 1;
+    assert_eq!(numbers, [opened - 2, opened - 1, opened]);
+}
+
+/// Muting in the middle of a word, or a connection that drops: the sound stops, but without a click.
+#[test]
+fn someone_cut_off_fades_out() {
+    let mut encoder = Encoder::voice().unwrap();
+    let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+    let mut heard = Vec::new();
+    // A steady hum, so that any jump is ours.
+    let hum = |n: usize| (n as f32 * 150.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin() * 0.4;
+    for frame in 0..40 {
+        if !(20..30).contains(&frame) {
+            let sound: Vec<f32> = (frame * FRAME..(frame + 1) * FRAME).map(hum).collect();
+            bo.receive(ADA, frame as u32, encoder.encode(&sound).unwrap());
+        }
+        heard.extend(hear(&mut bo, FRAME));
+    }
+    let jump = heard.windows(2).fold(0.0f32, |most, pair| most.max((pair[1] - pair[0]).abs()));
+    assert!(heard.windows(FRAME).any(|quiet| quiet.iter().all(|s| *s == 0.0)), "it never went quiet");
+    // The hum moves by 0.008 from one sample to the next.
+    assert!(jump < 0.016, "jumped by {jump}");
+}
+
+/// What `listener` hears of three seconds of Ada, who is asked for a light voice from one second to two. `pick` decides
+/// which packets arrive.
+fn through_a_change(mut pick: impl FnMut(Spoken) -> Option<Vec<u8>>) -> Vec<f32> {
+    let mut ada = Engine::new(SAMPLE_RATE).unwrap();
+    let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+    let mut heard = Vec::new();
+    for step in 0..300 {
+        ada.set_light((100..200).contains(&step)).unwrap();
+        let mut spoken = Vec::new();
+        ada.capture(&step_of_voice(step, SAMPLE_RATE), &mut spoken).unwrap();
+        for one in spoken {
+            let number = one.number;
+            if let Some(packet) = pick(one) {
+                bo.receive(ADA, number, packet);
+            }
+        }
+        heard.extend(hear(&mut bo, STEP));
+    }
+    heard
+}
+
+#[test]
+fn changing_to_a_light_voice_and_back_is_not_heard() {
+    let full = through_a_change(|spoken| Some(spoken.packet));
+    let (mut light, mut bytes) = (0, (0, 0));
+    let changed = through_a_change(|spoken| match spoken.light {
+        Some(packet) => {
+            light += 1;
+            bytes = (bytes.0 + spoken.packet.len(), bytes.1 + packet.len());
+            Some(packet)
+        }
+        None => Some(spoken.packet),
+    });
+    println!("{light} light packets, {} bytes instead of {}", bytes.1, bytes.0);
+    assert!((35..=45).contains(&light), "{light} light packets in a second, the first few of which are not used");
+    assert!(bytes.1 * 4 < bytes.0, "{} bytes instead of {}", bytes.1, bytes.0);
+    // As loud as ever in every 20 ms, with no jump that was not there before.
+    for (n, (full, changed)) in full.chunks(FRAME).zip(changed.chunks(FRAME)).enumerate() {
+        let (full, changed) = (level(full), level(changed));
+        assert!((changed - full).abs() < 0.03 + full * 0.5, "frame {n}: {changed} instead of {full}");
+    }
+    let jump = |heard: &[f32]| heard.windows(2).fold(0.0f32, |most, pair| most.max((pair[1] - pair[0]).abs()));
+    assert!(jump(&changed) < jump(&full) * 1.3, "jumps by {} instead of {}", jump(&changed), jump(&full));
+}
+
+/// One packet in ten is lost, never two in a row.
+#[test]
+fn a_light_voice_gets_over_lost_packets() {
+    let said: Vec<f32> = (0..FRAME * 200).map(|n| voice(n, SAMPLE_RATE) * 0.3).collect();
+    let through = |lose: bool, rebuild: bool| {
+        let (mut encoder, mut decoder) = (Encoder::light_voice().unwrap(), Decoder::voice().unwrap());
+        let packets: Vec<_> = said.as_chunks::<FRAME>().0.iter().map(|f| encoder.encode(f).unwrap()).collect();
+        let mut heard = Vec::new();
+        for (n, packet) in packets.iter().enumerate() {
+            let mut out = [0.0; FRAME];
+            match lose && n % 10 == 5 {
+                true if rebuild => decoder.decode(Some(&packets[n + 1]), true, &mut out).unwrap(),
+                true => decoder.decode(None, false, &mut out).unwrap(),
+                false => decoder.decode(Some(packet), false, &mut out).unwrap(),
+            }
+            heard.extend(out);
+        }
+        heard
+    };
+    let whole = through(false, false);
+    let (guessed, rebuilt) = (through(true, false), through(true, true));
+    let lost = |heard: &[f32]| {
+        let frames = whole.chunks(FRAME).zip(heard.chunks(FRAME)).enumerate().filter(|(n, _)| n % 10 == 5);
+        let (whole, heard): (Vec<_>, Vec<_>) = frames.map(|(_, pair)| pair).unzip();
+        closeness(&whole.concat(), &heard.concat())
+    };
+    let (guessed, rebuilt) = (lost(&guessed), lost(&rebuilt));
+    println!("lost pieces, against what was sent: guessed {guessed:.1} dB, rebuilt {rebuilt:.1} dB");
+    assert!(rebuilt > guessed + 3.0 && rebuilt > 3.0, "rebuilt {rebuilt} dB, guessed {guessed} dB");
+}
+
+#[test]
+fn each_person_has_a_volume_here() {
+    let mut encoder = Encoder::voice().unwrap();
+    let hum = |n: usize| (n as f32 * 150.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin() * 0.2;
+    let packets: Vec<_> = (0..60)
+        .map(|frame| encoder.encode(&(frame * FRAME..(frame + 1) * FRAME).map(hum).collect::<Vec<_>>()).unwrap())
+        .collect();
+    let hear_at = |before: f32, after: f32| {
+        let mut bo = Engine::new(SAMPLE_RATE).unwrap();
+        let mut heard = Vec::new();
+        for (frame, packet) in packets.iter().enumerate() {
+            let volume = if frame < 30 { before } else { after };
+            bo.set_volumes(Volumes { voices: HashMap::from([(ADA, volume)]), screen: 1.0 });
+            bo.receive(ADA, frame as u32, packet.clone());
+            heard.push(hear(&mut bo, FRAME));
+            assert!(frame < 10 || bo.speakers().contains(&ADA), "a quiet Ada still shows as speaking");
+        }
+        (level(&heard[10..28].concat()), level(&heard[45..].concat()), heard.concat())
+    };
+    let (normal, ..) = hear_at(1.0, 1.0);
+    let (half, double, heard) = hear_at(0.5, 2.0);
+    assert!((half / normal - 0.5).abs() < 0.02 && (double / normal - 2.0).abs() < 0.1, "{half}, {double} of {normal}");
+    let jump = heard.windows(2).skip(FRAME * 10).fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+    assert!(jump < 0.4 * 150.0 * std::f32::consts::TAU / SAMPLE_RATE as f32 * 1.5, "clicks: {jump}");
+    let (_, silent, _) = hear_at(1.0, 0.0);
+    assert_eq!(silent, 0.0);
 }

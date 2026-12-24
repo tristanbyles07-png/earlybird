@@ -2,12 +2,14 @@
 //! what is arriving; double-click or F11 fills the screen.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
+use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -27,12 +29,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
-use crate::VideoFrame;
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::decoder::{Decoder, Picture};
 use crate::mf::Media;
+use crate::playout::Playout;
+use crate::{VideoFrame, sharpness};
 
 const CLASS: PCWSTR = w!("EarlybirdViewer");
+/// How often to look for new pictures, and for what the person does with the window.
+const LOOK: Duration = Duration::from_millis(2);
 
 /// What is arriving, measured over the last second.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,8 +50,9 @@ pub struct ViewerStats {
     pub bitrate: u64,
 }
 
-#[derive(Default)]
 struct Shared {
+    /// Asks for a key frame.
+    lost: Box<dyn Fn() + Send + Sync>,
     stop: AtomicBool,
     closed: AtomicBool,
     window: AtomicIsize,
@@ -64,9 +70,22 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// With `focus`, the new window takes the keyboard, as a window someone asked for should.
-    pub fn open(title: String, frames: async_channel::Receiver<Arc<VideoFrame>>, focus: bool) -> Result<Self> {
-        let shared = Arc::new(Shared::default());
+    /// With `focus`, the new window takes the keyboard, as a window someone asked for should. `lost` is called when a
+    /// picture was damaged, so that only a key frame helps.
+    pub fn open(
+        title: String,
+        frames: async_channel::Receiver<Arc<VideoFrame>>,
+        focus: bool,
+        lost: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let shared = Arc::new(Shared {
+            lost: Box::new(lost),
+            stop: AtomicBool::default(),
+            closed: AtomicBool::default(),
+            window: AtomicIsize::default(),
+            stats: Mutex::default(),
+            problem: Mutex::default(),
+        });
         let (ready, started) = channel();
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -109,6 +128,7 @@ fn run(
     shared: &Shared,
     ready: &Sender<Result<()>>,
 ) {
+    ahead_of_others();
     // COM must outlive everything made with it, so it is declared first.
     let _media;
     let gpu;
@@ -148,6 +168,9 @@ fn watch(
     frames: &async_channel::Receiver<Arc<VideoFrame>>,
     shared: &Shared,
 ) -> Result<()> {
+    let mut playout = Playout::new(Instant::now());
+    // Pictures that are here, and when to show each.
+    let mut here = VecDeque::new();
     // Decoding can only start at a key frame.
     let mut waiting_for_key = true;
     let mut measured = (Instant::now(), 0u32, 0u64);
@@ -163,8 +186,12 @@ fn watch(
         if events.leave_screen {
             window.leave_fullscreen();
         }
-        let mut fresh = false;
         while let Ok(frame) = frames.try_recv() {
+            here.push_back((playout.show_at(frame.time_us, Instant::now()), frame));
+        }
+        let mut fresh = false;
+        let now = Instant::now();
+        while let Some((_, frame)) = here.pop_front_if(|(show, _)| *show <= now) {
             measured.2 += frame.data.len() as u64;
             if waiting_for_key && !frame.key {
                 continue;
@@ -177,13 +204,14 @@ fn watch(
                     failures = 0;
                 }
                 Ok(false) => {}
-                // A damaged picture: wait for the next key frame, and give up if that keeps failing.
+                // A damaged picture: ask for a key frame, and give up if that keeps failing.
                 Err(error) => {
                     waiting_for_key = true;
                     failures += 1;
                     if failures > 5 {
                         return Err(error);
                     }
+                    (shared.lost)();
                 }
             }
         }
@@ -208,14 +236,16 @@ fn watch(
             if stats.width > 0 {
                 let rate = crate::rate_text(stats.bitrate);
                 window.set_title(&format!(
-                    "{title} · {}×{} · {} fps · {rate} · H.264",
-                    stats.width, stats.height, stats.fps
+                    "{title} · {} · {} fps · {rate}",
+                    sharpness((stats.width, stats.height)),
+                    stats.fps
                 ));
             }
             measured = (Instant::now(), 0, 0);
         }
         if !fresh {
-            std::thread::sleep(Duration::from_millis(2));
+            let next = here.front().map_or(LOOK, |(show, _)| show.saturating_duration_since(Instant::now()));
+            std::thread::sleep(next.min(LOOK));
         }
     }
     Ok(())

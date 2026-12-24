@@ -1,13 +1,14 @@
-//! The sharing side: a thread that captures a screen or window, fits it into at most 1920×1080, encodes it and hands
-//! the pictures on.
+//! The sharing side: a thread that captures a screen or window, fits it into the size chosen, encodes it and hands the
+//! pictures on.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
+use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
@@ -17,6 +18,7 @@ use crate::capture::{Capture, Captured};
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::encoder::{Encoder, EncoderSettings};
 use crate::mf::Media;
+use crate::pace::{Eased, Pace};
 use crate::pattern::Pattern;
 use crate::sound::{Sound, Tap};
 use crate::sources::Source;
@@ -27,11 +29,64 @@ const AT_LEAST_EVERY: Duration = Duration::from_secs(1);
 const RESIZE_SETTLES: Duration = Duration::from_millis(500);
 const PATTERN_SIZE: (u32, u32) = (1280, 720);
 
+/// How sharp a share is, named as video sites do: by the lines of a wide screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Quality {
+    P720,
+    P1080,
+    P1440,
+}
+
+impl Quality {
+    pub const ALL: [Self; 3] = [Self::P720, Self::P1080, Self::P1440];
+
+    pub fn lines(self) -> u32 {
+        match self {
+            Self::P720 => 720,
+            Self::P1080 => 1080,
+            Self::P1440 => 1440,
+        }
+    }
+
+    /// The most a picture may have on its long side and its short one.
+    fn room(self) -> (u32, u32) {
+        (self.lines() * 16 / 9, self.lines())
+    }
+
+    /// Bits per second that keep it sharp when a lot moves.
+    pub fn bitrate(self, fps: u32) -> u32 {
+        let (calm, fast) = match self {
+            Self::P720 => (3, 5),
+            Self::P1080 => (6, 8),
+            Self::P1440 => (10, 14),
+        };
+        (if fps > 30 { fast } else { calm }) * 1_000_000
+    }
+
+    /// The sharpest that a source of this size can fill.
+    pub fn best_for(size: (u32, u32)) -> Self {
+        let fills = |quality: &Self| {
+            let (long, short) = quality.room();
+            size.0.max(size.1) >= long || size.0.min(size.1) >= short
+        };
+        Self::ALL.into_iter().rev().find(fills).unwrap_or(Self::P720)
+    }
+}
+
+/// What to call pictures of this size, such as "1080p".
+pub fn sharpness(size: (u32, u32)) -> String {
+    let (long, short) = (size.0.max(size.1), size.0.min(size.1));
+    let named = Quality::ALL.into_iter().find(|quality| {
+        let room = quality.room();
+        (long == room.0 && short <= room.1) || (short == room.1 && long <= room.0)
+    });
+    format!("{}p", named.map_or(short, Quality::lines))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShareSettings {
     pub fps: u32,
-    /// Bits per second.
-    pub bitrate: u32,
+    pub quality: Quality,
 }
 
 /// What is being sent, measured over the last second.
@@ -44,12 +99,15 @@ pub struct ShareStats {
     pub bitrate: u64,
     pub encoder: String,
     pub hardware: bool,
+    /// Why it is less than was chosen.
+    pub eased: Option<Eased>,
 }
 
-#[derive(Default)]
 struct Shared {
     stop: AtomicBool,
     key_wanted: AtomicBool,
+    /// What the connections carry, in bits a second.
+    carried: AtomicU32,
     stats: Mutex<ShareStats>,
     /// Why the share ended by itself.
     problem: Mutex<Option<String>>,
@@ -57,6 +115,32 @@ struct Shared {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Asks a share for something, from wherever.
+#[derive(Clone)]
+pub struct Control(Arc<Shared>);
+
+impl Control {
+    /// Makes the next picture one a new viewer can start from.
+    pub fn request_key_frame(&self) {
+        self.0.key_wanted.store(true, Ordering::Relaxed);
+    }
+
+    /// Has the pictures take no more than this many bits a second.
+    pub fn set_bitrate(&self, bitrate: u32) {
+        self.0.carried.store(bitrate, Ordering::Relaxed);
+    }
+}
+
+/// What makes the pictures small.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum With {
+    /// The graphics card if it can.
+    Best,
+    /// The processor, as on a computer without one that can.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests choose it"))]
+    Processor,
 }
 
 /// Sharing runs until this is dropped, the window closes or something fails.
@@ -77,13 +161,29 @@ impl Share {
         frames: async_channel::Sender<Arc<VideoFrame>>,
         sound: Option<async_channel::Sender<Vec<f32>>>,
     ) -> Result<Self> {
+        Self::start_with(With::Best, source, settings, frames, sound)
+    }
+
+    pub(crate) fn start_with(
+        with: With,
+        source: Source,
+        settings: ShareSettings,
+        frames: async_channel::Sender<Arc<VideoFrame>>,
+        sound: Option<async_channel::Sender<Vec<f32>>>,
+    ) -> Result<Self> {
         let tap = sound.as_ref().map(|_| Tap::of(&source));
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            key_wanted: AtomicBool::new(false),
+            carried: AtomicU32::new(u32::MAX),
+            stats: Mutex::default(),
+            problem: Mutex::default(),
+        });
         let (ready, started) = channel();
         let thread_shared = shared.clone();
         let thread = std::thread::Builder::new()
             .name("earlybird-share".into())
-            .spawn(move || run(source, settings, frames, &thread_shared, &ready))?;
+            .spawn(move || run(with, source, settings, frames, &thread_shared, &ready))?;
         let mut share = Self { shared, thread: Some(thread), sound: None, no_sound: None };
         started.recv().map_err(|_| anyhow!("screen sharing stopped before it started"))??;
         if let Some((tap, chunks)) = tap.zip(sound) {
@@ -95,15 +195,9 @@ impl Share {
         Ok(share)
     }
 
-    /// Makes the next picture one a new viewer can start from.
-    pub fn request_key_frame(&self) {
-        self.shared.key_wanted.store(true, Ordering::Relaxed);
-    }
-
-    /// The same as `request_key_frame`, for code that does not hold the share.
-    pub fn key_requests(&self) -> impl Fn() + Send + Sync + use<> {
-        let shared = self.shared.clone();
-        move || shared.key_wanted.store(true, Ordering::Relaxed)
+    /// For code that does not hold the share.
+    pub fn control(&self) -> Control {
+        Control(self.shared.clone())
     }
 
     /// Set when the sound asked for is not being shared.
@@ -131,12 +225,14 @@ impl Drop for Share {
 }
 
 fn run(
+    with: With,
     source: Source,
     settings: ShareSettings,
     frames: async_channel::Sender<Arc<VideoFrame>>,
     shared: &Shared,
     ready: &Sender<Result<()>>,
 ) {
+    ahead_of_others();
     // COM must outlive everything made with it, so it is declared first.
     let _media;
     let gpu;
@@ -145,8 +241,8 @@ fn run(
     match (|| -> Result<_> {
         let media = Media::start()?;
         let gpu = Gpu::new()?;
-        let input = Input::open(&gpu, &source, settings.fps)?;
-        let pipeline = Pipeline::new(&gpu, input.size(), settings)?;
+        let input = Input::open(&gpu, &source, settings.fps, false)?;
+        let pipeline = Pipeline::new(&gpu, with, input.size(), settings)?;
         Ok((media, gpu, input, pipeline))
     })() {
         Ok(started) => {
@@ -174,8 +270,10 @@ fn share(
     shared: &Shared,
 ) -> Result<()> {
     let started = Instant::now();
-    let interval = Duration::from_secs(1) / settings.fps.max(1);
+    let mut pace = Pace::new(settings);
     let mut due = started;
+    // Time spent making pictures, and how many.
+    let mut worked = (Duration::ZERO, 0u32);
     let mut last_sent = started;
     let mut measured = (started, 0u32, 0u64);
     let mut resized_since = None;
@@ -193,23 +291,21 @@ fn share(
         input.wait(patience);
 
         let now = Instant::now();
+        pace.carry(shared.carried.load(Ordering::Relaxed));
         // A little early is better than a whole screen refresh late.
         let on_time = now + Duration::from_millis(2) >= due;
-        let mut send = false;
-        if input.has_new() && on_time {
-            send = input.take(gpu, |captured| pipeline.draw(gpu, captured))?.is_some();
-        }
-        let key_wanted = shared.key_wanted.load(Ordering::Relaxed);
-        if !send && pipeline.has_picture() && (key_wanted && on_time || now - last_sent >= AT_LEAST_EVERY) {
-            send = true;
-        }
+        let drawn = input.has_new() && on_time && input.take(gpu, |captured| pipeline.draw(gpu, captured))?.is_some();
+        // When nothing changes, the last one is sent again: now and then, and to whoever has just joined.
+        let wanted = shared.key_wanted.load(Ordering::Relaxed) && on_time || now - last_sent >= AT_LEAST_EVERY;
 
         let mut out = Vec::new();
-        if send {
+        if drawn || pipeline.has_picture() && wanted {
             let force_key = shared.key_wanted.swap(false, Ordering::Relaxed);
+            pipeline.encoder.set_bitrate(pace.bitrate());
             out = pipeline.encode(gpu, started.elapsed().as_micros() as u64, force_key)?;
+            worked = (worked.0 + now.elapsed(), worked.1 + 1);
             last_sent = now;
-            due = (due + interval).max(now);
+            due = (due + Duration::from_secs(1) / pace.settings().fps.max(1)).max(now);
         }
         out.extend(pipeline.encoder.collect()?);
         for frame in out {
@@ -223,11 +319,15 @@ fn share(
             }
         }
 
-        // Rebuild the encoder when the shared thing has settled at a different size.
-        if pipeline.output != send_size(pipeline.content) {
+        // A new pace needs a new encoder: they are told the pictures a second once.
+        if pipeline.settings != pace.settings() {
+            pipeline.rebuild(gpu, pace.settings())?;
+            resized_since = None;
+        } else if pipeline.output != send_size(pipeline.content, pipeline.settings.quality) {
+            // The same when the shared thing has settled at a different size.
             let since = *resized_since.get_or_insert(now);
             if now - since >= RESIZE_SETTLES {
-                pipeline.rebuild(gpu, settings)?;
+                pipeline.rebuild(gpu, pace.settings())?;
                 resized_since = None;
                 due = now;
             }
@@ -242,28 +342,37 @@ fn share(
             stats.fps = (f64::from(measured.1) / elapsed.as_secs_f64()).round() as u32;
             stats.bitrate = (measured.2 as f64 * 8.0 / elapsed.as_secs_f64()) as u64;
             measured = (Instant::now(), 0, 0);
+            // A graphics card does not hold up the rest, however long it takes.
+            if !pipeline.encoder.hardware && worked.1 > 0 {
+                let each = worked.0.as_secs_f32() / worked.1 as f32;
+                pace.worked(each * pace.settings().fps as f32);
+            }
+            worked = (Duration::ZERO, 0);
+            stats.eased = pace.eased();
         }
     }
     Ok(())
 }
 
-/// The size to send a source at: at most 1920 on the long side and 1080 on the short one, the same shape, even sides.
-pub fn send_size(source: (u32, u32)) -> (u32, u32) {
+/// The size to send a source at: no larger than the quality allows or than it is, the same shape, even sides.
+fn send_size(source: (u32, u32), quality: Quality) -> (u32, u32) {
     let (width, height) = (f64::from(source.0.max(1)), f64::from(source.1.max(1)));
-    let scale = (1920.0 / width.max(height)).min(1080.0 / width.min(height)).min(1.0);
+    let (long, short) = quality.room();
+    let scale = (f64::from(long) / width.max(height)).min(f64::from(short) / width.min(height)).min(1.0);
     let even = |side: f64| (side * scale).round() as u32 / 2 * 2;
     // Encoders refuse tiny pictures; small windows are padded with black instead.
     (even(width).max(160), even(height).max(96))
 }
 
 /// Where pictures come from.
-enum Input {
+pub(crate) enum Input {
     Live(Capture),
     Pattern { pattern: Box<Pattern>, texture: ID3D11Texture2D, count: u64, due: Instant, interval: Duration },
 }
 
 impl Input {
-    fn open(gpu: &Gpu, source: &Source, fps: u32) -> Result<Self> {
+    /// With `quietly`, only if Windows draws nothing around what is captured.
+    pub fn open(gpu: &Gpu, source: &Source, fps: u32, quietly: bool) -> Result<Self> {
         Ok(match source {
             Source::Pattern => {
                 let (width, height) = PATTERN_SIZE;
@@ -275,7 +384,7 @@ impl Input {
                     interval: Duration::from_secs(1) / fps.max(1),
                 }
             }
-            _ => Input::Live(Capture::new(gpu, source)?),
+            _ => Input::Live(Capture::new(gpu, source, quietly)?),
         })
     }
 
@@ -286,11 +395,11 @@ impl Input {
         }
     }
 
-    fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         matches!(self, Input::Live(capture) if capture.closed())
     }
 
-    fn wait(&mut self, patience: Duration) {
+    pub fn wait(&mut self, patience: Duration) {
         match self {
             Input::Live(capture) => capture.wait(patience),
             Input::Pattern { due, .. } => {
@@ -300,14 +409,14 @@ impl Input {
         }
     }
 
-    fn has_new(&self) -> bool {
+    pub fn has_new(&self) -> bool {
         match self {
             Input::Live(capture) => capture.has_new(),
             Input::Pattern { due, .. } => Instant::now() >= *due,
         }
     }
 
-    fn take<T>(&mut self, gpu: &Gpu, with: impl FnOnce(Captured<'_>) -> Result<T>) -> Result<Option<T>> {
+    pub fn take<T>(&mut self, gpu: &Gpu, with: impl FnOnce(Captured<'_>) -> Result<T>) -> Result<Option<T>> {
         match self {
             Input::Live(capture) => capture.take(with),
             Input::Pattern { pattern, texture, count, due, interval } => {
@@ -332,6 +441,8 @@ impl Input {
 
 /// From captured texture to encoded picture, for one size of source.
 struct Pipeline {
+    with: With,
+    settings: ShareSettings,
     /// The size of the captured thing.
     content: (u32, u32),
     /// A copy of the newest captured picture and its texture's size, so it can be drawn again after a rebuild.
@@ -345,19 +456,21 @@ struct Pipeline {
 }
 
 impl Pipeline {
-    fn new(gpu: &Gpu, content: (u32, u32), settings: ShareSettings) -> Result<Self> {
-        let output = send_size(content);
+    fn new(gpu: &Gpu, with: With, content: (u32, u32), settings: ShareSettings) -> Result<Self> {
+        let output = send_size(content, settings.quality);
         let pictures = (0..4).map(|_| gpu.texture(output.0, output.1, DXGI_FORMAT_NV12)).collect::<Result<Vec<_>>>()?;
-        let encoder = Encoder::new(
-            gpu,
-            EncoderSettings { width: output.0, height: output.1, fps: settings.fps, bitrate: settings.bitrate },
-        )?;
-        Ok(Self { content, last: None, converter: None, output, pictures, newest: None, encoder })
+        let bitrate = settings.quality.bitrate(settings.fps);
+        let wanted = EncoderSettings { width: output.0, height: output.1, fps: settings.fps, bitrate };
+        let encoder = match with {
+            With::Best => Encoder::new(gpu, wanted)?,
+            With::Processor => Encoder::software(wanted)?,
+        };
+        Ok(Self { with, settings, content, last: None, converter: None, output, pictures, newest: None, encoder })
     }
 
     fn rebuild(&mut self, gpu: &Gpu, settings: ShareSettings) -> Result<()> {
         let last = self.last.take();
-        *self = Self::new(gpu, self.content, settings)?;
+        *self = Self::new(gpu, self.with, self.content, settings)?;
         self.last = last;
         self.redraw(gpu)
     }
@@ -403,15 +516,40 @@ impl Pipeline {
 
 #[cfg(test)]
 mod tests {
-    use super::send_size;
+    use super::Quality::{P720, P1080, P1440};
+    use super::{Quality, send_size, sharpness};
 
     #[test]
-    fn pictures_are_sent_at_up_to_full_hd() {
-        assert_eq!(send_size((1920, 1080)), (1920, 1080));
-        assert_eq!(send_size((2560, 1440)), (1920, 1080));
-        assert_eq!(send_size((3440, 1440)), (1920, 804));
-        assert_eq!(send_size((1080, 1920)), (1080, 1920));
-        assert_eq!(send_size((801, 601)), (800, 600));
-        assert_eq!(send_size((40, 30)), (160, 96));
+    fn pictures_are_as_large_as_was_chosen_at_most() {
+        assert_eq!(send_size((1920, 1080), P1080), (1920, 1080));
+        assert_eq!(send_size((2560, 1440), P1080), (1920, 1080));
+        assert_eq!(send_size((2560, 1440), P1440), (2560, 1440));
+        assert_eq!(send_size((3840, 2160), P1440), (2560, 1440));
+        assert_eq!(send_size((1920, 1080), P720), (1280, 720));
+        // Never larger than it is.
+        assert_eq!(send_size((1920, 1080), P1440), (1920, 1080));
+        assert_eq!(send_size((3440, 1440), P1080), (1920, 804));
+        assert_eq!(send_size((1080, 1920), P1080), (1080, 1920));
+        assert_eq!(send_size((801, 601), P720), (800, 600));
+        assert_eq!(send_size((40, 30), P720), (160, 96));
+    }
+
+    #[test]
+    fn sizes_go_by_their_usual_names() {
+        assert_eq!(sharpness((1920, 1080)), "1080p");
+        assert_eq!(sharpness((1920, 804)), "1080p");
+        assert_eq!(sharpness((1080, 1920)), "1080p");
+        assert_eq!(sharpness((2560, 1440)), "1440p");
+        assert_eq!(sharpness((1280, 720)), "720p");
+        assert_eq!(sharpness((800, 600)), "600p");
+    }
+
+    #[test]
+    fn a_screen_offers_what_it_can_fill() {
+        assert_eq!(Quality::best_for((1920, 1080)), P1080);
+        assert_eq!(Quality::best_for((1920, 1200)), P1080);
+        assert_eq!(Quality::best_for((3440, 1440)), P1440);
+        assert_eq!(Quality::best_for((3840, 2160)), P1440);
+        assert_eq!(Quality::best_for((1366, 768)), P720);
     }
 }

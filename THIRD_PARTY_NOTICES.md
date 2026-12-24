@@ -2,8 +2,8 @@
 
 ## Kestrel
 
-Earlybird's screen layout and colours are based on the design of
-[Kestrel](https://github.com/tkatcho/kestrel).
+Earlybird's first screens were based on the design of
+[Kestrel](https://github.com/tkatcho/kestrel), and parts of their layout remain.
 
 ```
 MIT License
@@ -71,7 +71,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## unsafe-libopus (the Opus codec)
 
 A translation of [Opus](https://opus-codec.org) into Rust.
-<https://github.com/DCNick3/unsafe-libopus>
+<https://github.com/DCNick3/unsafe-libopus>. Earlybird builds a copy with one
+mistake corrected, kept in `vendor/unsafe-libopus`; `CHANGES.md` there says what.
 
 ```
 Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic,

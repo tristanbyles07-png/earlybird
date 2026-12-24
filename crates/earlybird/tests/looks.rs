@@ -1,0 +1,196 @@
+//! What each person sets for themselves, on screen: themes and sounds. Run it with
+//!
+//! `cargo test -p earlybird --features driver --test looks -- --ignored --nocapture --test-threads=1`
+
+mod desk;
+
+use desk::{Desk, alike, pause, until};
+use tempfile::TempDir;
+
+const SIZE: (u32, u32) = (1200, 780);
+
+fn open_settings(desk: &Desk, page: &str) {
+    desk.key("ctrl-,");
+    until("the settings open", || desk.shows(page));
+    desk.click(page);
+    until("the page opens", || desk.shows(&format!("Settings: {page}")));
+}
+
+#[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn a_theme_is_made_and_sent_to_a_friend() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("Sea.earlybird-theme");
+    let to_folder = ("EARLYBIRD_TEST_SHARE", folder.path().display().to_string());
+    let ada = Desk::open("looks", "ada", SIZE, &[to_folder]);
+    ada.go_by("Ada");
+    let page = |desk: &Desk, name: &str| {
+        let whole = desk::Found { width: 1200., height: 780., ..Default::default() };
+        // Beside the pictures in the middle of the home page.
+        desk.picture(name).at(&whole, 0.95, 0.9)
+    };
+    assert!(alike(page(&ada, "dark"), [0x31, 0x33, 0x38]));
+
+    open_settings(&ada, "Look");
+    ada.picture("chooser");
+    ada.click("Paper");
+    pause(200);
+    ada.picture("chooser-in-paper");
+    ada.key("escape");
+    pause(300);
+    assert!(alike(page(&ada, "paper"), [0xFB, 0xF6, 0xEC]));
+
+    // One of her own, from Paper.
+    open_settings(&ada, "Look");
+    ada.click("Make your own");
+    until("the editor opens", || ada.shows("Save and use it"));
+    pause(300);
+    ada.write("Sea");
+    ada.picture("editor");
+    ada.click("Messages");
+    pause(300);
+    ada.picture("picker");
+    ada.key("escape");
+    pause(300);
+    assert!(ada.shows("Save and use it"), "only the picker closes");
+    // Black behind black words is warned of, and refused.
+    let row = ada.select("label:\"Messages\"").pop().unwrap();
+    let pick = |right: f64, down: f64| {
+        ada.click("Messages");
+        pause(300);
+        ada.tell(&format!("click {} {}", row.left + right, row.top + down));
+        pause(200);
+    };
+    pick(-10., 157.);
+    until("it is said to be hard to read", || ada.part("look-problem").is_some());
+    ada.click("Save and use it");
+    pause(300);
+    let problem = ada.part("look-problem").unwrap().label;
+    assert!(problem.contains("cannot be seen"), "{problem}");
+    ada.picture("black-on-black");
+    // The lightest of the yellows is fine.
+    pick(230., 229.);
+    until("nothing is wrong any more", || ada.part("look-problem").is_none());
+    ada.click("A dark theme");
+    ada.click("Save and use it");
+    until("it is kept", || ada.shows("Change Sea"));
+    ada.click("Save a file of Sea");
+    until("there is a file", || file.exists());
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(!written.contains(r##""bg": "#FBF6EC""##), "{written}");
+    let bg = written.split(r#""bg": ""#).nth(1).unwrap()[..7].to_owned();
+    let changed = written.replace(&bg, "#CFE8F3").replace("\"Sea\"", "\"Deep sea\"");
+    std::fs::write(&file, changed).unwrap();
+
+    // Bo opens it. Once is enough.
+    let from_file = ("EARLYBIRD_TEST_PICTURE", file.display().to_string());
+    let bo = Desk::open("looks", "bo", SIZE, &[from_file]);
+    bo.go_by("Bo");
+    open_settings(&bo, "Look");
+    bo.click("Open a theme file");
+    until("Bo has it", || bo.shows("Change Deep sea"));
+    bo.click("Open a theme file");
+    pause(500);
+    bo.click("Delete Deep sea");
+    until("it was there once", || !bo.shows("Change Deep sea"));
+    bo.click("Open a theme file");
+    until("Bo has it again", || bo.shows("Change Deep sea"));
+    bo.key("escape");
+    pause(300);
+    assert!(alike(page(&bo, "deep-sea"), [0xCF, 0xE8, 0xF3]));
+
+    // One that nobody can read is not taken.
+    std::fs::write(&file, r##"{"earlybird-theme":1,"name":"Fog","dark":true,"colours":{"text":"#313338"}}"##).unwrap();
+    open_settings(&bo, "Look");
+    bo.click("Open a theme file");
+    pause(500);
+    bo.picture("fog");
+    assert!(!bo.shows("Change Fog"));
+}
+
+/// A second of a tone, as a WAV file: 48 kHz, one channel, 16 bits.
+fn tone() -> Vec<u8> {
+    let samples = (0..48_000).map(|n| ((n as f32 * 440. * std::f32::consts::TAU / 48_000.).sin() * 9000.) as i16);
+    let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + data.len() as u32).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    file.extend(48_000u32.to_le_bytes());
+    file.extend(96_000u32.to_le_bytes());
+    file.extend(b"\x02\0\x10\0data");
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend(data);
+    file
+}
+
+#[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn sounds_are_picked_and_sent_to_a_friend() {
+    let folder = TempDir::new().unwrap();
+    let (wav, file) = (folder.path().join("croak.wav"), folder.path().join("Frogs.earlybird-sounds"));
+    std::fs::write(&wav, tone()).unwrap();
+    let path = |path: &std::path::Path| path.display().to_string();
+    let settings = [("EARLYBIRD_TEST_PICTURE", path(&wav)), ("EARLYBIRD_TEST_SHARE", path(folder.path()))];
+    let ada = Desk::open("sounds", "ada", SIZE, &settings);
+    ada.go_by("Ada");
+    open_settings(&ada, "Sounds");
+    ada.click("Someone joins");
+    until("Earlybird's own is played", || ada.said("chime: Join at 65%\n"));
+    ada.click("Make your own");
+    until("the editor opens", || ada.shows("Save and use them"));
+    pause(300);
+    ada.write("Frogs");
+    ada.click("Save and use them");
+    until("it needs a sound", || ada.part("sounds-problem").is_some());
+    ada.click("Pick a file: Someone joins");
+    until("there is a sound", || ada.shows("Use Earlybird's own: Someone joins"));
+    ada.picture("editor");
+    ada.click("Save and use them");
+    until("it is kept", || ada.shows("Change Frogs"));
+    pause(300);
+    ada.click("Someone joins");
+    until("hers is played", || ada.said("chime: Join at 65% from the pack\n"));
+    ada.click("Someone leaves");
+    until("the other is Earlybird's own", || ada.said("chime: Leave at 65%\n"));
+    ada.picture("chooser");
+    ada.click("Save a file of Frogs");
+    until("there is a file", || file.exists());
+
+    let bo = Desk::open("sounds", "bo", SIZE, &[("EARLYBIRD_TEST_PICTURE", path(&file))]);
+    bo.go_by("Bo");
+    open_settings(&bo, "Sounds");
+    bo.click("Open a sound pack");
+    until("Bo has it", || bo.shows("Change Frogs"));
+    pause(300);
+    bo.click("Someone joins");
+    until("Bo hears it", || bo.said("chime: Join at 65% from the pack\n"));
+    bo.click("Sounds of Earlybird");
+    pause(300);
+    bo.click("Someone joins");
+    until("Bo is back to Earlybird's own", || bo.said("chime: Join at 65%\n"));
+    // What is no pack is turned away.
+    std::fs::write(&file, tone()).unwrap();
+    bo.click("Delete Frogs");
+    until("it is gone", || !bo.shows("Change Frogs"));
+    bo.click("Open a sound pack");
+    pause(500);
+    assert!(!bo.shows("Change Frogs"));
+}
+
+#[test]
+#[ignore = "opens a copy of the app on the desktop"]
+fn a_profile_becomes_a_picture() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("Ada on Earlybird.png");
+    let ada = Desk::open("card", "ada", SIZE, &[("EARLYBIRD_TEST_SHARE", folder.path().display().to_string())]);
+    ada.go_by("Ada");
+    open_settings(&ada, "Profile");
+    ada.picture("settings");
+    ada.click("Save as a picture");
+    until("there is a file", || file.exists());
+    pause(300);
+    let card = image::open(&file).unwrap().into_rgba8();
+    assert_eq!(card.dimensions(), (680, 600));
+    assert_eq!(card.get_pixel(0, 0).0[3], 0, "the corners are round");
+    std::fs::copy(&file, ada.pictures.join("card.png")).unwrap();
+}

@@ -11,20 +11,35 @@ use earlybird_core::{Key, VideoFrame};
 use iroh::endpoint::{Connection, RecvStream};
 use tokio::sync::mpsc;
 
+use crate::line::{Flow, Transit};
+
 /// Starts every screen stream, so anything else arriving that way is refused.
 const MAGIC: [u8; 4] = *b"EBS1";
 const MAX_PICTURE: usize = 4 * 1024 * 1024;
-/// Pictures sent but not yet reported arrived before a watcher is taken to be behind: 0.75 s at 60 a second.
-const MAX_IN_FLIGHT: u32 = 45;
+/// How long pictures may be under way, and how many, before a watcher is taken to be behind: 45 at 60 a second.
+const MAX_LATE: Duration = Duration::from_millis(750);
+const MAX_IN_FLIGHT: usize = 45;
 /// Pictures waiting to be written to one watcher's stream.
 const QUEUE: usize = 16;
 /// The least time between requests for a key frame.
 const KEY_GAP: Duration = Duration::from_millis(500);
 
+/// What the network asks of whatever makes the pictures of our screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// A picture that someone can start from.
+    KeyFrame,
+    /// Pictures of about this many bits a second, no more than we said they would have.
+    Bitrate(u32),
+}
+
+type Asking = Arc<dyn Fn(Ask) + Send + Sync>;
+
 /// Our screen, while we offer it.
 pub(crate) struct Offer {
     pub share: u32,
-    request_key: Arc<dyn Fn() + Send + Sync>,
+    ask: Asking,
+    flow: Flow,
     pub watchers: BTreeMap<Key, Watcher>,
     asked_key: Option<Instant>,
     /// The part of the packets to watchers that were lost, over the last second.
@@ -32,8 +47,17 @@ pub(crate) struct Offer {
 }
 
 impl Offer {
-    pub fn new(share: u32, request_key: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self { share, request_key, watchers: BTreeMap::new(), asked_key: None, loss: 0.0 }
+    pub fn new(share: u32, bitrate: u32, ask: Asking) -> Self {
+        Self { share, ask, flow: Flow::new(bitrate), watchers: BTreeMap::new(), asked_key: None, loss: 0.0 }
+    }
+
+    /// Several times a second: asks for pictures of the size everyone watching can keep up with. `round_trip` says how
+    /// long an answer from someone takes.
+    pub fn adapt(&mut self, round_trip: impl Fn(&Key) -> Duration) {
+        let watchers = self.watchers.iter_mut().map(|(key, watcher)| (&mut watcher.transit, round_trip(key)));
+        if let Some(bitrate) = self.flow.judge(watchers, Instant::now()) {
+            (self.ask)(Ask::Bitrate(bitrate));
+        }
     }
 
     /// Passes one picture to everyone watching.
@@ -46,7 +70,7 @@ impl Offer {
         }
         if key_wanted && self.asked_key.is_none_or(|at| at.elapsed() >= KEY_GAP) {
             self.asked_key = Some(Instant::now());
-            (self.request_key)();
+            (self.ask)(Ask::KeyFrame);
         }
     }
 }
@@ -55,7 +79,7 @@ pub(crate) struct Watcher {
     pictures: mpsc::Sender<Arc<VideoFrame>>,
     pub heard: Instant,
     sent: u32,
-    arrived: u32,
+    transit: Transit,
     /// Pictures are being skipped until a key frame can start them again.
     behind: bool,
     /// Packets sent and lost on their connection when last counted.
@@ -66,33 +90,43 @@ impl Watcher {
     /// A new watcher, and the pictures to write to their stream.
     pub fn new() -> (Self, mpsc::Receiver<Arc<VideoFrame>>) {
         let (pictures, queued) = mpsc::channel(QUEUE);
-        let watcher = Self { pictures, heard: Instant::now(), sent: 0, arrived: 0, behind: true, packets: (0, 0) };
+        let watcher = Self {
+            pictures,
+            heard: Instant::now(),
+            sent: 0,
+            transit: Transit::default(),
+            behind: true,
+            packets: (0, 0),
+        };
         (watcher, queued)
     }
 
     /// They say this many pictures have arrived; `key_wanted` when they lost their place.
     pub fn report(&mut self, arrived: u32, key_wanted: bool) {
         self.heard = Instant::now();
-        self.arrived = arrived;
+        self.transit.left(self.sent.saturating_sub(arrived) as usize, self.heard);
         self.behind |= key_wanted;
     }
 
     /// Queues the picture unless they are behind. True if a key frame would let them catch up.
     fn queue(&mut self, picture: &Arc<VideoFrame>) -> bool {
-        let in_flight = self.sent.saturating_sub(self.arrived);
+        let in_flight = self.transit.count();
         if self.behind {
             let room = in_flight <= MAX_IN_FLIGHT / 3;
             if !(room && picture.key) {
                 return room;
             }
             self.behind = false;
-        } else if in_flight >= MAX_IN_FLIGHT {
-            self.behind = true;
+        } else if in_flight >= MAX_IN_FLIGHT || self.transit.age(Instant::now()) > MAX_LATE {
+            (self.behind, self.transit.skipped) = (true, true);
             return false;
         }
         match self.pictures.try_send(picture.clone()) {
-            Ok(()) => self.sent += 1,
-            Err(_) => self.behind = true,
+            Ok(()) => {
+                self.sent += 1;
+                self.transit.sent(picture.data.len(), Instant::now());
+            }
+            Err(_) => (self.behind, self.transit.skipped) = (true, true),
         }
         false
     }
@@ -172,6 +206,11 @@ impl Watching {
         self.skipping = self.pictures.try_send(Arc::new(picture)).is_err();
     }
 
+    /// The viewer cannot go on from the pictures it has.
+    pub fn lose(&mut self) {
+        self.skipping = true;
+    }
+
     /// Whether to ask for a key frame now, having dropped pictures.
     pub fn key_wanted(&mut self) -> bool {
         let ask = self.skipping && self.asked_key.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -217,14 +256,14 @@ mod tests {
             watcher.queue(&picture(false));
             while queued.try_recv().is_ok() {}
         }
-        assert_eq!(watcher.sent, MAX_IN_FLIGHT);
+        assert_eq!(watcher.sent as usize, MAX_IN_FLIGHT);
         // No key frame is asked for while their line is still full.
         assert!(!watcher.queue(&picture(false)));
         // Once pictures arrive there is room again, and they resume at a key frame.
         watcher.report(watcher.sent, false);
         assert!(watcher.queue(&picture(false)));
         assert!(!watcher.queue(&picture(true)));
-        assert_eq!(watcher.sent, MAX_IN_FLIGHT + 1);
+        assert_eq!(watcher.sent as usize, MAX_IN_FLIGHT + 1);
     }
 
     #[test]
@@ -251,5 +290,20 @@ mod tests {
         assert!(viewer.is_empty());
         watching.deliver((*picture(true)).clone());
         assert_eq!(viewer.len(), 1);
+    }
+
+    #[test]
+    fn a_viewer_with_a_damaged_picture_asks_for_a_key_frame() {
+        let (sender, viewer) = async_channel::bounded(8);
+        let mut watching = Watching::new([1; 32], 7, sender);
+        watching.deliver((*picture(true)).clone());
+        assert!(!watching.key_wanted());
+        watching.lose();
+        assert!(watching.key_wanted());
+        watching.deliver((*picture(false)).clone());
+        assert_eq!(viewer.len(), 1, "it cannot use this one");
+        watching.deliver((*picture(true)).clone());
+        assert_eq!(viewer.len(), 2);
+        assert!(!watching.key_wanted());
     }
 }

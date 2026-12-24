@@ -1,0 +1,118 @@
+//! What is still there after closing Earlybird: messages, private ones too, what was half written, where one was, and
+//! where the window was. Run it with
+//!
+//! `cargo test -p earlybird --features driver --test memory -- --ignored --nocapture --test-threads=1`
+
+mod desk;
+
+use desk::{Desk, pause, until};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, IsZoomed, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+};
+
+const SIZE: (u32, u32) = (1100, 720);
+/// Longer than it takes until something is remembered.
+const A_MOMENT: u64 = 1500;
+
+fn say(desk: &Desk, words: &str) {
+    desk.write(words);
+    desk.key("enter");
+    pause(150);
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn everything_is_still_there() {
+    let ada = Desk::open("memory", "ada", SIZE, &[]);
+    let bo = Desk::open("memory", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.key("escape");
+    ada.click("Channel general");
+    say(&ada, "hello everyone");
+    until("Bo reads it", || bo.shows("Ada: hello everyone"));
+    say(&bo, "hello Ada");
+    until("Ada reads that", || ada.shows("Bo: hello Ada"));
+    // Something half written in the channel, and something else in private.
+    bo.write("as I was saying");
+    ada.click("Member Bo");
+    until("Bo's profile opens", || ada.part("message").is_some());
+    pause(300);
+    ada.press("message");
+    until("Ada is where she can write to Bo", || ada.shows("Conversation Bo"));
+    say(&ada, "just between us");
+    bo.click("Home");
+    until("Bo is told", || bo.shows("Conversation Ada"));
+    bo.click("Conversation Ada");
+    until("Bo reads it", || bo.shows("Ada: just between us"));
+    assert_eq!(bo.half_written(), "", "what was meant for the channel stays there");
+    bo.write("let me think ab");
+    pause(A_MOMENT);
+    let kept = bo.close();
+
+    say(&ada, "are you there");
+    ada.click("Server Friends");
+    pause(300);
+    ada.click("Channel general");
+    pause(300);
+    say(&ada, "Bo has gone");
+
+    let bo = Desk::open_with(kept, "memory", "bo-again", SIZE, &[]);
+    until("Bo is back in the same conversation", || bo.shows("Ada: just between us"));
+    assert_eq!(bo.half_written(), "let me think ab");
+    until("what was said meanwhile arrives", || bo.shows("Ada: are you there"));
+    bo.picture("private");
+    bo.key("ctrl-a");
+    say(&bo, "yes");
+    until("Ada hears back", || {
+        ada.click("Home");
+        ada.shows("Conversation Bo")
+    });
+    assert_eq!(bo.half_written(), "");
+    bo.click("Server Friends");
+    until("so are the messages of the server", || bo.shows("Ada: hello everyone") && bo.shows("Bo: hello Ada"));
+    until("and what came meanwhile", || bo.shows("Ada: Bo has gone"));
+    assert_eq!(bo.half_written(), "as I was saying");
+    bo.picture("server");
+    // Sent, it is not half written any more, not even after closing at once.
+    bo.key("enter");
+    until("it is sent", || bo.shows("Bo: as I was saying"));
+    let kept = bo.close();
+    let bo = Desk::open_with(kept, "memory", "bo-once-more", SIZE, &[]);
+    until("Bo is on the server this time", || bo.shows("Bo: as I was saying"));
+    assert_eq!(bo.half_written(), "");
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn the_window_is_where_it_was() {
+    let place = |desk: &Desk| {
+        let mut place = RECT::default();
+        // SAFETY: a plain call that fills in what it is given.
+        unsafe { GetWindowRect(desk.window("Earlybird"), &mut place) }.unwrap();
+        (place.left, place.top, place.right - place.left, place.bottom - place.top)
+    };
+    let ada = Desk::open("memory", "cy", SIZE, &[]);
+    ada.go_by("Cy");
+    // SAFETY: plain calls on a window of our own.
+    unsafe {
+        let (window, flags) = (ada.window("Earlybird"), SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(window, None, 140, 90, 1400, 910, flags).unwrap();
+    }
+    pause(A_MOMENT);
+    let before = place(&ada);
+    let ada = Desk::open_as_it_was(ada.close(), "memory", "cy-again");
+    until("there is a window", || ada.shows("Create a server"));
+    assert_eq!(place(&ada), before);
+    // SAFETY: as above.
+    unsafe {
+        let _ = ShowWindow(ada.window("Earlybird"), SW_MAXIMIZE);
+    }
+    pause(A_MOMENT);
+    let ada = Desk::open_as_it_was(ada.close(), "memory", "cy-once-more");
+    until("there is a window again", || ada.shows("Create a server"));
+    // SAFETY: as above.
+    assert!(unsafe { IsZoomed(ada.window("Earlybird")) }.as_bool());
+}

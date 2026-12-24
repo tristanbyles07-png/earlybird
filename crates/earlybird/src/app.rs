@@ -1,28 +1,44 @@
 //! The window's state and what the person can do in it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use anyhow::Result;
-use earlybird_core::{ChannelKind, EventId, Key, Node, ServerId, now_ms};
+use anyhow::{Context as _, Result};
+use earlybird_core::{
+    Backup, ChannelKind, EventId, Key, MAX_REPLIES, Node, ServerId, ShareId, files_shared_in, now_ms,
+};
 use earlybird_net::{Client, Reach, Update};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::{Escape, InputEvent, InputState, MoveUp, Position, TextareaState};
-use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::chimes::Chimes;
 use crate::format::hex;
+use crate::gallery::Gallery;
+use crate::memory::last_channel;
 use crate::model::{self, Row};
+use crate::part::Parts;
+use crate::popout::{Main, Outside};
+use crate::profile::Pointed;
+use crate::roles::Sight;
+use crate::settings::Section;
+use crate::sounds::Kept;
+use crate::theme::Look;
+use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    NextChannel, OpenSettings, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
+    NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute,
+    ToggleShare,
 };
-use crate::{chat, dialogs, members, sidebar, theme};
+use crate::{channels, chat, dialogs, emoji, friends, home, looks, settings, sidebar, sounds, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
+/// How far beyond what shows messages are made ready. All of it is drawn, so no more than a turn of the wheel.
+const BEYOND: f32 = 200.;
 
 pub struct Earlybird {
     pub client: Rc<Client>,
@@ -31,7 +47,8 @@ pub struct Earlybird {
     /// What is on screen.
     pub server: Option<ServerId>,
     pub channel: Option<EventId>,
-    last_channel: HashMap<ServerId, EventId>,
+    /// The channel that the message box and `rows` are for.
+    pub page: Option<EventId>,
     /// Servers we were in when the screen was last drawn, so losing one can be said out loud.
     member_of: HashMap<ServerId, String>,
     pub rows: Vec<Row>,
@@ -40,18 +57,61 @@ pub struct Earlybird {
     pub composer: Entity<TextareaState>,
     pub name_input: Entity<InputState>,
     pub editing: Option<EventId>,
-    pub replying: Option<EventId>,
+    pub replying: Vec<EventId>,
+    /// The role we see a server as, instead of as ourselves.
+    pub sight: Sight,
     pub show_members: bool,
-    pub dark: bool,
+    /// The theme in use, and those that did not come with the app.
+    pub look: Look,
+    pub looks: Vec<Look>,
+    /// Whether photos that are GIFs play all the time, or only when pointed at.
+    pub always_move: bool,
+    /// What the pointer is on.
+    pub pointed: Option<Pointed>,
+    /// Whether there is anything in the message box.
+    pub writing: bool,
+    /// At home by choice. Otherwise the first server opens by itself.
+    pub at_home: bool,
+    /// Where this window is, once that is known.
+    pub window_at: Option<WindowBounds>,
+    pub remembering: Task<()>,
     /// The voice call we are in, if any.
     pub call: Option<Call>,
     /// Kept from one call to the next.
     pub muted: bool,
     pub deafened: bool,
+    pub chimes: Chimes,
+    /// The sound packs we have.
+    pub sounds: Vec<Kept>,
+    pub gallery: Gallery,
+    pub parts: Parts,
+    pub friends: friends::Page,
+    /// The picture of our profile, while it is made.
+    pub making_card: Option<Task<()>>,
+    /// In a window with one conversation: the main window.
+    pub main: Option<Main>,
+    /// In the main window: those with one conversation.
+    pub outside: Vec<Outside>,
+    /// The small window with the call.
+    pub small_call: Option<AnyWindowHandle>,
     focus: FocusHandle,
-    _subscriptions: Vec<Subscription>,
+    pub subscriptions: Vec<Subscription>,
     _listen: Task<()>,
+    /// What happens now and then: see `keep_time`.
+    pub clockwork: Task<()>,
+    /// Newer versions, and looking for them.
+    pub updates: Entity<Updates>,
+    watching: Task<()>,
+    /// When we last looked at what is about to start.
+    pub looked_at_events: u64,
+    /// Downloads under way when we last looked.
+    pub arriving: BTreeSet<ShareId>,
 }
+
+/// The setting that holds when the identity was last backed up.
+pub const BACKED_UP: &str = "backed-up";
+/// The setting for GIFs that always play.
+const ALWAYS_MOVE: &str = "photos/always-move";
 
 /// When we last saw a channel, so later messages count as unread.
 fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
@@ -68,17 +128,76 @@ pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
 
 impl Earlybird {
     pub fn new(client: Client, data_dir: PathBuf, reach: Reach, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let client = Rc::new(client);
-        let dark = client.node().setting("theme").as_deref() != Some("light");
-        theme::apply(dark, cx);
+        let mut this = Self::empty(Rc::new(client), data_dir, reach, None, window, cx);
+        theme::apply(&this.look, cx);
+        this._listen = Self::listen(&this.client, window, cx);
+        this.sounds = sounds::kept(&this.data_dir);
+        this.start_remembering(window, cx);
+        this.go_back();
+        this.refresh(window, cx);
+        this.load_sounds(cx);
+        if this.client.node().display_name().is_none() {
+            this.name_input.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            this.focus_composer(window, cx);
+        }
+        // Once the window exists: until then it cannot show notifications, and panics.
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.remind_to_back_up(window, cx);
+                this.clockwork = Self::keep_time(window, cx);
+                this.say_if_updated(window, cx);
+                this.watching = Self::watch_for_updates(window, cx);
+            });
+        })
+        .detach();
+        this
+    }
+
+    /// One conversation, in a window beside the main one.
+    pub fn beside_main(
+        client: Rc<Client>,
+        data_dir: PathBuf,
+        reach: Reach,
+        main: Main,
+        place: (ServerId, EventId),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::empty(client, data_dir, reach, Some(main), window, cx);
+        (this.server, this.channel) = (Some(place.0), Some(place.1));
+        (this.at_home, this.show_members) = (true, false);
+        this.refresh(window, cx);
+        this.focus_composer(window, cx);
+        this
+    }
+
+    /// Everything a window needs, with nothing in it yet.
+    fn empty(
+        client: Rc<Client>,
+        data_dir: PathBuf,
+        reach: Reach,
+        main: Option<Main>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (look, looks) = looks::kept(&client.node());
+        let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
         let subscriptions = vec![
-            cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
-                    this.submit(window, cx);
+            cx.subscribe_in(&composer, window, |this, composer, event, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
+                InputEvent::Change => {
+                    this.remember_soon(window, cx);
+                    let writing = !composer.read(cx).value().trim().is_empty();
+                    if this.writing != writing {
+                        this.writing = writing;
+                        cx.notify();
+                    }
                 }
+                _ => {}
             }),
             cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -86,33 +205,22 @@ impl Earlybird {
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| this.refresh(window, cx)),
+            // What had the keyboard has gone from the screen. Without it, no shortcut would work.
+            cx.on_focus_lost(window, |this, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    this.focus_composer(window, cx);
+                }
+            }),
         ];
-        let updates = client.updates();
-        let listen = cx.spawn_in(window, async move |this, cx| {
-            while let Ok(first) = updates.recv().await {
-                // Take everything waiting, then redraw once.
-                let mut joined = Vec::new();
-                let mut next = Some(first);
-                while let Some(update) = next {
-                    if let Update::Joined(server) = update {
-                        joined.push(server);
-                    }
-                    next = updates.try_recv().ok();
-                }
-                if this.update_in(cx, |this, window, cx| this.on_updates(joined, window, cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+        let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
-        let mut this = Self {
+        Self {
             client,
             data_dir,
             reach,
             server: None,
             channel: None,
-            last_channel: HashMap::new(),
+            page: None,
             member_of: HashMap::new(),
             rows: Vec::new(),
             list,
@@ -120,26 +228,121 @@ impl Earlybird {
             composer,
             name_input,
             editing: None,
-            replying: None,
+            replying: Vec::new(),
+            sight: None,
             show_members: true,
-            dark,
+            look,
+            looks,
+            always_move,
+            pointed: None,
+            writing: false,
+            at_home: false,
+            window_at: None,
+            remembering: Task::ready(()),
             call: None,
             muted: false,
             deafened: false,
+            chimes: Chimes::default(),
+            sounds: Vec::new(),
+            gallery: Gallery::default(),
+            parts: Parts::new(&cx.entity(), cx),
+            friends: friends::Page::new(window, cx),
+            making_card: None,
+            main,
+            outside: Vec::new(),
+            small_call: None,
             focus: cx.focus_handle(),
-            _subscriptions: subscriptions,
-            _listen: listen,
-        };
-        this.refresh(window, cx);
-        if this.client.node().display_name().is_none() {
-            this.name_input.update(cx, |s, cx| s.focus(window, cx));
-        } else {
-            this.focus_composer(window, cx);
+            subscriptions,
+            _listen: Task::ready(()),
+            clockwork: Task::ready(()),
+            updates: cx.new(|_| Updates::new(reach)),
+            watching: Task::ready(()),
+            looked_at_events: now_ms(),
+            arriving: BTreeSet::new(),
         }
-        this
+    }
+
+    /// Keeps the screen up to date with what the network brings.
+    fn listen(client: &Client, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        let updates = client.updates();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(first) = updates.recv().await {
+                // Take everything waiting, then redraw once.
+                let (mut joined, mut sounds, mut friends) = (Vec::new(), Vec::new(), Vec::new());
+                let (mut changed, mut files, mut put_out) = (false, false, false);
+                let mut next = Some(first);
+                while let Some(update) = next {
+                    match update {
+                        Update::Joined(server) => {
+                            joined.push(server);
+                            changed = true;
+                        }
+                        Update::Files => files = true,
+                        Update::Sound(sound) => sounds.push(sound),
+                        Update::Friend(key, news) => friends.push((key, news)),
+                        Update::VisitOver => put_out = true,
+                        Update::Changed => changed = true,
+                    }
+                    next = updates.try_recv().ok();
+                }
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        sounds.into_iter().for_each(|sound| this.hear_sound(sound, cx));
+                        if files {
+                            this.on_files(window, cx);
+                        }
+                        for (key, news) in friends {
+                            this.on_friend_news(key, news, window, cx);
+                        }
+                        if put_out {
+                            let text = "You were put out of the call, or your invitation has run out.";
+                            window.push_notification((NotificationType::Info, text), cx);
+                        }
+                        if changed {
+                            this.on_updates(joined, window, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Said at each start, until there is a backup, to anyone with something to lose.
+    fn remind_to_back_up(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.client.node();
+        if !node.my_servers().is_empty() && node.setting(BACKED_UP).is_none() {
+            let app = cx.entity();
+            let reminder = Notification::warning("Your identity only exists on this PC. Click here to back it up.")
+                .on_click(move |_, window, cx| {
+                    app.update(cx, |app, cx| settings::open(app, Some(Section::Identity), window, cx));
+                });
+            window.push_notification(reminder, cx);
+        }
+    }
+
+    /// Becomes the person in a backup. Offered only until this identity has been used.
+    pub fn restore(&mut self, code: &str, passphrase: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let result = Backup::open(code, passphrase).and_then(|backup| {
+            let client = Rc::get_mut(&mut self.client).context("Earlybird is busy, try again in a moment")?;
+            client.restore(&backup)
+        });
+        self._listen = Self::listen(&self.client, window, cx);
+        if result.is_ok() {
+            // They have the backup they just used.
+            let _ = self.client.node().set_setting(BACKED_UP, &now_ms().to_string());
+            let message =
+                "Welcome back. Your friends return as you meet. For each server, ask someone on it for a new invite.";
+            window.push_notification((NotificationType::Success, SharedString::from(message)), cx);
+        }
+        self.report(result, window, cx)
     }
 
     fn on_updates(&mut self, joined: Vec<ServerId>, window: &mut Window, cx: &mut Context<Self>) {
+        // They may have gone elsewhere while waiting to join. If so, that is where they stay.
+        let arrived = self.server.is_some_and(|server| joined.contains(&server));
         for server in joined {
             let name = {
                 let node = self.client.node();
@@ -147,61 +350,112 @@ impl Earlybird {
                 node.server(&server).map(|s| s.name.clone()).unwrap_or_default()
             };
             window.push_notification((NotificationType::Success, SharedString::from(format!("You joined {name}"))), cx);
-            self.select_server(server, window, cx);
         }
         self.refresh(window, cx);
+        if arrived && !window.has_active_dialog(cx) {
+            self.focus_composer(window, cx);
+        }
+        self.notice_room();
     }
 
     /// Brings the screen up to date with our copy.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.main.is_some() && !self.still_there() {
+            // The main window says why.
+            return window.remove_window();
+        }
         let client = self.client.clone();
         let lost: Vec<String>;
         {
             let node = client.node();
             let mine = node.my_servers();
-            lost = self.member_of.iter().filter(|(id, _)| !mine.contains(id)).map(|(_, name)| name.clone()).collect();
-            self.member_of = mine.iter().filter_map(|id| Some((*id, node.server(id)?.name.clone()))).collect();
+            let gone = self.member_of.iter().filter(|(id, _)| !mine.contains(id));
+            lost = gone
+                .map(|(id, name)| {
+                    let why = node.server(id).and_then(|state| state.reasons.get(&node.me()));
+                    let why = why.map_or(String::new(), |why| format!(": “{why}”"));
+                    format!("You are no longer a member of {name}{why}")
+                })
+                .collect();
+            let seen =
+                |(server, role): &(ServerId, EventId)| node.server(server).is_some_and(|s| s.role(role).is_some());
+            self.sight = self.sight.filter(seen).filter(|(server, _)| mine.contains(server));
+            // Losing one is said in the main window, once.
+            let watched = mine.iter().filter(|_| self.main.is_none());
+            self.member_of = watched.filter_map(|id| Some((*id, node.server(id)?.name.clone()))).collect();
             let waiting: Vec<_> =
                 node.pending_invites().iter().map(|i| i.server).filter(|s| !mine.contains(s)).collect();
-            if !self.server.is_some_and(|s| mine.contains(&s) || waiting.contains(&s)) {
+            let here =
+                self.server.is_some_and(|s| mine.contains(&s) || waiting.contains(&s) || node.talks().contains(&s));
+            if !here && !self.at_home {
                 self.server = mine.first().or_else(|| waiting.first()).copied();
                 self.channel = None;
+            } else if !here {
+                // Such as a group we have left.
+                self.server = None;
+                self.channel = None;
             }
-            // Only text channels can be on screen; voice is joined, not opened.
-            let channels: Vec<EventId> = self
-                .server
-                .and_then(|s| node.server(&s))
-                .map_or_else(Vec::new, |s| s.channels_of(ChannelKind::Text).map(|c| c.id).collect());
-            if !self.channel.is_some_and(|c| channels.contains(&c)) {
-                let remembered = self.server.and_then(|s| self.last_channel.get(&s).copied());
-                self.channel = remembered.filter(|c| channels.contains(c)).or_else(|| channels.first().copied());
-                self.editing = None;
-                self.replying = None;
-                self.rows.clear();
-                self.list.reset(0);
-                self.list.set_follow_mode(FollowMode::Tail);
+            // Voice is joined, not opened.
+            let state = self.server.filter(|id| !waiting.contains(id)).and_then(|id| node.server(&id));
+            let there = |id: &EventId| state.and_then(|s| s.channel(id)).is_some_and(|c| c.kind != ChannelKind::Voice);
+            if !self.channel.is_some_and(|c| there(&c)) {
+                let remembered = self.server.and_then(|server| last_channel(&node, &server));
+                let first = || state.and_then(|s| s.channels_of(ChannelKind::Text).find(|c| c.gathering.is_none()));
+                self.channel = remembered.filter(there).or_else(|| first().map(|c| c.id));
             }
         }
-        for name in lost {
-            let message = format!("You are no longer a member of {name}");
-            window.push_notification((NotificationType::Warning, SharedString::from(message)), cx);
+        self.turn_page(window, cx);
+        self.note_place();
+        for message in lost {
+            window.push_notification(Notification::warning(message).autohide(false), cx);
         }
         self.rebuild_rows();
-        self.mark_read(window);
+        if self.mark_read(window) {
+            // It counts them.
+            self.tell_main(cx, |_, _, cx| cx.notify());
+        }
         let name = self
             .server
             .zip(self.channel)
-            .and_then(|(s, c)| client.node().server(&s)?.channels.iter().find(|x| x.id == c).map(|x| x.name.clone()));
-        let placeholder = name.map_or_else(|| "Message".to_owned(), |n| format!("Message #{n}"));
+            .and_then(|(s, c)| client.node().server(&s)?.channel(&c).map(|c| (c.kind, c.name.clone())));
+        let talk = self.server.filter(|id| client.node().talk(id).is_some());
+        let placeholder = match (talk, name) {
+            (Some(id), _) => talks::hint(&client.node(), &id),
+            (None, Some((ChannelKind::Thread, name))) => format!("Message in {name}"),
+            (None, Some((_, name))) => format!("Message #{name}"),
+            (None, None) => "Message".to_owned(),
+        };
         self.composer.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+        let always_move = self.always_move;
+        self.tell_outside(cx, move |app, window, cx| {
+            app.always_move = always_move;
+            app.refresh(window, cx);
+        });
         cx.notify();
+    }
+
+    /// Starts afresh when another channel is open than before.
+    fn turn_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == self.channel {
+            return;
+        }
+        self.keep_half_written(cx);
+        self.page = self.channel;
+        self.editing = None;
+        self.replying.clear();
+        self.limit = PAGE;
+        self.rows.clear();
+        self.list.reset(0);
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.show_half_written(window, cx);
     }
 
     fn rebuild_rows(&mut self) {
         let rows = match self.server.zip(self.channel) {
             Some((server, channel)) => {
                 let node = self.client.node();
-                node.server(&server).map_or_else(Vec::new, |state| model::rows(state, &channel, &node.me(), self.limit))
+                let state = node.server(&server);
+                state.map_or_else(Vec::new, |state| model::rows(&node, state, self.sight, &channel, self.limit))
             }
             None => Vec::new(),
         };
@@ -212,16 +466,19 @@ impl Earlybird {
         self.rows = rows;
     }
 
-    fn mark_read(&self, window: &Window) {
-        let Some((server, channel)) = self.server.zip(self.channel) else { return };
+    /// Whether there was anything new.
+    fn mark_read(&self, window: &Window) -> bool {
+        let Some((server, channel)) = self.server.zip(self.channel) else { return false };
         if !window.is_window_active() {
-            return;
+            return false;
         }
         let node = self.client.node();
         let latest = node.server(&server).and_then(|s| s.messages(&channel).last()).map_or(0, |m| m.ts);
-        if latest > read_up_to(&node, &server, &channel) {
+        let new = latest > read_up_to(&node, &server, &channel);
+        if new {
             let _ = node.set_setting(&format!("read/{}", hex(&channel)), &latest.to_string());
         }
+        new
     }
 
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -232,36 +489,64 @@ impl Earlybird {
         }
     }
 
-    fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// True if typing goes nowhere. A pop-up may give the keyboard back to a button that has gone since, or to where it
+    /// was before there was a channel to write in.
+    fn keyless(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(focused) = window.focused(cx).filter(|_| !window.has_active_dialog(cx)) else {
+            return !window.has_active_dialog(cx);
+        };
+        !focused.is_rendered(window) || (self.channel.is_some() && focused == self.focus)
+    }
+
+    pub fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
         self.composer.update(cx, |s, cx| s.set_value(text, window, cx));
     }
 
+    /// The server whose channels are listed: the one that is open, or that the open group is shown with.
+    pub fn beside(&self) -> Option<ServerId> {
+        let node = self.client.node();
+        self.server.and_then(|id| if node.talk(&id).is_some() { talks::home_of(&node, &id) } else { Some(id) })
+    }
+
+    pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, |app, window, cx| app.go_home(window, cx)) {
+            return;
+        }
+        (self.server, self.channel, self.at_home) = (None, None, true);
+        self.refresh(window, cx);
+        self.focus_composer(window, cx);
+    }
+
     pub fn select_server(&mut self, server: ServerId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, move |app, window, cx| app.select_server(server, window, cx)) {
+            return;
+        }
+        self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
-            self.server = Some(server);
-            self.channel = None;
-            self.limit = PAGE;
-            self.set_composer("", window, cx);
+            (self.server, self.channel) = (Some(server), None);
         }
         self.refresh(window, cx);
         self.focus_composer(window, cx);
     }
 
-    pub fn select_channel(&mut self, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.channel != Some(channel) {
-            self.channel = Some(channel);
-            if let Some(server) = self.server {
-                self.last_channel.insert(server, channel);
-            }
-            self.limit = PAGE;
-            self.editing = None;
-            self.replying = None;
-            self.set_composer("", window, cx);
-            self.rows.clear();
-            self.list.reset(0);
-            self.list.set_follow_mode(FollowMode::Tail);
+    pub fn open_channel(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, move |app, window, cx| app.open_channel(server, channel, window, cx)) {
+            return;
         }
+        self.select_server(server, window, cx);
+        self.select_channel(channel, window, cx);
+    }
+
+    /// Opens a channel of the server on screen.
+    pub fn select_channel(&mut self, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.main.is_some() {
+            if let Some(server) = self.server {
+                self.open_channel(server, channel, window, cx);
+            }
+            return;
+        }
+        self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
     }
@@ -272,7 +557,8 @@ impl Earlybird {
         let next = {
             let node = self.client.node();
             let Some(state) = node.server(&server) else { return };
-            let channels: Vec<EventId> = state.channels_of(ChannelKind::Text).map(|c| c.id).collect();
+            let channels: Vec<EventId> =
+                channels::listed(&node, state, self.channel).into_iter().map(|c| c.id).collect();
             let count = channels.len() as isize;
             let at = channels.iter().position(|c| Some(*c) == self.channel).unwrap_or(0) as isize;
             (count > 0).then(|| channels[(at + by).rem_euclid(count) as usize])
@@ -289,6 +575,8 @@ impl Earlybird {
             window.push_notification((NotificationType::Error, SharedString::from(format!("{error:#}"))), cx);
         }
         self.refresh(window, cx);
+        // Whatever was done here shows there too.
+        self.tell_main(cx, |app, window, cx| app.refresh(window, cx));
         worked
     }
 
@@ -298,26 +586,51 @@ impl Earlybird {
         if text.is_empty() {
             return;
         }
-        let (editing, replying) = (self.editing, self.replying);
+        let text = emoji::encode(&text, &self.typed_emoji());
+        let (editing, replying) = (self.editing, self.replying.clone());
         let result = self.client.act(server, |node| match editing {
             Some(target) => node.edit(server, target, &text),
-            None => node.post(server, channel, &text, replying),
+            None => node.answer(server, channel, &text, &replying),
         });
         if result.is_ok() {
-            self.editing = None;
-            self.replying = None;
-            self.set_composer("", window, cx);
+            self.replying.clear();
+            if self.editing.take().is_some() {
+                self.show_half_written(window, cx);
+            } else {
+                self.set_composer("", window, cx);
+                self.keep_half_written(cx);
+            }
         }
         if self.report(result, window, cx) && editing.is_none() {
             self.list.scroll_to_end();
         }
     }
 
+    /// Sends something as a message of its own, such as a sticker, leaving what is being written.
+    pub fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((server, channel)) = self.server.zip(self.channel) else { return };
+        let replying = std::mem::take(&mut self.replying);
+        let result = self.client.act(server, |node| node.answer(server, channel, text, &replying));
+        if self.report(result, window, cx) {
+            self.list.scroll_to_end();
+        }
+        self.focus_composer(window, cx);
+    }
+
+    /// Puts something where the caret is in the message box.
+    pub fn write_in(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.composer.update(cx, |s, cx| s.insert(text, window, cx));
+        self.focus_composer(window, cx);
+    }
+
     pub fn start_edit(&mut self, id: EventId, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.server.and_then(|s| Some(self.client.node().server(&s)?.message(&id)?.text.clone()));
         if let Some(text) = text {
+            let text = emoji::decode(&text, &self.typed_emoji());
+            self.keep_half_written(cx);
             self.editing = Some(id);
-            self.replying = None;
+            self.replying.clear();
             self.set_composer(&text, window, cx);
             // A multi-line box puts the caret at the start; edit from the end instead.
             let end = Position::new(text.matches('\n').count() as u32, u32::MAX);
@@ -327,11 +640,19 @@ impl Earlybird {
         }
     }
 
+    /// Answers a message, besides any others picked before. Once more leaves it out again.
     pub fn start_reply(&mut self, id: EventId, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.take().is_some() {
-            self.set_composer("", window, cx);
+            self.show_half_written(window, cx);
         }
-        self.replying = Some(id);
+        if let Some(at) = self.replying.iter().position(|one| *one == id) {
+            self.replying.remove(at);
+        } else if self.replying.len() == MAX_REPLIES {
+            let message = format!("You can answer up to {MAX_REPLIES} messages at once.");
+            window.push_notification((NotificationType::Info, SharedString::from(message)), cx);
+        } else {
+            self.replying.push(id);
+        }
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -340,9 +661,9 @@ impl Earlybird {
     pub fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let was_editing = self.editing.take().is_some();
         if was_editing {
-            self.set_composer("", window, cx);
+            self.show_half_written(window, cx);
         }
-        let was_replying = self.replying.take().is_some();
+        let was_replying = !std::mem::take(&mut self.replying).is_empty();
         cx.notify();
         was_editing || was_replying
     }
@@ -353,7 +674,8 @@ impl Earlybird {
             return;
         }
         let mine = self.rows.iter().rev().find_map(|row| match row {
-            Row::Message(m) if m.mine => Some(m.id),
+            // A card says nothing that could be changed.
+            Row::Message(m) if m.mine && files_shared_in(&m.text).next().is_none() => Some(m.id),
             _ => None,
         });
         if let Some(id) = mine {
@@ -385,31 +707,44 @@ impl Earlybird {
         self.refresh(window, cx);
     }
 
-    pub fn save_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let result = self.client.set_display_name(name);
-        self.report(result, window, cx)
-    }
-
     pub fn save_first_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name_input.read(cx).value().to_string();
-        if self.save_name(&name, window, cx) {
+        let result = self.client.set_display_name(&name);
+        if self.report(result, window, cx) {
             window.focus(&self.focus, cx);
         }
     }
 
-    pub fn create_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let result = self.client.create_server(name);
-        match result {
-            Ok(server) => {
-                self.select_server(server, window, cx);
-                true
-            }
-            Err(error) => self.report(Err(error), window, cx),
-        }
+    /// Saves our name and pictures. For each picture: `None` leaves it, `Some(None)` takes it away.
+    pub fn save_profile(
+        &mut self,
+        name: &str,
+        photo: Option<Option<&[u8]>>,
+        banner: Option<Option<&[u8]>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let result = self.change_profile(name, photo, banner);
+        self.report(result, window, cx)
     }
 
-    pub fn join(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let result = self.client.join(code);
+    fn change_profile(&self, name: &str, photo: Option<Option<&[u8]>>, banner: Option<Option<&[u8]>>) -> Result<()> {
+        // First, as it is the one part that may be refused.
+        if self.client.node().display_name().as_deref() != Some(name.trim()) {
+            self.client.set_display_name(name)?;
+        }
+        let before = self.client.node().my_pictures();
+        let mut pictures = before;
+        for (change, place) in [(photo, &mut pictures.photo), (banner, &mut pictures.banner)] {
+            if let Some(data) = change {
+                *place = data.map(|data| self.client.node().add_picture(data)).transpose()?;
+            }
+        }
+        if pictures != before { self.client.set_my_pictures(pictures) } else { Ok(()) }
+    }
+
+    pub fn create_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let result = self.client.create_server(name);
         match result {
             Ok(server) => {
                 self.select_server(server, window, cx);
@@ -424,32 +759,17 @@ impl Earlybird {
         self.report(result, window, cx);
     }
 
-    pub fn create_channel(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(server) = self.server else { return false };
-        let name = name.trim().to_lowercase().replace(' ', "-");
-        let mut made = None;
-        let result = self.client.act(server, |node| {
-            let event = node.create_channel(server, &name)?;
-            made = Some(event.id());
-            Ok(event)
-        });
-        let worked = self.report(result, window, cx);
-        if let Some(channel) = made {
-            self.select_channel(channel, window, cx);
-        }
-        worked
-    }
-
     pub fn remove_member(
         &mut self,
         server: ServerId,
         member: Key,
         ban: bool,
+        why: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let result = self.client.act(server, |node| node.remove_member(server, member, ban));
-        self.report(result, window, cx);
+    ) -> bool {
+        let result = self.client.act(server, |node| node.remove_member(server, member, ban, why));
+        self.report(result, window, cx)
     }
 
     pub fn unban(&mut self, server: ServerId, member: Key, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,6 +789,40 @@ impl Earlybird {
         self.report(result, window, cx);
     }
 
+    pub fn set_owner(
+        &mut self,
+        server: ServerId,
+        member: Key,
+        owner: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.client.act(server, |node| node.set_owner(server, member, owner));
+        self.report(result, window, cx);
+    }
+
+    /// Whether a thread can start from what is on screen.
+    pub fn threads_here(&self) -> bool {
+        let node = self.client.node();
+        let place = self.server.filter(|id| node.talk(id).is_none()).and_then(|id| node.server(&id));
+        place.zip(self.channel).and_then(|(s, id)| s.channel(&id)).is_some_and(|c| c.kind == ChannelKind::Text)
+    }
+
+    /// Draws again if something on screen may have changed by itself: a role that ran out, or a channel that opened.
+    pub fn notice_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let timed = {
+            let node = self.client.node();
+            let mine = node.my_servers();
+            mine.iter().filter_map(|id| node.server(id)).any(|state| {
+                state.channels.iter().any(|c| c.gathering.is_some())
+                    || state.roles.iter().any(|role| role.given.values().any(Option::is_some))
+            })
+        };
+        if timed {
+            self.refresh(window, cx);
+        }
+    }
+
     pub fn leave(&mut self, server: ServerId, window: &mut Window, cx: &mut Context<Self>) {
         // Leaving on purpose needs no warning.
         self.member_of.remove(&server);
@@ -476,10 +830,9 @@ impl Earlybird {
         self.report(result, window, cx);
     }
 
-    pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = !self.dark;
-        theme::apply(self.dark, cx);
-        let result = self.client.node().set_setting("theme", if self.dark { "dark" } else { "light" });
+    pub fn set_always_move(&mut self, always: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.always_move = always;
+        let result = self.client.node().set_setting(ALWAYS_MOVE, if always { "on" } else { "off" });
         self.report(result, window, cx);
     }
 
@@ -490,42 +843,74 @@ impl Earlybird {
 }
 
 impl Render for Earlybird {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette(cx);
+        self.gallery.scale = window.scale_factor();
+        if let Some(server) = self.server.filter(|_| self.main.is_some()) {
+            return div()
+                .key_context("Earlybird")
+                .track_focus(&self.focus)
+                .on_any_mouse_down(|_, window, _| window.prevent_default())
+                .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
+                .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
+                    this.tell_main(cx, |app, _, cx| app.toggle_mute(cx));
+                }))
+                .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
+                    this.tell_main(cx, |app, _, cx| app.toggle_deafen(cx));
+                }))
+                .size_full()
+                .bg(p.rail)
+                .text_color(p.text)
+                .text_size(px(14.))
+                .child(self.alone(server, cx));
+        }
         let named = self.client.node().display_name().is_some();
+        if named && self.keyless(window, cx) {
+            // Unless it only has yet to be drawn.
+            cx.on_next_frame(window, |this, window, cx| {
+                if this.keyless(window, cx) {
+                    this.focus_composer(window, cx);
+                }
+            });
+        }
         let body = if named {
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(sidebar::rail(self, cx))
-                .when_some(self.server, |this, server| this.child(sidebar::channels(self, server, cx)))
-                .child(chat::view(self, cx))
-                .when_some(self.server.filter(|_| self.show_members), |this, server| {
-                    this.child(members::panel(self, server, cx))
-                })
-                .into_any_element()
+            let body = div().flex().flex_1().min_h_0().child(self.parts.rail());
+            match self.server {
+                Some(server) => body
+                    .child(self.parts.left())
+                    .child(chat::view(self, server, cx))
+                    .when(self.show_members, |this| this.child(self.parts.members())),
+                None => body.child(self.parts.left()).child(friends::view(self, cx)),
+            }
+            .into_any_element()
         } else {
-            dialogs::welcome(self, cx)
+            home::welcome(self, cx)
         };
-        div()
+        let page = div()
             .key_context("Earlybird")
             .track_focus(&self.focus)
+            // A click on nothing in particular leaves the keyboard where it is: mostly in the message box.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| dialogs::quick_switch(this, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| dialogs::settings(this, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| settings::open(this, None, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| this.step_channel(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))
+            .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
             .size_full()
             .flex()
             .flex_col()
-            .bg(p.bg)
+            .bg(p.rail)
             .text_color(p.text)
             .text_size(px(14.))
             .child(sidebar::top_bar(self, cx))
             .child(body)
+            .child(crate::files::notice_files_held());
+        #[cfg(feature = "driver")]
+        let page = page.on_key_down(crate::files::stand_in_for_a_hand);
+        page
     }
 }

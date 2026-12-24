@@ -4,27 +4,33 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, MSG, PostMessageW,
     PostThreadMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WM_CLOSE, WM_QUIT, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_POPUP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::decoder::Decoder;
 use crate::encoder::{Encoder, EncoderSettings, nal_types};
 use crate::mf::Media;
 use crate::pattern::{BARS, Pattern};
+use crate::share::With;
 use crate::sound::{Sound, Tap};
-use crate::{Share, ShareSettings, Source, VideoFrame, Viewer, sources};
+use crate::{Eased, Preview, Quality, Share, ShareSettings, Source, VideoFrame, Viewer, glimpses, sources};
 
 mod load;
+mod quality;
 
 fn whole(width: u32, height: u32) -> RECT {
     RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }
@@ -113,9 +119,10 @@ fn receive(frames: &async_channel::Receiver<Arc<VideoFrame>>, time: Duration) ->
 #[test]
 fn a_shared_test_pattern_arrives_at_sixty_frames_a_second() {
     let (sender, frames) = async_channel::bounded(64);
-    let share = Share::start(Source::Pattern, ShareSettings { fps: 60, bitrate: 6_000_000 }, sender, None).unwrap();
+    let share =
+        Share::start(Source::Pattern, ShareSettings { fps: 60, quality: Quality::P1080 }, sender, None).unwrap();
     let first = receive(&frames, Duration::from_millis(1500));
-    share.request_key_frame();
+    share.control().request_key_frame();
     let later = receive(&frames, Duration::from_millis(700));
     let stats = share.stats();
     println!("{stats:?}; {} then {} frames", first.len(), later.len());
@@ -131,7 +138,7 @@ fn a_shared_test_pattern_arrives_at_sixty_frames_a_second() {
     check_colours(&gpu, &[first, later].concat(), (1280, 720));
 }
 
-/// A plain window of one colour, made only for the capture test, so nothing of the user's is captured.
+/// A plain window of one colour, made only for the capture tests, so nothing of the user's is captured.
 struct TestWindow {
     handle: isize,
     thread_id: u32,
@@ -141,27 +148,35 @@ struct TestWindow {
 impl TestWindow {
     /// `colour` is 0x00BBGGRR.
     fn open(colour: u32) -> Self {
+        Self::open_at(colour, RECT { left: 40, top: 40, right: 680, bottom: 400 }, false)
+    }
+
+    /// In `place`, which is in real pixels, and in front of every other window if `on_top`.
+    fn open_at(colour: u32, place: RECT, on_top: bool) -> Self {
         unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             unsafe { DefWindowProcW(window, message, w, l) }
         }
         let (send, receive) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            // A class has one colour.
+            let name = HSTRING::from(format!("EarlybirdCaptureTest{colour:x}"));
             let class = WNDCLASSW {
                 lpfnWndProc: Some(handle),
-                lpszClassName: w!("EarlybirdCaptureTest"),
+                lpszClassName: PCWSTR(name.as_ptr()),
                 hbrBackground: CreateSolidBrush(COLORREF(colour)),
                 ..Default::default()
             };
             RegisterClassW(&class);
             let window = CreateWindowExW(
-                WS_EX_NOACTIVATE,
+                if on_top { WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST } else { WS_EX_NOACTIVATE },
                 class.lpszClassName,
                 w!("Earlybird capture test"),
                 WS_POPUP,
-                40,
-                40,
-                640,
-                360,
+                place.left,
+                place.top,
+                place.right - place.left,
+                place.bottom - place.top,
                 None,
                 None,
                 None,
@@ -198,7 +213,7 @@ fn a_window_is_captured() {
     let window = TestWindow::open(0x0000_80ff);
     let source = Source::Window { handle: window.handle, title: "test".into(), minimized: false };
     let (sender, frames) = async_channel::bounded(64);
-    let share = Share::start(source, ShareSettings { fps: 60, bitrate: 6_000_000 }, sender, None).unwrap();
+    let share = Share::start(source, ShareSettings { fps: 60, quality: Quality::P1080 }, sender, None).unwrap();
     // A still window sends one picture straight away and then one a second.
     let received = receive(&frames, Duration::from_millis(2500));
     println!("{:?}; {} frames", share.stats(), received.len());
@@ -220,12 +235,129 @@ fn a_window_is_captured() {
 }
 
 #[test]
+fn the_test_pattern_can_be_previewed() {
+    let (sender, pictures) = async_channel::bounded(1);
+    let preview = Preview::start(Source::Pattern, (640, 400), 15, sender).unwrap();
+    pictures.recv_blocking().unwrap().unwrap();
+    let started = Instant::now();
+    let mut count = 0;
+    while started.elapsed() < Duration::from_secs(1) {
+        let picture = pictures.recv_blocking().unwrap().unwrap();
+        count += 1;
+        // As large as fits, in its own shape.
+        assert_eq!((picture.width, picture.height, picture.pixels.len()), (640, 360, 640 * 360 * 4));
+        for (bar, colour) in BARS.iter().enumerate() {
+            assert_pixel(&picture.pixels, 640, (bar as u32 * 80 + 40, 270), *colour);
+        }
+    }
+    assert!((10..=18).contains(&count), "{count} pictures in a second");
+    // Dropping it ends the thread, which closes the channel.
+    drop(preview);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !pictures.is_closed() {
+        while pictures.try_recv().is_ok() {}
+        assert!(Instant::now() < deadline, "still going");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let (sender, found) = async_channel::unbounded();
+    glimpses(vec![Source::Pattern, Source::Pattern], (192, 108), sender).unwrap();
+    for place in 0..2 {
+        let (at, picture) = found.recv_blocking().unwrap();
+        assert_eq!((at, picture.width, picture.height), (place, 192, 108));
+        assert_pixel(&picture.pixels, 192, (12 + 3 * 24, 80), BARS[3]);
+    }
+    assert!(found.recv_blocking().is_err());
+}
+
+#[test]
+#[ignore = "opens a window on the desktop and captures it"]
+fn a_window_can_be_previewed() {
+    // Orange: blue 0, green 128, red 255.
+    let window = TestWindow::open(0x0000_80ff);
+    let source = Source::Window { handle: window.handle, title: "test".into(), minimized: false };
+    let (sender, pictures) = async_channel::bounded(1);
+    let _preview = Preview::start(source.clone(), (320, 320), 15, sender).unwrap();
+    let picture = pictures.recv_blocking().unwrap().unwrap();
+    assert_eq!((picture.width, picture.height), (320, 180));
+    assert_pixel(&picture.pixels, 320, (160, 90), [0, 128, 255]);
+    let (sender, found) = async_channel::unbounded();
+    let started = Instant::now();
+    glimpses(vec![source], (192, 108), sender).unwrap();
+    let (_, picture) = found.recv_blocking().unwrap();
+    println!("a glimpse took {:?}", started.elapsed());
+    assert_pixel(&picture.pixels, picture.width, (picture.width / 2, picture.height / 2), [0, 128, 255]);
+    drop(window);
+    let end = std::iter::from_fn(|| pictures.recv_blocking().ok()).last().unwrap();
+    assert!(end.is_err_and(|error| error.to_string().contains("closed")));
+}
+
+/// The colours in `area` of the desktop, as 0x00RRGGBB. Only for places the test has covered with its own windows.
+fn colours_on_screen(area: RECT) -> Vec<u32> {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let mut pixels = vec![0u32; (width * height) as usize];
+    let mut format = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let before = SelectObject(memory, bitmap.into());
+        BitBlt(memory, 0, 0, width, height, Some(screen), area.left, area.top, SRCCOPY).unwrap();
+        SelectObject(memory, before);
+        let into = Some(pixels.as_mut_ptr().cast());
+        assert_eq!(GetDIBits(memory, bitmap, 0, height as u32, into, &mut format, DIB_RGB_COLORS), height);
+        let _ = (DeleteObject(bitmap.into()), DeleteDC(memory), ReleaseDC(None, screen));
+    }
+    pixels.into_iter().map(|pixel| pixel & 0x00ff_ffff).collect()
+}
+
+/// Windows can draw a yellow border around what is captured. It shows on the desktop, not in the pictures.
+#[test]
+#[ignore = "opens two windows on the desktop, captures one of them, and looks at the screen where they are"]
+fn no_border_is_drawn_around_what_is_shared() {
+    let (blue, green) = (0x0020_40a0, 0x0030_9050);
+    // The colours are the other way round when making a window.
+    let turned = |colour: u32| colour.swap_bytes() >> 8;
+    let around = RECT { left: 40, top: 40, right: 680, bottom: 400 };
+    let _backdrop = TestWindow::open_at(turned(blue), around, true);
+    let window = TestWindow::open_at(turned(green), RECT { left: 140, top: 120, right: 580, bottom: 320 }, true);
+    std::thread::sleep(Duration::from_millis(400));
+    // Away from the edges, where the desktop may shine through or cast a shadow.
+    let area = RECT { left: 100, top: 90, right: 620, bottom: 350 };
+    let strange = || colours_on_screen(area).into_iter().filter(|colour| ![blue, green].contains(colour)).count();
+    assert_eq!(strange(), 0, "something else is in front of the test's windows");
+
+    let source = Source::Window { handle: window.handle, title: "test".into(), minimized: false };
+    let (sender, frames) = async_channel::bounded(64);
+    let share = Share::start(source, ShareSettings { fps: 60, quality: Quality::P1080 }, sender, None).unwrap();
+    let mut most = 0;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(75));
+        most = most.max(strange());
+    }
+    assert!(share.problem().is_none() && !frames.is_empty(), "nothing was captured");
+    assert_eq!(most, 0, "a border was drawn, {most} pixels of it");
+}
+
+#[test]
 #[ignore = "opens windows on the desktop and captures one of them"]
 fn the_viewer_window_shows_the_stream() {
-    let settings = ShareSettings { fps: 60, bitrate: 6_000_000 };
+    let settings = ShareSettings { fps: 60, quality: Quality::P1080 };
     let (sender, frames) = async_channel::bounded(64);
     let pattern = Share::start(Source::Pattern, settings, sender, None).unwrap();
-    let viewer = Viewer::open("Test stream".into(), frames, false).unwrap();
+    let viewer = Viewer::open("Test stream".into(), frames, false, || ()).unwrap();
     std::thread::sleep(Duration::from_millis(2300));
     let stats = viewer.stats();
     println!("{stats:?}");
@@ -439,4 +571,127 @@ fn this_programs_sound_is_captured() {
     // A 0.2 tone has a loudness of 0.14; the virtual speaker's volume may change it.
     assert!(loudness > 0.01, "nothing was heard: {loudness}");
     drop(playing);
+}
+
+/// A screen where a lot changes: the test pattern, with static over its lowest quarter.
+struct Busy {
+    pattern: Pattern,
+    screen: ID3D11Texture2D,
+    /// The NV12 picture, ready to be encoded.
+    picture: ID3D11Texture2D,
+    converter: Converter,
+    noise: u64,
+    count: u64,
+}
+
+impl Busy {
+    fn new(gpu: &Gpu, (width, height): (u32, u32)) -> Self {
+        let size = (width, height);
+        Self {
+            pattern: Pattern::new(width, height),
+            screen: gpu.texture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap(),
+            picture: gpu.texture(width, height, DXGI_FORMAT_NV12).unwrap(),
+            converter: Converter::new(gpu, size, Colour::Rgb, size, Colour::Video).unwrap(),
+            noise: 0x2545_f491_4f6c_dd1d,
+            count: 0,
+        }
+    }
+
+    fn draw(&mut self, gpu: &Gpu) {
+        self.pattern.draw(self.count);
+        self.count += 1;
+        let (width, height) = (self.pattern.width, self.pattern.height);
+        for pixel in self.pattern.pixels[(width * height * 3) as usize..].as_chunks_mut::<4>().0 {
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 7;
+            self.noise ^= self.noise << 17;
+            *pixel = (self.noise as u32 & 0x3f3f_3f3f | 0xff00_0000).to_le_bytes();
+        }
+        let pixels = self.pattern.pixels.as_ptr().cast();
+        unsafe { gpu.context.UpdateSubresource(&self.screen, 0, None, pixels, width * 4, 0) };
+        self.converter.draw(gpu, &self.screen, 0, whole(width, height), &self.picture).unwrap();
+    }
+}
+
+/// Without a graphics card that can, the processor has to make the pictures in the time there is.
+#[test]
+fn the_processor_makes_full_hd_pictures_in_time() {
+    let _media = Media::start().unwrap();
+    let gpu = Gpu::new().unwrap();
+    let (width, height, fps) = (1920, 1080, 60);
+    let bitrate = Quality::P1080.bitrate(fps);
+    let mut encoder = Encoder::software(EncoderSettings { width, height, fps, bitrate }).unwrap();
+    let mut busy = Busy::new(&gpu, (width, height));
+    let (mut spent, mut bytes) = (Duration::ZERO, 0);
+    const COUNT: u32 = 60;
+    for index in 0..COUNT {
+        busy.draw(&gpu);
+        let started = Instant::now();
+        let frames = encoder.encode(&gpu, &busy.picture, u64::from(index) * 1_000_000 / 60, false).unwrap();
+        spent += started.elapsed();
+        bytes += frames.iter().map(|frame| frame.data.len()).sum::<usize>();
+    }
+    let each = spent.as_secs_f64() * 1000.0 / f64::from(COUNT);
+    println!("{each:.1} ms a picture, {:.1} Mbit/s", bytes as f64 * 8.0 / 1e6);
+    // Slow computers send less instead, so this only catches the encoder being left at its slowest.
+    assert!(each < 35.0, "{each} ms a picture");
+}
+
+/// The bits a second, for each of three stretches with a different wish.
+fn rates(gpu: &Gpu, mut encoder: Encoder, wishes: [u32; 3], fps: u32) -> [f64; 3] {
+    let mut busy = Busy::new(gpu, (1280, 720));
+    let mut index = 0;
+    wishes.map(|wish| {
+        encoder.set_bitrate(wish);
+        let mut bytes = 0;
+        // The first second is for getting there.
+        for n in 0..fps * 4 {
+            busy.draw(gpu);
+            let mut frames = encoder.encode(gpu, &busy.picture, index * 1_000_000 / u64::from(fps), false).unwrap();
+            frames.extend(encoder.collect().unwrap());
+            index += 1;
+            if n >= fps {
+                bytes += frames.iter().map(|frame| frame.data.len()).sum::<usize>();
+            }
+        }
+        bytes as f64 * 8.0 / 3.0
+    })
+}
+
+#[test]
+fn encoders_change_their_bitrate_at_once() {
+    let _media = Media::start().unwrap();
+    let gpu = Gpu::new().unwrap();
+    let settings = EncoderSettings { width: 1280, height: 720, fps: 60, bitrate: 6_000_000 };
+    let wishes = [6_000_000, 2_000_000, 6_000_000];
+    for encoder in [Encoder::new(&gpu, settings).unwrap(), Encoder::software(settings).unwrap()] {
+        let name = encoder.name.clone();
+        let got = rates(&gpu, encoder, wishes, settings.fps);
+        println!("{name}: asked for {wishes:?}, got {:?}", got.map(|rate| rate as u32));
+        assert!(got[1] < got[0] * 0.6 && got[1] < got[2] * 0.6, "{name}: {got:?}");
+        assert!(got[1] < 3_500_000.0, "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn a_share_slows_down_for_a_slow_connection_and_says_so() {
+    for with in [With::Best, With::Processor] {
+        let (sender, frames) = async_channel::unbounded();
+        let settings = ShareSettings { fps: 60, quality: Quality::P720 };
+        let share = Share::start_with(with, Source::Pattern, settings, sender, None).unwrap();
+        receive(&frames, Duration::from_millis(2200));
+        let before = share.stats();
+        assert!(before.fps >= 50 && before.eased.is_none(), "{before:?}");
+        assert!(with == With::Best || !before.hardware, "{before:?}");
+        share.control().set_bitrate(1_250_000);
+        receive(&frames, Duration::from_millis(2300));
+        let slow = share.stats();
+        assert!((25..=35).contains(&slow.fps) && slow.eased == Some(Eased::Connection), "{slow:?}");
+        assert!(slow.bitrate < 2_000_000, "{slow:?}");
+        share.control().set_bitrate(u32::MAX);
+        receive(&frames, Duration::from_millis(2300));
+        let after = share.stats();
+        assert!(after.fps >= 50 && after.eased.is_none(), "{after:?}");
+        assert_eq!(share.problem(), None);
+    }
 }

@@ -8,7 +8,7 @@ const MAX_TARGET: usize = 8;
 /// How far past the target we may fall behind the newest packet.
 const MAX_LAG: u32 = 10;
 /// Frames filled in before deciding the person stopped talking.
-const MAX_CONCEALED: u32 = 3;
+pub(crate) const MAX_CONCEALED: u32 = 3;
 /// Frames played on time before daring to shorten the wait again.
 const CALM: u32 = 500;
 /// A number this far from the expected one means they started over.

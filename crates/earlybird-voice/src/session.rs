@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use crate::devices::{Capture, Playback};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
-use crate::{Engine, PeerId, SAMPLE_RATE};
+use crate::{Engine, PeerId, SAMPLE_RATE, Spoken, Volumes, priority};
 
 /// 10 ms at 48 kHz.
 const BLOCK: usize = 480;
@@ -22,6 +22,8 @@ const MIN_BUFFER: usize = 4 * BLOCK;
 const MAX_BUFFER: usize = 12 * BLOCK;
 /// Capture and device delays on top of that, for the echo canceller's first guess.
 const OTHER_DELAY_MS: usize = 20;
+/// A chime that could not be played by now, for want of speakers, is old news.
+const CHIME_KEEPS: Duration = Duration::from_secs(1);
 
 /// Where sound comes from and goes to.
 pub enum Audio {
@@ -45,10 +47,18 @@ pub struct Status {
 struct Control {
     muted: AtomicBool,
     deafened: AtomicBool,
+    /// Someone's connection needs less than our full voice.
+    light: AtomicBool,
     stop: AtomicBool,
     status: Mutex<Status>,
+    /// Volumes the engine has yet to hear of.
+    volumes: Mutex<Option<Volumes>>,
     /// The sound of our shared screen (48 kHz stereo, left and right in turn), while we share with sound.
     sharing: Mutex<Option<Receiver<Vec<f32>>>>,
+    /// Chimes to play, and when each was asked for.
+    chimes: Mutex<Vec<(Instant, Vec<f32>)>>,
+    /// The same for soundboard sounds.
+    board: Mutex<Vec<(Instant, Vec<f32>)>>,
 }
 
 /// Where the sound that goes with screen sharing comes from and goes to.
@@ -63,6 +73,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 20 ms of our voice to send: its number, the packet, and a smaller one for weak connections while anyone has one.
+pub type Said = (u32, Vec<u8>, Option<Vec<u8>>);
+
 /// A call's audio. Everything stops when this is dropped.
 pub struct Session {
     control: Arc<Control>,
@@ -76,7 +89,7 @@ impl Session {
         muted: bool,
         deafened: bool,
         incoming: Receiver<(PeerId, u32, Vec<u8>)>,
-        outgoing: Sender<(u32, Vec<u8>)>,
+        outgoing: Sender<Said>,
         screen: ScreenLinks,
     ) -> Result<Self> {
         let control = Arc::new(Control::default());
@@ -90,6 +103,7 @@ impl Session {
             move || match Engine::new(SAMPLE_RATE) {
                 Ok(engine) => {
                     let _ = ready.send(Ok(()));
+                    priority::ahead_of_the_rest();
                     run(engine, audio, &control, &incoming, &outgoing, &screen);
                 }
                 Err(error) => {
@@ -109,8 +123,32 @@ impl Session {
         self.control.deafened.store(deafened, Ordering::Relaxed);
     }
 
+    /// Whether to make a lighter version of our voice too, for those whose connection is weak.
+    pub fn set_light(&self, wanted: bool) {
+        self.control.light.store(wanted, Ordering::Relaxed);
+    }
+
+    /// How loud each person should be here.
+    pub fn set_volumes(&self, volumes: Volumes) {
+        *lock(&self.control.volumes) = Some(volumes);
+    }
+
     pub fn status(&self) -> Status {
         lock(&self.control.status).clone()
+    }
+
+    /// Plays a chime (48 kHz stereo) along with the call, for us alone.
+    pub fn chime(&self, sound: Vec<f32>) {
+        let mut chimes = lock(&self.control.chimes);
+        chimes.retain(|(asked, _)| asked.elapsed() < CHIME_KEEPS);
+        chimes.push((Instant::now(), sound));
+    }
+
+    /// Plays a soundboard sound (48 kHz stereo) along with the call.
+    pub fn play_board(&self, sound: Vec<f32>) {
+        let mut board = lock(&self.control.board);
+        board.retain(|(asked, _)| asked.elapsed() < CHIME_KEEPS);
+        board.push((Instant::now(), sound));
     }
 
     /// Sends the sound of our shared screen (48 kHz stereo) alongside, until given `None`.
@@ -143,7 +181,7 @@ fn run(
     audio: Audio,
     control: &Control,
     incoming: &Receiver<(PeerId, u32, Vec<u8>)>,
-    outgoing: &Sender<(u32, Vec<u8>)>,
+    outgoing: &Sender<Said>,
     screen: &ScreenLinks,
 ) {
     let mut io: Box<dyn Io> = match audio {
@@ -151,6 +189,7 @@ fn run(
         Audio::Test => Box::new(Test { started: Instant::now(), captured: 0, played: 0 }),
     };
     let mut samples = Vec::new();
+    let mut spoken = Vec::new();
     let mut packets = Vec::new();
     let mut block = [0.0; BLOCK * 2];
     let mut problem = None;
@@ -160,16 +199,22 @@ fn run(
         engine.set_deafened(deafened);
         // Someone who cannot hear the others should not be heard either.
         engine.set_muted(deafened || control.muted.load(Ordering::Relaxed));
+        if let Some(volumes) = lock(&control.volumes).take() {
+            engine.set_volumes(volumes);
+        }
+        if let Err(error) = engine.set_light(control.light.load(Ordering::Relaxed)) {
+            problem = Some(format!("{error:#}"));
+        }
         while let Ok((from, number, packet)) = incoming.try_recv() {
             engine.receive(from, number, packet);
         }
         samples.clear();
         io.capture(&mut engine, &mut samples);
-        if let Err(error) = engine.capture(&samples, &mut packets) {
+        if let Err(error) = engine.capture(&samples, &mut spoken) {
             problem = Some(format!("{error:#}"));
         }
-        for packet in packets.drain(..) {
-            let _ = outgoing.try_send(packet);
+        for Spoken { number, packet, light } in spoken.drain(..) {
+            let _ = outgoing.try_send((number, packet, light));
         }
         while let Ok((number, packet)) = screen.heard.try_recv() {
             engine.receive_screen_sound(number, packet);
@@ -186,6 +231,18 @@ fn run(
             }
         }
         let mut wanted = io.wanted(&mut engine);
+        if wanted > 0 {
+            for (asked, sound) in std::mem::take(&mut *lock(&control.chimes)) {
+                if asked.elapsed() < CHIME_KEEPS {
+                    engine.play(&sound);
+                }
+            }
+            for (asked, sound) in std::mem::take(&mut *lock(&control.board)) {
+                if asked.elapsed() < CHIME_KEEPS {
+                    engine.play_board(&sound);
+                }
+            }
+        }
         while wanted > 0 {
             if let Err(error) = engine.render(&mut block) {
                 problem = Some(format!("{error:#}"));
@@ -344,11 +401,11 @@ mod tests {
             let until = Instant::now() + Duration::from_millis(for_ms);
             let mut from_ada_count = 0;
             while Instant::now() < until {
-                while let Ok((number, packet)) = from_ada.try_recv() {
+                while let Ok((number, packet, _)) = from_ada.try_recv() {
                     from_ada_count += 1;
                     to_bo.try_send((ADA, number, packet)).unwrap();
                 }
-                while let Ok((number, packet)) = from_bo.try_recv() {
+                while let Ok((number, packet, _)) = from_bo.try_recv() {
                     to_ada.try_send((BO, number, packet)).unwrap();
                 }
                 std::thread::sleep(Duration::from_millis(5));

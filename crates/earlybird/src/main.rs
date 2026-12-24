@@ -1,18 +1,48 @@
-// No console window behind the app in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No console window behind the app, in any build. What it writes can still be sent to a file.
+#![windows_subsystem = "windows"]
 
+mod about;
 mod app;
+mod automod;
+mod card;
+mod channels;
 mod chat;
+mod chimes;
+mod codes;
 mod dialogs;
+mod emoji;
+mod events;
+mod extras;
+mod files;
 mod format;
+mod friends;
+mod gallery;
+mod golive;
+mod home;
+mod install;
+mod looks;
 mod members;
+mod memory;
 mod model;
+mod part;
+mod pictures;
+mod popout;
+mod profile;
+mod roles;
 mod screen;
+mod settings;
 mod sidebar;
+mod sounds;
+mod status;
+mod talks;
 mod theme;
+mod update;
 mod voice;
+mod volume;
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use earlybird_net::{Client, Reach};
 use gpui_kit::component::TitleBar;
@@ -22,7 +52,17 @@ use gpui_kit::*;
 
 actions!(
     earlybird,
-    [QuickSwitch, NextChannel, PreviousChannel, ToggleMembers, OpenSettings, ToggleMute, ToggleDeafen, ToggleShare]
+    [
+        QuickSwitch,
+        NextChannel,
+        PreviousChannel,
+        ToggleMembers,
+        OpenSettings,
+        ToggleMute,
+        ToggleDeafen,
+        ToggleShare,
+        PopOut
+    ]
 );
 
 /// Where this copy keeps its identity and messages.
@@ -48,12 +88,19 @@ impl Render for StartError {
             .gap_2()
             .p_6()
             .child(Label::new("Earlybird could not start"))
-            .child(Label::new(self.0.clone()))
+            .child(div().max_w(px(560.)).text_center().child(self.0.clone()))
     }
 }
 
 fn main() {
     let dir = data_dir();
+    let asked = |what: &str| std::env::args().nth(1).is_some_and(|word| word == what);
+    if asked(install::REMOVE) {
+        return install::remove_for_good(&dir);
+    }
+    if asked(install::TAKE_OVER) {
+        install::take_over(&dir);
+    }
     let reach = match std::env::var_os("EARLYBIRD_LOCAL_ONLY") {
         Some(_) => Reach::ThisComputer,
         None => Reach::Internet,
@@ -61,7 +108,8 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        theme::apply(true, cx);
+        theme::apply(&theme::ready_made()[0], cx);
+        cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
             KeyBinding::new("alt-down", NextChannel, None),
@@ -71,21 +119,29 @@ fn main() {
             KeyBinding::new("ctrl-shift-m", ToggleMute, None),
             KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
             KeyBinding::new("ctrl-shift-s", ToggleShare, None),
+            KeyBinding::new("ctrl-shift-o", PopOut, None),
         ]);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+        // The other windows only show what the main one has.
+        let main_window = Rc::new(Cell::new(None));
+        let closing = main_window.clone();
+        cx.on_window_closed(move |cx, window| {
+            if closing.get() == Some(window) || cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
+        let (display_id, window_bounds) =
+            memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
-            window_min_size: Some(size(px(900.), px(560.))),
+            display_id,
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(memory::SMALLEST),
             titlebar: Some(TitlebarOptions { title: Some("Earlybird".into()), ..TitleBar::title_bar_options() }),
             ..TitleBar::window_options()
         };
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
+                main_window.set(Some(window.window_handle().window_id()));
                 cx.new(|cx| app::Earlybird::new(client, dir, reach, window, cx))
             })
             .detach_and_log_err(cx),

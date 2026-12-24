@@ -186,6 +186,35 @@ impl Playback {
     }
 }
 
+/// Joins up sound that runs out and starts again, where a sudden stop would click.
+#[derive(Default)]
+struct Join {
+    /// What was last played (left and right).
+    last: [f32; 2],
+    /// What it is still fading out from.
+    tail: [f32; 2],
+    /// How far up the sound is, from 0 to 1.
+    volume: f32,
+}
+
+impl Join {
+    fn next(&mut self, sound: Option<[f32; 2]>) -> [f32; 2] {
+        if sound.is_some() {
+            // Fully up in 5 ms.
+            self.volume = (self.volume + 1.0 / 240.0).min(1.0);
+        } else if self.volume > 0.0 {
+            (self.tail, self.volume) = (self.last, 0.0);
+        }
+        let sound = sound.unwrap_or_default();
+        for side in 0..2 {
+            // Down by half every 1.4 ms.
+            self.tail[side] *= 0.99;
+            self.last[side] = sound[side] * self.volume + self.tail[side];
+        }
+        self.last
+    }
+}
+
 fn output<T: SizedSample + FromSample<f32>>(
     device: &Device,
     config: StreamConfig,
@@ -196,18 +225,19 @@ fn output<T: SizedSample + FromSample<f32>>(
     let channels = usize::from(config.channels).max(1);
     let (queue, starved) = (queue.clone(), starved.clone());
     let mut begun = false;
+    let mut join = Join::default();
     device
         .build_output_stream::<T, _, _>(
             config,
             move |data: &mut [T], _| {
                 let mut queue = lock(&queue);
                 for frame in data.chunks_mut(channels) {
-                    let pair = queue.pop_front().zip(queue.pop_front());
+                    let pair = queue.pop_front().zip(queue.pop_front()).map(<[f32; 2]>::from);
                     begun |= pair.is_some();
                     if begun && pair.is_none() {
                         starved.store(true, Ordering::Relaxed);
                     }
-                    let (left, right) = pair.unwrap_or_default();
+                    let [left, right] = join.next(pair);
                     if channels == 1 {
                         frame[0] = T::from_sample((left + right) / 2.0);
                         continue;
@@ -235,6 +265,23 @@ mod tests {
 
     use super::*;
     use crate::{Audio, Engine, ScreenLinks, Session};
+
+    #[test]
+    fn running_out_of_sound_does_not_click() {
+        let mut join = Join::default();
+        let (mut last, mut most) = (0.0f32, 0.0f32);
+        for n in 0..9_600 {
+            let sample = (n as f32 * 200.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin() * 0.5;
+            // Runs out at the top of a wave, comes back, and runs out again before it is fully up.
+            let gone = (3_060..4_000).contains(&n) || (4_100..4_200).contains(&n);
+            let [left, right] = join.next((!gone).then_some([sample, -sample]));
+            assert_eq!(left, -right);
+            most = most.max((left - last).abs());
+            last = left;
+        }
+        // The wave itself moves by up to 0.013 from one sample to the next. Stopping dead would jump by 0.5.
+        assert!(most < 0.02, "jumped by {most}");
+    }
 
     #[test]
     #[ignore = "needs audio devices; opens them without recording"]

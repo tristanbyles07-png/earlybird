@@ -1,0 +1,35 @@
+name: Something is wrong
+description: A problem with the app
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Issues are public. Please leave out invite codes, friend codes, backups and private messages. For a security
+        problem, use the repository's Security page instead.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+  - type: input
+    id: version
+    attributes:
+      label: Version of Earlybird
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version of Windows
+      placeholder: Windows 11
+  - type: input
+    id: hardware
+    attributes:
+      label: For voice or screen sharing, your graphics card, microphone or headset

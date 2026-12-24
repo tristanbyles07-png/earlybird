@@ -7,20 +7,27 @@ license.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 async-channel = "2.5.0"
-earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
+earlybird-core = { version = "0.1.1", path = "../earlybird-core" }
 # Screen capture, the graphics card, and Windows' own H.264 encoder and decoder. Same version as the UI uses.
 windows = { version = "0.62.2", features = [
     "Foundation",
+    "Foundation_Collections",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    "Media_Control",
+    "Security_Authorization_AppCapabilityAccess",
     "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_KernelStreaming",
     "Win32_Media_MediaFoundation",
@@ -40,10 +47,11 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62.2"
+windows-numerics = "0.3.1"
 
 [dev-dependencies]
 # Plays a tone for the sound capture test. Same version as the voice chat uses.
 cpal = "0.18.2"
 # The load test sends through the real network layer.
-earlybird-net = { version = "0.1.0", path = "../earlybird-net" }
+earlybird-net = { version = "0.1.1", path = "../earlybird-net" }
 tempfile = "3"

@@ -1,0 +1,107 @@
+//! The parts of the screen that are drawn again only when something in them changes. Scrolling through messages, for
+//! one, leaves the lists on either side as they are.
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::app::Earlybird;
+use crate::gallery::Clock;
+use crate::profile::Pointed;
+use crate::{chat, home, members, sidebar};
+
+type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
+
+pub struct Part {
+    app: WeakEntity<Earlybird>,
+    draw: Draw,
+    _changes: Subscription,
+}
+
+impl Part {
+    pub fn new(app: &Entity<Earlybird>, draw: Draw, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self {
+            app: app.downgrade(),
+            draw,
+            // Any change to the app may be a change here. Smaller ones are told to one part alone: see `redraw`.
+            _changes: cx.observe(app, |_, _, cx| cx.notify()),
+        })
+    }
+}
+
+impl Render for Part {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (draw, id) = (self.draw, cx.entity_id());
+        let drawn = self.app.update(cx, |app, cx| Clock::drawing(id, cx, |cx| draw(app, cx)));
+        drawn.unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+pub struct Parts {
+    rail: Entity<Part>,
+    /// The column of channels, or of people at home, with our own corner below it.
+    left: Entity<Part>,
+    messages: Entity<Part>,
+    members: Entity<Part>,
+}
+
+impl Parts {
+    pub fn new(app: &Entity<Earlybird>, cx: &mut App) -> Self {
+        Self {
+            rail: Part::new(app, |app, cx| sidebar::rail(app, cx).into_any_element(), cx),
+            left: Part::new(
+                app,
+                |app, cx| match app.beside() {
+                    Some(server) => sidebar::channels(app, server, cx),
+                    None => home::people(app, cx),
+                },
+                cx,
+            ),
+            messages: Part::new(app, chat::messages, cx),
+            members: Part::new(
+                app,
+                |app, cx| match app.server {
+                    Some(server) => members::panel(app, server, cx).into_any_element(),
+                    None => div().into_any_element(),
+                },
+                cx,
+            ),
+        }
+    }
+
+    /// A column of a set width, as high as there is room.
+    fn column(part: &Entity<Part>, width: f32) -> AnyElement {
+        let style = StyleRefinement::default().flex_none().w(px(width)).h_full();
+        part.clone().cached(style).into_any_element()
+    }
+
+    pub fn rail(&self) -> AnyElement {
+        Self::column(&self.rail, sidebar::RAIL)
+    }
+
+    pub fn left(&self) -> AnyElement {
+        Self::column(&self.left, sidebar::COLUMN)
+    }
+
+    pub fn members(&self) -> AnyElement {
+        Self::column(&self.members, sidebar::COLUMN)
+    }
+
+    /// Fills what it is in.
+    pub fn messages(&self) -> AnyElement {
+        self.messages.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+    }
+
+    pub fn messages_id(&self) -> EntityId {
+        self.messages.entity_id()
+    }
+
+    /// Draws the part again that shows what the pointer went onto or left.
+    pub fn redraw(&self, what: Pointed, cx: &mut App) {
+        let part = match what {
+            Pointed::Message(_) | Pointed::Tools(_) => &self.messages,
+            Pointed::Member(_) => &self.members,
+            Pointed::Me => &self.left,
+        };
+        part.update(cx, |_, cx| cx.notify());
+    }
+}

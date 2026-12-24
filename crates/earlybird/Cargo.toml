@@ -12,11 +12,69 @@ driver = ["gpui-kit/driver"]
 anyhow = "1.0.105"
 async-channel = "2.5.0"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
-earlybird-core = { version = "0.1.0", path = "../earlybird-core" }
-earlybird-net = { version = "0.1.0", path = "../earlybird-net" }
-earlybird-screen = { version = "0.1.0", path = "../earlybird-screen" }
-earlybird-voice = { version = "0.1.0", path = "../earlybird-voice" }
+earlybird-core = { version = "0.1.1", path = "../earlybird-core" }
+earlybird-net = { version = "0.1.1", path = "../earlybird-net" }
+earlybird-screen = { version = "0.1.1", path = "../earlybird-screen" }
+earlybird-voice = { version = "0.1.1", path = "../earlybird-voice" }
 gpui-kit = "1.1.0"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# Icons, and the list of installed apps. Same version as the UI uses.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
 
 [dev-dependencies]
+# The screen tests: windows of their own to share. Same version as the UI uses.
+sha2 = "0.11.3"
 tempfile = "3.27.0"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[[test]]
+name = "calls"
+required-features = ["driver"]
+
+[[test]]
+name = "files"
+required-features = ["driver"]
+
+[[test]]
+name = "golive"
+required-features = ["driver"]
+
+[[test]]
+name = "friends"
+required-features = ["driver"]
+
+[[test]]
+name = "looks"
+required-features = ["driver"]
+
+[[test]]
+name = "memory"
+required-features = ["driver"]
+
+[[test]]
+name = "servers"
+required-features = ["driver"]
+
+[[test]]
+name = "popouts"
+required-features = ["driver"]
+
+[[test]]
+name = "updates"
+required-features = ["driver"]

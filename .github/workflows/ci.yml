@@ -20,10 +20,10 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1 # pinned, so a new Rust release cannot turn CI red by itself
 
 jobs:
-  test:
-    name: Format, lint and test
+  lint:
+    name: Format and lint
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,20 +32,45 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component "rustfmt,clippy"
 
+      - name: Formatting
+        run: cargo fmt --all --check
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: build-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: build-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
-
-      - name: Formatting
-        run: cargo fmt --all --check
+          key: lint-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lint-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The parts that only exist for tests that click through the app.
+      - name: Clippy, with the driver
+        run: cargo clippy -p earlybird --all-targets --features driver --locked -- -D warnings
+
+  test:
+    name: Test
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: test-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: test-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       # The runner is Windows Server, which leaves out Media Foundation. Screen sharing loads it (mfplat.dll), so
       # without it the screen tests cannot even start.
@@ -53,8 +78,8 @@ jobs:
         shell: powershell
         run: Install-WindowsFeature Server-Media-Foundation
 
-      # GitHub's runners have no graphics card. The five tests skipped here by name need one: each opens a graphics
-      # device that can handle video, the software-encoder test too, because colours are converted on the card.
+      # GitHub's runners have no graphics card. The tests skipped here by name need one: each opens a graphics
+      # device that can handle video, the software-encoder tests too, because colours are converted on the card.
       # The tests are unchanged and run on a PC that has one with `cargo test -p earlybird-screen`.
       #
       #   a_shared_test_pattern_arrives_at_sixty_frames_a_second
@@ -62,6 +87,11 @@ jobs:
       #   the_software_encoder_works_too
       #   encoders_are_handed_back_when_dropped
       #   full_hd_keeps_up_with_sixty_frames_a_second
+      #   the_test_pattern_can_be_previewed
+      #   the_processor_makes_full_hd_pictures_in_time
+      #   encoders_change_their_bitrate_at_once
+      #   a_share_slows_down_for_a_slow_connection_and_says_so
+      #   less_is_sent_as_soon_as_less_is_asked_for
       #
       # Tests marked #[ignore] in the code (they need a desktop, audio devices, the internet or ten minutes) are not
       # run here either.
@@ -73,6 +103,11 @@ jobs:
           --skip tests::the_software_encoder_works_too
           --skip tests::encoders_are_handed_back_when_dropped
           --skip tests::full_hd_keeps_up_with_sixty_frames_a_second
+          --skip tests::the_test_pattern_can_be_previewed
+          --skip tests::the_processor_makes_full_hd_pictures_in_time
+          --skip tests::encoders_change_their_bitrate_at_once
+          --skip tests::a_share_slows_down_for_a_slow_connection_and_says_so
+          --skip tests::quality::less_is_sent_as_soon_as_less_is_asked_for
 
   audit:
     name: Advisories and licences

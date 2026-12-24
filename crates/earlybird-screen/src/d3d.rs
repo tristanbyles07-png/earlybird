@@ -7,7 +7,7 @@ use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::core::Interface;
 
 /// One graphics device and the context that draws with it.
@@ -17,6 +17,9 @@ pub struct Gpu {
     video: ID3D11VideoDevice,
     video_context: ID3D11VideoContext1,
 }
+
+/// The highest priority there is.
+const FIRST: i32 = 7;
 
 impl Gpu {
     pub fn new() -> Result<Self> {
@@ -42,6 +45,8 @@ impl Gpu {
         let threads: ID3D11Multithread = context.cast()?;
         unsafe {
             let _ = threads.SetMultithreadProtected(true);
+            // Our few pictures go ahead of a game that keeps the graphics card busy. It hardly notices them.
+            let _ = device.cast::<IDXGIDevice>()?.SetGPUThreadPriority(FIRST);
         }
         Ok(Self { video: device.cast()?, video_context: context.cast()?, device, context })
     }

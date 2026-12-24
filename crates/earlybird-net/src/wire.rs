@@ -2,10 +2,12 @@
 
 use anyhow::{Context, Result, ensure};
 use data_encoding::BASE64URL_NOPAD;
-use earlybird_core::{Invite, Key, ServerId, SignedEvent, VersionVector};
+use earlybird_core::{EventId, Friending, Invite, Key, Letter, ServerId, SignedEvent, TalkId, VersionVector};
 use iroh::EndpointAddr;
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
+
+use crate::guest::GuestSaid;
 
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const INVITE_PREFIX: &str = "earlybird:";
@@ -31,6 +33,16 @@ pub(crate) enum Frame {
     },
     /// How to reach other members.
     Peers(Vec<(Key, Vec<u8>)>),
+    /// How many events of the other side's we have, for each conversation with them.
+    Talks(Vec<(TalkId, u64)>),
+    /// Events of conversations, for them or for them to hold.
+    Letters(Vec<Letter>),
+    /// The letters that arrived.
+    Got(Vec<EventId>),
+    /// About being friends.
+    Friend(Friending),
+    /// About guests in a voice channel.
+    Guest(GuestSaid),
 }
 
 pub(crate) async fn write_frame(send: &mut SendStream, frame: &Frame) -> Result<()> {
@@ -41,14 +53,15 @@ pub(crate) async fn write_frame(send: &mut SendStream, frame: &Frame) -> Result<
     Ok(())
 }
 
-pub(crate) async fn read_frame(recv: &mut RecvStream) -> Result<Frame> {
+/// `None` for something that a later version says and we do not understand.
+pub(crate) async fn read_frame(recv: &mut RecvStream) -> Result<Option<Frame>> {
     let mut length = [0; 4];
     recv.read_exact(&mut length).await?;
     let length = u32::from_le_bytes(length) as usize;
     ensure!(length <= MAX_FRAME, "the other side sent too much at once");
     let mut bytes = vec![0; length];
     recv.read_exact(&mut bytes).await?;
-    Ok(postcard::from_bytes(&bytes)?)
+    Ok(postcard::from_bytes(&bytes).ok())
 }
 
 /// What one person copies and sends to a friend.

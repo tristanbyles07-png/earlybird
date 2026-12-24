@@ -1,0 +1,358 @@
+//! Opens copies of the app and uses them as a person would: finding things by what they are called, clicking, typing
+//! and taking pictures of the window. The copies keep to a folder of their own and to this computer. They are built
+//! with the `driver` feature, so they never open a microphone or look at the screen.
+#![allow(dead_code)] // Each test uses some of it.
+
+use std::cell::{Cell, RefCell};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tempfile::TempDir;
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId};
+use windows::core::BOOL;
+
+/// Waits until something has happened.
+pub fn until(what: &str, mut happened: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !happened() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("ok   {what}");
+}
+
+pub fn pause(milliseconds: u64) {
+    std::thread::sleep(Duration::from_millis(milliseconds));
+}
+
+/// Something found in a window: where it is, and what it is called.
+#[derive(Default)]
+pub struct Found {
+    pub label: String,
+    /// What is written in it, if that is what it is for.
+    pub value: String,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// One running copy of the app. It is closed when this is dropped.
+pub struct Desk {
+    name: String,
+    size: (u32, u32),
+    pipe: RefCell<BufReader<File>>,
+    address: String,
+    process: RefCell<Child>,
+    pub pictures: PathBuf,
+    taken: Cell<u32>,
+    data: Rc<TempDir>,
+}
+
+/// The way to a copy's window, once that is open.
+fn connect(name: &str, pipe: &str) -> BufReader<File> {
+    let mut opened = None;
+    until(&format!("{name}'s window opens"), || {
+        opened = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\{pipe}")).ok();
+        opened.is_some()
+    });
+    BufReader::new(opened.unwrap())
+}
+
+impl Desk {
+    /// Opens a copy, with a window of `size`. Its pictures go to `target/tmp/<test>/<name>-…png`.
+    pub fn open(test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        Self::open_with(Rc::new(TempDir::new().unwrap()), test, name, size, settings)
+    }
+
+    /// The same, but with what an earlier copy kept.
+    pub fn open_with(data: Rc<TempDir>, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        Self::start(Path::new(env!("CARGO_BIN_EXE_earlybird")), data, test, name, size, settings)
+    }
+
+    /// The same, but it says itself how large its window is.
+    pub fn open_as_it_was(data: Rc<TempDir>, test: &str, name: &str) -> Self {
+        Self::open_with(data, test, name, (0, 0), &[])
+    }
+
+    /// The same as `open`, but of a copy of the program somewhere else.
+    pub fn open_program(program: &Path, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        Self::start(program, Rc::new(TempDir::new().unwrap()), test, name, size, settings)
+    }
+
+    fn start(
+        program: &Path,
+        data: Rc<TempDir>,
+        test: &str,
+        name: &str,
+        size: (u32, u32),
+        settings: &[(&str, String)],
+    ) -> Self {
+        let pictures = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+        std::fs::create_dir_all(&pictures).unwrap();
+        let log = File::create(pictures.join(format!("{name}.log"))).unwrap();
+        let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
+        let fixed = (size != (0, 0)).then(|| ("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1)));
+        let process = Command::new(program)
+            .env("EARLYBIRD_DATA_DIR", data.path())
+            .env("EARLYBIRD_LOCAL_ONLY", "1")
+            .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
+            .envs(fixed)
+            .envs(settings.iter().map(|(key, value)| (key, value)))
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let opened = connect(name, &pipe);
+        Self {
+            name: name.to_owned(),
+            size,
+            pipe: RefCell::new(opened),
+            address: pipe,
+            process: RefCell::new(process),
+            pictures,
+            taken: Cell::new(0),
+            data,
+        }
+    }
+
+    /// Goes on with the copy that this one started in its place before it closed.
+    pub fn reopened(&self) {
+        until(&format!("{} closes", self.name), || self.ended());
+        *self.pipe.borrow_mut() = connect(&self.name, &self.address);
+    }
+
+    /// Closes such a copy, and waits until its program is no longer in use.
+    pub fn quit_and_free(&self, program: &Path) {
+        let _ = self.ask("quit");
+        until(&format!("{} closes", self.name), || std::fs::remove_file(program).is_ok());
+    }
+
+    /// Closes it, and gives what it kept.
+    pub fn close(self) -> Rc<TempDir> {
+        self.data.clone()
+    }
+
+    fn ask(&self, command: &str) -> std::io::Result<Value> {
+        let mut pipe = self.pipe.borrow_mut();
+        pipe.get_mut().write_all(format!("{command}\n").as_bytes())?;
+        let mut line = String::new();
+        pipe.read_line(&mut line)?;
+        Ok(serde_json::from_str(&line)?)
+    }
+
+    /// Has the copy do something, which must work.
+    pub fn tell(&self, command: &str) -> Value {
+        let reply = self.ask(command).unwrap_or_else(|error| panic!("{} is gone: {command}: {error}", self.name));
+        assert_eq!(reply["ok"], true, "{}: {command}: {reply}", self.name);
+        reply
+    }
+
+    pub fn select(&self, selector: &str) -> Vec<Found> {
+        let reply = self.ask(&format!("find {selector}")).unwrap();
+        let elements = reply["elements"].as_array().cloned().unwrap_or_default();
+        let found = |element: &Value| {
+            let side = |name| element["bounds"][name].as_f64().unwrap();
+            Found {
+                label: element["label"].as_str().unwrap_or_default().to_owned(),
+                value: element["value"].as_str().unwrap_or_default().to_owned(),
+                left: side("x"),
+                top: side("y"),
+                width: side("width"),
+                height: side("height"),
+            }
+        };
+        elements.iter().map(found).collect()
+    }
+
+    /// What has this id.
+    pub fn part(&self, id: &str) -> Option<Found> {
+        self.select(&format!("id:{id}")).pop()
+    }
+
+    /// Whether something is called exactly this.
+    pub fn shows(&self, label: &str) -> bool {
+        !self.select(&format!("label:{}", Value::from(label))).is_empty()
+    }
+
+    /// Whether the copy has written this to its log.
+    pub fn said(&self, text: &str) -> bool {
+        let log = std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name)));
+        log.is_ok_and(|log| log.contains(text))
+    }
+
+    pub fn click(&self, label: &str) {
+        self.tell(&format!("click label:{}", Value::from(label)));
+    }
+
+    /// Clicks a part of the way across something, from 0 to 1.
+    pub fn click_across(&self, label: &str, across: f64) {
+        let found = self.select(&format!("label:{}", Value::from(label))).pop();
+        let found = found.unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        self.tell(&format!("click {} {}", found.left + found.width * across, found.top + found.height / 2.));
+    }
+
+    /// Clicks it if it is still there.
+    pub fn try_click(&self, label: &str) {
+        let _ = self.ask(&format!("click label:{}", Value::from(label)));
+    }
+
+    /// What is in the message box.
+    pub fn half_written(&self) -> String {
+        self.select("role:multilinetextinput").pop().map_or_else(String::new, |found| found.value)
+    }
+
+    /// Clicks what has this id.
+    pub fn press(&self, id: &str) {
+        self.tell(&format!("click id:{id}"));
+    }
+
+    pub fn write(&self, text: &str) {
+        self.tell(&format!("type {text}"));
+    }
+
+    pub fn key(&self, keys: &str) {
+        self.tell(&format!("key {keys}"));
+    }
+
+    pub fn resize(&mut self, size: (u32, u32)) {
+        self.tell(&format!("resize {} {}", size.0, size.1));
+        self.size = size;
+    }
+
+    /// Takes a picture of the window, to be looked at later.
+    pub fn picture(&self, name: &str) -> Shot {
+        self.taken.set(self.taken.get() + 1);
+        let path = self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()));
+        self.tell(&format!("screenshot {}", path.display()));
+        let picture = image::open(&path).unwrap().to_rgb8();
+        Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
+    }
+
+    fn open_windows(&self) -> Vec<Value> {
+        self.ask("windows").ok().and_then(|reply| reply["windows"].as_array().cloned()).unwrap_or_default()
+    }
+
+    pub fn windows(&self) -> usize {
+        self.open_windows().len()
+    }
+
+    /// Goes on in another window. They count from 0, in the order they were opened.
+    pub fn turn_to(&self, window: usize) {
+        self.tell(&format!("target {}", self.open_windows()[window]["id"]));
+    }
+
+    /// How wide and high the window is.
+    pub fn shape(&self) -> (f64, f64) {
+        let windows = self.open_windows();
+        let window = windows.iter().find(|window| window["target"] == true).unwrap();
+        (window["width"].as_f64().unwrap(), window["height"].as_f64().unwrap())
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.process.borrow().id()
+    }
+
+    /// The window that Windows knows by this title.
+    pub fn window(&self, title: &str) -> HWND {
+        unsafe extern "system" fn note(window: HWND, windows: LPARAM) -> BOOL {
+            // SAFETY: `windows` is the list below, which outlives the enumeration.
+            unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
+            true.into()
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        // SAFETY: plain calls, with buffers that outlive them.
+        unsafe { EnumWindows(Some(note), LPARAM(&raw mut windows as isize)) }.unwrap();
+        windows.retain(|window| {
+            let (mut owner, mut text) = (0, [0; 64]);
+            // SAFETY: as above.
+            let length = unsafe {
+                GetWindowThreadProcessId(*window, Some(&mut owner));
+                GetWindowTextW(*window, &mut text)
+            };
+            owner == self.process_id() && String::from_utf16_lossy(&text[..length as usize]) == title
+        });
+        assert_eq!(windows.len(), 1, "one window is called {title}");
+        windows[0]
+    }
+
+    /// Whether the copy has closed.
+    pub fn ended(&self) -> bool {
+        self.process.borrow_mut().try_wait().is_ok_and(|ended| ended.is_some())
+    }
+
+    /// The first page, where a name is asked for.
+    pub fn go_by(&self, name: &str) {
+        until(&format!("{name} is asked for a name"), || self.shows("Your name"));
+        self.click("Your name");
+        self.write(name);
+        self.key("enter");
+        until(&format!("{name} is home"), || self.shows("Create a server"));
+    }
+
+    /// Makes a server and brings `other` to it.
+    pub fn meet(&self, other: &Desk) {
+        self.click("Create or join");
+        until("they can choose", || self.part("add-create").is_some());
+        self.press("add-create");
+        pause(300);
+        self.write("Friends");
+        self.key("enter");
+        until("there is a server", || self.shows("Voice channel Lounge"));
+        pause(500);
+        self.click("Invite people");
+        until("there is an invite", || self.part("invite-code").is_some());
+        let code = self.part("invite-code").unwrap().label;
+        self.key("escape");
+        other.click("Create or join");
+        until("the other can choose", || other.part("add-join").is_some());
+        other.press("add-join");
+        pause(300);
+        other.write(&code);
+        other.key("enter");
+        until("the other has joined", || other.shows("Voice channel Lounge"));
+        pause(400);
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.ask("quit");
+        let mut process = self.process.borrow_mut();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while process.try_wait().is_ok_and(|ended| ended.is_none()) {
+            if Instant::now() > deadline {
+                println!("{} did not close by itself", self.name);
+                let _ = process.kill();
+                let _ = process.wait();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A picture of a window.
+pub struct Shot {
+    picture: image::RgbImage,
+    scale: f64,
+}
+
+impl Shot {
+    /// The colour at a part of the way across and down something, both from 0 to 1.
+    pub fn at(&self, found: &Found, across: f64, down: f64) -> [u8; 3] {
+        let x = (found.left + found.width * across) * self.scale;
+        let y = (found.top + found.height * down) * self.scale;
+        self.picture.get_pixel(x as u32, y as u32).0
+    }
+}
+
+pub fn alike(one: [u8; 3], other: [u8; 3]) -> bool {
+    one.iter().zip(other).all(|(a, b)| a.abs_diff(b) <= 12)
+}

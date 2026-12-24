@@ -1,234 +1,168 @@
+<div align="center">
+
+<img src="crates/earlybird/assets/crow.png" width="112" alt="Earlybird's logo, a crow at sunrise">
+
 # Earlybird
 
-A small, peer-to-peer chat app for you and your friends, written in Rust, for
-Windows. There is no server to run: every member keeps a copy of the
-conversation, and the apps send it to each other.
+**Chat, calls, screen sharing and files of any size, straight between you and your friends.**<br>
+No account. No server. No subscription.
 
-This is an early version. It has not had a security review.
+[![CI](https://github.com/tristanbyles07-png/earlybird/actions/workflows/ci.yml/badge.svg)](https://github.com/tristanbyles07-png/earlybird/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/tristanbyles07-png/earlybird)](https://github.com/tristanbyles07-png/earlybird/releases/latest)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-## What works
+### [Download for Windows](https://github.com/tristanbyles07-png/earlybird/releases/latest/download/earlybird.exe)
 
-- Servers, text channels, invite codes
-- Replies, reactions, editing, deleting, code blocks
-- Owner and admin roles, kick, ban and unban
-- Unread markers, quick switch (Ctrl+K), dark and light themes
-- Catching up on messages sent while you were away, from any member who has
-  them and is online
-- Voice channels: click one to join, mute or deafen (Ctrl+Shift+M,
-  Ctrl+Shift+D), see who is talking, and pick a microphone and speakers. It
-  cancels echo, suppresses noise and levels volume, and sends when it hears you
-  (there is no push-to-talk key)
-- Screen sharing in a voice channel: a screen or one window, with its sound, at
-  up to 1080p, 60 pictures a second (Smooth motion) or 30 (Sharp text), at 4 to
-  10 Mbit/s, encoded on the graphics card where there is one
+One file. Run it, pick a name, invite a friend.
 
-Not built yet: direct messages, file uploads, search, audit log, webcam, and an
-installer.
+[Features](#features) · [Compare](#how-it-compares) · [Get started](#get-started) · [What is next](#what-is-next) ·
+[Guide](docs/guide.md) · [Privacy](docs/privacy.md)
 
-## Get it
+<img src="docs/images/chat.png" width="860" alt="A server called Friends: channels on the left, a conversation about a film night with a shared file in the middle, members listed by role on the right">
 
-**[Download earlybird.exe](../../releases/latest/download/earlybird.exe)** for
-64-bit Windows and run it. There is nothing to install. It has only been tried on
-one Windows 11 PC.
+</div>
 
-- Windows warns that it does not recognise the app, because it is not signed. If
-  you got the link from someone you trust, choose **More info**, then **Run
-  anyway**.
-- Windows may ask whether to let it through the firewall. Allow it, so friends
-  can connect to you directly.
-- Screen sharing uses Windows' own video components, so on a Windows "N" edition
-  it also needs Microsoft's Media Feature Pack, or the app will not start.
-- Everyone needs the same version.
+Most chat apps put a company's computer between you and your friends. Earlybird leaves it out. Your PCs talk to each other
+directly, and everyone in a server keeps a copy of it. There is nothing to rent, nothing to host, and nobody to sell you a
+better picture.
 
-## First steps
+> [!NOTE]
+> This is an early version, made for small groups of friends. It has not had an independent security review.
+> [What is protected, and what is not](docs/privacy.md).
 
-1. Pick a name. There is no account or password: you are a key stored on your
-   computer.
-2. Create a server, then **Invite people** and send them the code. They choose
-   **Join with an invite** and paste it.
-3. Keep Earlybird open until they have joined for the first time.
+## Why Earlybird
 
-Your data is in `%APPDATA%\Earlybird`.
+- **Send anything.** Drag a file or a whole folder into the chat. There is no size limit, because it is never uploaded
+  anywhere: friends fetch it straight from your PC, and a download that stops goes on where it was.
+- **Streams without a paywall.** 720p, 1080p or 1440p, at 30 or 60 frames a second, with the sound. Everyone gets every
+  setting.
+- **Smooth, all at once.** A large file does not hold up a call or a stream. On five made-up home connections, streams kept
+  59 to 60 pictures a second while a file and a call shared the line. [Measurements](docs/development.md#measured).
+- **Your messages stay.** Close the app and come back: servers, private messages, even the sentence you had not finished
+  are where you left them. What friends said meanwhile arrives by itself.
+- **Nobody in the middle.** Private messages are end-to-end encrypted. There is no company that stores your chats.
+- **A real desktop app.** Written in Rust, drawn by your graphics card, with no web browser inside. It updates itself with
+  one click.
 
-### Voice
-
-A new server has a voice channel called Lounge. On a server made before voice,
-an owner or admin adds one with **+** next to VOICE. Everyone needs this version
-to use it: an older copy still chats, but does not see voice channels.
-
-Voice has been tried between two copies on one computer with a made-up voice. It
-has not yet carried a real conversation, so expect to find problems with real
-microphones and speakers. Use headphones if the others hear an echo.
-If the call panel says the microphone cannot be used, check that Windows lets
-desktop apps use it (Settings, Privacy & security, Microphone).
-
-### Screen sharing
-
-Join a voice channel, press the screen button in the call panel (or
-Ctrl+Shift+S) and click what to share. Others in the channel get a **Watch**
-button beside your name. The picture opens in its own window: double-click or
-F11 fills the screen, Esc leaves full screen, closing the window stops
-watching.
-
-- Each person watching gets their own copy, so three people at 6 Mbit/s need
-  18 Mbit/s of your upload. Everyone gets the same quality: someone whose
-  connection cannot keep up skips ahead, without slowing the others.
-- A screen is sent with everything the computer plays except Earlybird; a
-  window with only that program's sound. Windows documents the feature used for
-  this from build 20348 (Windows 11); where it is missing, the picture is shared
-  without sound and the panel says so.
-- Use headphones while sharing sound, or your microphone picks it up too and the
-  others hear it twice.
-- Windows draws a yellow border around what is being shared.
-- The call panel shows the size, frame rate, bitrate, encoder and loss of what
-  you send; the viewer's title shows what arrives.
-- H.264 only (no AV1).
-
-Sharing has been tried between copies on one computer with a made-up picture.
-Capturing a window, and capturing one program's sound, have been tested.
-Capturing a whole screen and its sound has not, and no real screen has crossed
-between two computers yet.
-
-## What you should know
-
-- **In transit:** messages are encrypted between the two computers talking, and
-  signed by their author.
-- **Voice** goes between the people in a channel, encrypted on the way and
-  through the same relays as messages when they cannot connect directly. It is
-  never recorded or stored. Each person sends their voice to every other one, so
-  it suits a handful of friends rather than a crowd.
-- **Shared screens** go straight to the people watching, encrypted on the way,
-  and are not recorded. Anyone in your voice channel can watch. If two computers
-  cannot connect directly, the picture goes through iroh's public relays, which
-  are [rate-limited](https://docs.iroh.computer/relays/rate-limiting), so it may
-  stutter or not arrive.
-- Incoming sound is decoded by a machine translation of the Opus library into
-  Rust that uses `unsafe` code. Only members in your channel can send it audio.
-  Pictures are decoded by Windows' own H.264 decoder, and only from the person
-  you chose to watch.
-- **On disk:** nothing is encrypted, including your identity key. Anyone who
-  copies your data folder can read it and act as you. If you lose it, your
-  identity cannot be recovered.
-- **Who sees what:** to find each other, apps use public relays and address
-  lookup run by the makers of [iroh](https://www.iroh.computer). They can see who
-  connects to whom and when, not what is said. People you connect to can see your
-  IP address.
-- **Invite codes** work for 7 days for anyone who has one, and contain your
-  computer's network addresses. Send them only to people you trust.
-- **Copies stay made:** deleting, kicking or banning stops well-behaved copies
-  from showing or sending things. It cannot erase what someone already received.
-- There are no limits yet on how much a member can send, so a hostile member
-  could fill your disk.
-- The app may ask your router to open a port (UPnP) so friends can reach you
-  directly.
-
-## Measured
-
-The load test below sent a noisy 1080p picture to five watchers for ten minutes
-on 23 December 2026: NVIDIA GeForce RTX 4070 Ti (driver 32.0.16.1714), AMD
-Ryzen 7 5800X, 32 GB, Windows 11.
+## Features
 
 | | |
 |---|---|
-| Encoder | NVIDIA H.264, on the graphics card |
-| Sent | 59.1 pictures a second, 9.9 Mbit/s to each watcher |
-| Arrived | every picture, at all five; one of them decoded them all |
-| Seconds with fewer than 55 pictures | 31 of 598, the slowest with 36 |
-| Delay from encoder to arrival | median 8 ms, 99th percentile 25 ms, worst 158 ms |
+| **Servers and channels** | Replies, reactions, threads, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
+| **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
+| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
+| **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, with echo cancelling and noise suppression, and a volume for each person |
+| **Screen sharing** | A screen or one window, with its sound. It uses your graphics card, and adapts when a connection cannot keep up |
+| **Files and folders** | Any size, dragged in, sent straight from your PC. They make room for calls and streams on the same connection |
+| **Making it yours** | Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and themes that set every colour |
+| **Getting together** | Events with reminders, guests who join one call with a code, and a look around a server before joining |
+| **Keeping order** | Rules, kicking and banning with a reason, AutoMod, and more than one owner |
+| **Yours to keep** | A server saved as a file, and a backup of who you are that only opens with your passphrase |
 
-All six copies ran on that one PC. It shows the sharing side keeps up, not what
-an internet connection will do, and the delay leaves out capturing the screen and
-showing the picture.
+<div align="center">
+<img src="docs/images/go-live.png" width="425" alt="Choosing what to share, with a preview, resolution and frame rate">
+<img src="docs/images/call.png" width="425" alt="Three friends in a voice channel, one of them sharing a screen">
+<img src="docs/images/role.png" width="425" alt="Making a role called Film crew, with two colours and a list of what it may do">
+<img src="docs/images/files.png" width="425" alt="Dragging a large file into the chat">
+</div>
+
+## How it compares
+
+| | Earlybird | Discord, free |
+|---|---|---|
+| Largest file | No limit | [20 MB](https://support.discord.com/hc/en-us/articles/33694251638295), or 500 MB with Nitro |
+| Best stream | 1440p, 60 frames a second | [720p, 30 frames a second](https://support.discord.com/hc/en-us/articles/360040816151), more with Nitro |
+| Private messages | End-to-end encrypted | [Not end-to-end encrypted](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted) |
+| Calls | Encrypted, straight between the people in them | End-to-end encrypted, through Discord's servers |
+| Who has your messages | You and the people you wrote to | Discord |
+| Account | None: a key on your PC | Needed |
+| Code | Open, MIT licence | Closed |
+
+<sub>Discord's limits as its own pages gave them in December 2026.</sub>
+
+Apps you host yourself, such as [TeamSpeak](https://github.com/teamspeak/teamspeak6-server) or
+[Element with its calls](https://github.com/element-hq/element-call), also take the company out. Someone then has to run or
+rent a server. With Earlybird nobody does.
+
+**When something else is the better choice**
+
+- You need a phone, a Mac, Linux or a browser. Earlybird is for Windows only.
+- You are a crowd. Everyone sends their voice and screen to each person, so it suits a handful of friends in a call.
+- You want files to stay available while you are away. Here the person who shares has to be online.
+- You need something that has been reviewed by security experts. Earlybird has not.
+
+## Get started
+
+1. **[Download earlybird.exe](https://github.com/tristanbyles07-png/earlybird/releases/latest/download/earlybird.exe)** and
+   run it. You need 64-bit Windows; it has only been tried on Windows 11.
+2. Pick a name. There is no password: you are a key kept on your computer.
+3. Create a server, choose **Invite people** and send your friends the code, such as `Earlybird/KJEvSVbhk`.
+4. Keep Earlybird open until they have joined for the first time.
+5. In Settings, choose **Back up identity**. Without a backup, losing your PC means starting again as someone new.
+
+<details>
+<summary><b>Windows warns me, or it does not start</b></summary>
+
+- Windows does not recognise the app, because it is not signed. If you trust where you got it, choose **More info**, then
+  **Run anyway**.
+- If Windows asks about the firewall, allow it, so friends can connect to you directly.
+- On a Windows "N" edition, first install Microsoft's Media Feature Pack.
+
+</details>
+
+<details>
+<summary><b>Coming from 0.1.0</b></summary>
+
+Everyone needs the new version: the two cannot talk to each other. Download it by hand this once. Your identity, servers and
+messages stay, and from now on new versions offer themselves in a pop-up.
+
+</details>
+
+## What is next
+
+Ideas, not promises. [Say which one you want](https://github.com/tristanbyles07-png/earlybird/issues), or bring your own.
+
+- **In the chat:** pictures and videos shown in the conversation, pasting from the clipboard, searching messages
+- **In calls:** cameras, push-to-talk, and passing a stream on so that more people can watch
+- **Files:** friends who already have a file help to pass it on
+- **Add-ons:** small extras anyone can write and share, each allowed only what you agree to
+- **On the desktop:** Windows notifications, and staying in the tray
+- **Trust:** updates signed with a key kept off GitHub, and an independent security review
+
+The [roadmap](ROADMAP.md) has what is done and what was left out on purpose.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Ada's PC<br/>full copy"] <-->|encrypted| B["Bo's PC<br/>full copy"]
+    B <-->|encrypted| C["Cleo's PC<br/>full copy"]
+    A <-->|encrypted| C
+    R(["Public relay"]) -.-|helps computers find each other,<br/>and carries locked data if they cannot connect| B
+```
+
+Everything said on a server is a signed event. Each copy checks the signature and the rules for itself, so all of them
+arrive at the same conversation without anyone in charge. Connections use [iroh](https://www.iroh.computer).
+
+| Crate | Does |
+|---|---|
+| [`earlybird-core`](crates/earlybird-core) | Identity, signed events, rules, storage |
+| [`earlybird-net`](crates/earlybird-net) | Finding friends, syncing, carrying calls and files |
+| [`earlybird-voice`](crates/earlybird-voice) | Microphone, speakers, Opus, echo cancelling |
+| [`earlybird-screen`](crates/earlybird-screen) | Capture, H.264, the viewer |
+| [`earlybird`](crates/earlybird) | The window |
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+With [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
 
 ```powershell
 cargo run --release -p earlybird
 ```
 
-The build leaves a single file, `target\release\earlybird.exe`, with the C
-runtime built in.
+More in [Development](docs/development.md), [Architecture](docs/architecture.md) and the
+[decisions](docs/decisions/README.md) behind it. To help, start with [Contributing](CONTRIBUTING.md).
 
-## Develop
+## Licence
 
-```powershell
-cargo test --workspace
-```
-
-Two tests use this computer's audio devices and only run when asked for. They
-open every microphone and speaker, and record a few seconds from your default
-microphone, which is thrown away:
-
-```powershell
-cargo test -p earlybird-voice -- --ignored --nocapture
-```
-
-Three screen tests also only run when asked for: they open test windows and play
-a quiet tone on a virtual speaker, if there is one. Nothing else on the screen is
-captured:
-
-```powershell
-cargo test -p earlybird-screen -- --ignored --test-threads=1 --skip five_watchers
-```
-
-The load test streams a noisy 1080p picture at 60 a second and 10 Mbit/s to five
-watchers on this computer for ten minutes (`EARLYBIRD_LOAD_SECONDS` changes
-that):
-
-```powershell
-cargo test --release -p earlybird-screen five_watchers -- --ignored --nocapture
-```
-
-Two more tests use the real public relays and address lookup, so they only run
-when asked for. They need the internet and show those servers your IP address.
-Both ends are on one computer, so they cannot show that two home networks can
-reach each other.
-
-```powershell
-cargo test -p earlybird-net --test internet -- --ignored --nocapture
-```
-
-To try two copies on one computer, without contacting anything outside it, start
-each in its own PowerShell window:
-
-```powershell
-$env:EARLYBIRD_LOCAL_ONLY = "1"; $env:EARLYBIRD_DATA_DIR = "$env:TEMP\eb-one"; cargo run -p earlybird
-```
-
-```powershell
-$env:EARLYBIRD_LOCAL_ONLY = "1"; $env:EARLYBIRD_DATA_DIR = "$env:TEMP\eb-two"; cargo run -p earlybird
-```
-
-The `driver` feature (`--features driver`, debug builds only) lets a test script
-click and type in the app; see `GPUI_KIT_DRIVER` in the gpui-kit documentation.
-Such a build never opens a microphone or speakers: in voice it talks in a made-up
-voice. It never looks at your screen either: it can only share a test pattern.
-
-## Publish a new version
-
-Raise the version numbers in the `Cargo.toml` files, then build a copy that does
-not carry your user folder's path inside it (setting `RUSTFLAGS` replaces the
-flags in `.cargo/config.toml`, so the C runtime flag is repeated):
-
-```powershell
-$env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=~"
-cargo build --release -p earlybird --target-dir target/dist
-python scripts/third_party_licenses.py
-gh release create v0.1.1 target/dist/release/earlybird.exe THIRD_PARTY_LICENSES.txt
-```
-
-Use the new version number in the last line.
-
-## Layout
-
-- `crates/earlybird-core`: identities, signed events, permissions, storage
-- `crates/earlybird-net`: finding friends, syncing with them, carrying voice and
-  screens
-- `crates/earlybird-voice`: microphone, speakers, Opus and echo cancelling
-- `crates/earlybird-screen`: capturing screens and their sound, H.264, and the
-  viewer window
-- `crates/earlybird`: the window
-
-Licence: MIT. See `THIRD_PARTY_NOTICES.md`.
+[MIT](LICENSE). Earlybird builds on the work of others: see [their notices](THIRD_PARTY_NOTICES.md).
