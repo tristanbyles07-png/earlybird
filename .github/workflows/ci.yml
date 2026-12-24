@@ -78,8 +78,8 @@ jobs:
         shell: powershell
         run: Install-WindowsFeature Server-Media-Foundation
 
-      # GitHub's runners have no graphics card. The five tests skipped here by name need one: each opens a graphics
-      # device that can handle video, the software-encoder test too, because colours are converted on the card.
+      # GitHub's runners have no graphics card. The tests skipped here by name need one: each opens a graphics
+      # device that can handle video, the software-encoder tests too, because colours are converted on the card.
       # The tests are unchanged and run on a PC that has one with `cargo test -p earlybird-screen`.
       #
       #   a_shared_test_pattern_arrives_at_sixty_frames_a_second
@@ -87,6 +87,11 @@ jobs:
       #   the_software_encoder_works_too
       #   encoders_are_handed_back_when_dropped
       #   full_hd_keeps_up_with_sixty_frames_a_second
+      #   the_test_pattern_can_be_previewed
+      #   the_processor_makes_full_hd_pictures_in_time
+      #   encoders_change_their_bitrate_at_once
+      #   a_share_slows_down_for_a_slow_connection_and_says_so
+      #   less_is_sent_as_soon_as_less_is_asked_for
       #
       # Tests marked #[ignore] in the code (they need a desktop, audio devices, the internet or ten minutes) are not
       # run here either.
@@ -98,6 +103,11 @@ jobs:
           --skip tests::the_software_encoder_works_too
           --skip tests::encoders_are_handed_back_when_dropped
           --skip tests::full_hd_keeps_up_with_sixty_frames_a_second
+          --skip tests::the_test_pattern_can_be_previewed
+          --skip tests::the_processor_makes_full_hd_pictures_in_time
+          --skip tests::encoders_change_their_bitrate_at_once
+          --skip tests::a_share_slows_down_for_a_slow_connection_and_says_so
+          --skip tests::quality::less_is_sent_as_soon_as_less_is_asked_for
 
   audit:
     name: Advisories and licences

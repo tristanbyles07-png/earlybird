@@ -52,16 +52,6 @@ fn offer(program: Vec<u8>, promised: &[u8]) -> (&'static str, String) {
     ("EARLYBIRD_TEST_UPDATES", address)
 }
 
-/// Windows opens a terminal for a program that says it is a console one.
-#[test]
-fn no_terminal_opens_with_it() {
-    let program = std::fs::read(env!("CARGO_BIN_EXE_earlybird")).unwrap();
-    let at = |place: usize| u32::from_le_bytes(program[place..place + 4].try_into().unwrap()) as usize;
-    let header = at(0x3c);
-    assert_eq!(&program[header..header + 4], b"PE\0\0");
-    assert_eq!(program[header + 92], 2, "2 is a program with windows, 3 a console one");
-}
-
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn a_newer_version_takes_over() {

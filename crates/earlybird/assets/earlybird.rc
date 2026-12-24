@@ -1,2 +1,30 @@
 // The toolkit gives a window the icon numbered 1.
 1 ICON "crow.ico"
+
+// What Windows calls the program: in the task manager, when its firewall asks, and in the file's properties. build.rs
+// gives the three numbers of the version.
+#define QUOTED(text) #text
+#define VERSION(major, minor, patch) QUOTED(major.minor.patch)
+
+1 VERSIONINFO
+FILEVERSION MAJOR, MINOR, PATCH, 0
+PRODUCTVERSION MAJOR, MINOR, PATCH, 0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Earlybird"
+      VALUE "FileVersion", VERSION(MAJOR, MINOR, PATCH)
+      VALUE "OriginalFilename", "earlybird.exe"
+      VALUE "ProductName", "Earlybird"
+      VALUE "ProductVersion", VERSION(MAJOR, MINOR, PATCH)
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
