@@ -129,6 +129,7 @@ fn it_ends_soon_after_its_window_closes() {
     let mut ada = Desk::open("closing", "ada", SIZE, &[]);
     ada.go_by("Ada");
     ada.meet(&bo);
+    assert!(!bo.sees_away("Ada", "Bo"));
     for time in 0..6 {
         pause(A_MOMENT);
         let start = Instant::now();
@@ -138,6 +139,11 @@ fn it_ends_soon_after_its_window_closes() {
         println!("     it took {:?}", start.elapsed());
         // Saying goodbye may take two seconds, when a friend cannot be reached.
         assert!(start.elapsed() < Duration::from_millis(2500), "time {time} took {:?}", start.elapsed());
+        // Not only once her connection has timed out.
+        let start = Instant::now();
+        until("Bo sees her leave", || bo.sees_away("Ada", "Bo"));
+        println!("     it took {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(2), "she left without a word");
         ada = Desk::open_with(ada.close(), "closing", "ada", SIZE, &[]);
         until("Ada is back where she was", || ada.shows("Member Bo"));
     }

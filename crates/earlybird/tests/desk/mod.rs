@@ -188,6 +188,13 @@ impl Desk {
         !self.select(&format!("label:{}", Value::from(label))).is_empty()
     }
 
+    /// Whether someone is listed below the others, with those who are away.
+    pub fn sees_away(&self, name: &str, others: &str) -> bool {
+        let top =
+            |name| self.select(&format!("label:{}", Value::from(format!("Member {name}")))).pop().map(|it| it.top);
+        top(name).zip(top(others)).is_some_and(|(name, others)| name > others)
+    }
+
     /// Whether the copy has written this to its log.
     pub fn said(&self, text: &str) -> bool {
         self.log().contains(text)
