@@ -84,6 +84,7 @@ impl Node {
                     Piece::Text(text) => text.to_owned(),
                     Piece::Custom(custom) => format!(":{}:", custom.name),
                     Piece::Shared(shared) => format!("[{}]", shared.name),
+                    Piece::Tag(tag) => format!("@{}", state.name_tagged(&tag)),
                 };
                 let said: String = pieces(&message.text).into_iter().map(word).collect();
                 let (who, said) = (state.name_of(&message.author), said.replace('\n', "\n    "));

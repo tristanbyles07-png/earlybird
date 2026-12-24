@@ -1,5 +1,6 @@
 //! Windows notifications: what a friend wrote, a call that starts, a friend who asks, an event. Only while no window of
-//! Earlybird has the keyboard, as the window says all of it by itself.
+//! Earlybird has the keyboard, as the window says all of it by itself. For that, there is a pop-up in the window about
+//! private messages, and those that name us, in another conversation than the one on screen.
 //!
 //! The toolkit has some too, but it gives the whole program another name in the taskbar for them, apart from an icon that
 //! is pinned there, and does not show the crow.
@@ -12,8 +13,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use async_channel::Sender;
-use earlybird_core::{ChannelKind, EventId, Node, ServerId};
-use gpui_kit::{App, Context, Window};
+use earlybird_core::{ChannelKind, EventId, Node, ServerId, Tag, tags_in};
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::{App, Context, SharedString, Window};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier};
@@ -21,12 +24,12 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW, RegSetKeyValueW};
 use windows::core::{HSTRING, IInspectable, h};
 
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, unread_there};
 use crate::format::hex;
 use crate::friends::Tab;
 use crate::pages::{Page, Place};
 use crate::tray::Asked;
-use crate::{channels, friends, model, talks};
+use crate::{channels, friends, model, tags, talks};
 
 /// Which messages are worth one: "all", "private" or "none".
 pub const MESSAGES: &str = "notices/messages";
@@ -249,22 +252,52 @@ fn written(notice: &Notice) -> windows::core::Result<XmlDocument> {
 
 type Spot = (ServerId, EventId);
 
+/// Those in the window, among all others there.
+struct PopUp;
+
+/// How much there is to read in a conversation, and how much of that names us.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct New {
+    messages: usize,
+    tags: usize,
+}
+
+/// What has changed since the last look.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Changes {
+    /// The conversations with more to read.
+    more: Vec<Spot>,
+    /// Those of them with more that names us.
+    tagged: Vec<Spot>,
+    /// Those that were read.
+    read: Vec<Spot>,
+}
+
 /// What has been said already.
 #[derive(Default)]
 pub struct Noticed {
-    /// How much there was to read in each conversation. Nothing, until the first look.
-    unread: Option<HashMap<Spot, usize>>,
+    /// What there was in each conversation. Nothing, until the first look.
+    unread: Option<HashMap<Spot, New>>,
     /// The voice channels that had someone in them: nothing while they have, or since when they are empty.
     voices: HashMap<Spot, Option<Instant>>,
 }
 
 impl Noticed {
-    /// The conversations with more to read than before, and those that were read since.
-    fn compare(&mut self, now: HashMap<Spot, usize>) -> (Vec<Spot>, Vec<Spot>) {
-        let Some(before) = self.unread.replace(now.clone()) else { return Default::default() };
-        let more = now.iter().filter(|(spot, new)| **new > before.get(*spot).copied().unwrap_or(0));
-        let read = before.iter().filter(|(spot, new)| **new > 0 && now.get(*spot).is_none_or(|new| *new == 0));
-        (more.map(|(spot, _)| *spot).collect(), read.map(|(spot, _)| *spot).collect())
+    fn compare(&mut self, now: HashMap<Spot, New>) -> Changes {
+        let Some(before) = self.unread.replace(now.clone()) else { return Changes::default() };
+        let (mut more, mut tagged) = (Vec::new(), Vec::new());
+        for (spot, new) in &now {
+            let old = before.get(spot).copied().unwrap_or_default();
+            if new.messages > old.messages {
+                more.push(*spot);
+                if new.tags > old.tags {
+                    tagged.push(*spot);
+                }
+            }
+        }
+        let is_read = |spot: &Spot| now.get(spot).is_none_or(|new| new.messages == 0);
+        let read = before.iter().filter(|(spot, old)| old.messages > 0 && is_read(spot)).map(|(spot, _)| *spot);
+        Changes { more, tagged, read: read.collect() }
     }
 
     /// The voice channels in which a call has started.
@@ -304,34 +337,50 @@ pub fn calls(node: &Node) -> bool {
     node.setting(CALLS).as_deref() != Some("off")
 }
 
-/// How much there is to read in each conversation.
-fn all_unread(node: &Node) -> HashMap<Spot, usize> {
+/// What there is to read in each conversation.
+fn all_unread(node: &Node) -> HashMap<Spot, New> {
+    let me = node.me();
+    let new = |spot: Spot| {
+        let new = unread_there(node, &spot.0, &spot.1).fold(New::default(), |new, message| New {
+            messages: new.messages + 1,
+            tags: new.tags + usize::from(tags::is_for(&message.text, &me)),
+        });
+        (spot, new)
+    };
     let servers = node.my_servers();
-    let public = servers.iter().filter_map(|id| node.server(id)).flat_map(|state| {
-        channels::listed(node, state, None).into_iter().map(|c| ((state.id, c.id), unread(node, &state.id, &c.id)))
-    });
-    let private = node.talks().into_iter().map(|id| ((id, id), unread(node, &id, &id)));
+    let public = servers
+        .iter()
+        .filter_map(|id| node.server(id))
+        .flat_map(|state| channels::listed(node, state, None).into_iter().map(|c| new((state.id, c.id))));
+    let private = node.talks().into_iter().map(|id| new((id, id)));
     public.chain(private).collect()
 }
 
-/// What to say about the newest message there.
-fn about_message(node: &Node, (server, channel): Spot, new: usize, words: bool) -> Option<Notice> {
+/// What to say about the newest message there, or if one has just `tagged` us, about the newest that does.
+fn about_message(node: &Node, (server, channel): Spot, new: usize, tagged: bool, words: bool) -> Option<Notice> {
     let state = node.server(&server)?;
     let me = node.me();
-    let newest = state.messages(&channel).iter().rev().find(|message| message.author != me)?;
+    let mut there = unread_there(node, &server, &channel);
+    let newest = there.find(|message| !tagged || tags::is_for(&message.text, &me))?;
     let who = state.name_of(&newest.author);
+    let named = |tag: Tag| tags_in(&newest.text).any(|one| one == tag);
+    let who_did = match tagged {
+        true if named(Tag::Person(me)) => format!("{who} mentioned you"),
+        true => format!("{who} mentioned everyone"),
+        false => who.clone(),
+    };
     let title = match node.talk(&server) {
         Some(talk) if talk.is_pair() => who,
-        Some(talk) if talk.is_channel() => format!("{who} in #{}", talks::title(node, &server)),
-        Some(_) => format!("{who} in {}", talks::title(node, &server)),
+        Some(talk) if talk.is_channel() => format!("{who_did} in #{}", talks::title(node, &server)),
+        Some(_) => format!("{who_did} in {}", talks::title(node, &server)),
         None => {
             let place = state.channel(&channel)?;
             let mark = if place.kind == ChannelKind::Thread { "" } else { "#" };
-            format!("{who} in {mark}{}, {}", place.name, state.name)
+            format!("{who_did} in {mark}{}, {}", place.name, state.name)
         }
     };
     let body = match (words, new) {
-        (true, _) => model::preview(&newest.text),
+        (true, _) => model::preview(state, &newest.text),
         (false, 1) => "1 new message".to_owned(),
         (false, new) => format!("{new} new messages"),
     };
@@ -352,13 +401,14 @@ impl Earlybird {
     }
 
     /// Notices what is new since the last time, and says it if nobody is looking. For the main window.
-    pub fn notice_news(&mut self, cx: &mut Context<Self>) {
+    pub fn notice_news(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.main.is_some() {
             return;
         }
         let client = self.client.clone();
         let away = self.is_away(cx);
-        let (now, asking, rooms) = {
+        let for_window = !away;
+        let (mut now, asking, rooms) = {
             let node = client.node();
             let servers = node.my_servers();
             let rooms: Vec<Spot> = servers
@@ -368,28 +418,44 @@ impl Earlybird {
                 .collect();
             (all_unread(&node), friends::waiting(&node), rooms)
         };
-        self.tell_tray(now.values().sum::<usize>() + asking);
-        let (more, read) = self.noticed.compare(now.clone());
-        read.into_iter().for_each(|spot| take_back(&tag(spot)));
+        // What a window of its own shows is read there in a moment.
+        let beside = cx.active_window().and_then(|active| self.shown_beside(active));
+        if let Some(new) = beside.and_then(|spot| now.get_mut(&spot)) {
+            *new = New::default();
+        }
+        self.tell_tray(now.values().map(|new| new.messages).sum::<usize>() + asking);
+        let Changes { more, tagged, read } = self.noticed.compare(now.clone());
+        read.iter().for_each(|spot| take_back(&tag(*spot)));
+        self.take_down(read.into_iter().map(tag).collect(), window, cx);
 
         let mut found = Vec::new();
-        if away {
+        {
             let node = client.node();
             let wanted = messages(&node);
+            let is_ours =
+                |spot: &Spot| tagged.contains(spot) || node.talk(&spot.0).is_some_and(|talk| !talk.is_channel());
             let shown = |spot: &&Spot| match wanted {
-                Messages::All => true,
-                Messages::Private => node.talk(&spot.0).is_some_and(|talk| !talk.is_channel()),
+                Messages::All => !for_window || is_ours(spot),
+                Messages::Private => is_ours(spot),
                 Messages::None => false,
             };
             let more: Vec<&Spot> = more.iter().filter(shown).collect();
             if more.len() > MOST {
-                let new: usize = more.iter().map(|spot| now[*spot]).sum();
+                let new: usize = more.iter().map(|spot| now[*spot].messages).sum();
                 let title = format!("{new} new messages in {} conversations", more.len());
-                let body = "Click here to see them.".into();
+                let body = if for_window { "" } else { "Click here to see them." }.into();
                 found.push(Notice { tag: "many".into(), title, body, target: Target::Window });
             } else {
-                found.extend(more.iter().filter_map(|spot| about_message(&node, **spot, now[*spot], words(&node))));
+                // The window shows the words anyway.
+                let words = for_window || words(&node);
+                let about =
+                    |spot: &&Spot| about_message(&node, **spot, now[*spot].messages, tagged.contains(*spot), words);
+                found.extend(more.iter().filter_map(about));
             }
+        }
+
+        if for_window {
+            found.drain(..).for_each(|notice| self.pop_up(notice, window, cx));
         }
 
         let ours = client.voice().map(|spot| (spot.server, spot.channel));
@@ -418,6 +484,46 @@ impl Earlybird {
             }
         }
         found.into_iter().for_each(show);
+    }
+
+    /// Closes the pop-ups about what was read, in whichever window they are.
+    fn take_down(&self, tags: Vec<String>, window: &Window, cx: &mut Context<Self>) {
+        if tags.is_empty() {
+            return;
+        }
+        let main = window.window_handle();
+        let windows: Vec<_> = self.outside.iter().map(|outside| outside.window).chain([main]).collect();
+        cx.defer(move |cx| {
+            for one in windows {
+                let _ = one.update(cx, |_, window, cx| {
+                    tags.iter()
+                        .for_each(|tag| window.remove_notification1::<PopUp>(SharedString::from(tag.clone()), cx));
+                });
+            }
+        });
+    }
+
+    /// Says it in the window that is being used. A newer one about the same takes its place.
+    fn pop_up(&self, notice: Notice, window: &Window, cx: &mut Context<Self>) {
+        let (app, main) = (cx.weak_entity(), window.window_handle());
+        let used = cx.active_window().filter(|active| self.shown_beside(*active).is_some()).unwrap_or(main);
+        let Notice { tag, title, body, target } = notice;
+        #[cfg(feature = "driver")]
+        eprintln!("pop-up: {title} | {body}");
+        let note = Notification::new().id1::<PopUp>(SharedString::from(tag)).title(title).message(body);
+        let note = note.on_click(move |_, _, cx| {
+            let (app, target) = (app.clone(), target.clone());
+            // Not now: it may be this very window that is clicked.
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    app.update(cx, |app, cx| app.follow(target, window, cx))
+                });
+            });
+        });
+        cx.defer(move |cx| {
+            let _ = used.update(cx, |_, window, cx| window.push_notification(note, cx));
+        });
     }
 
     /// Goes to what a notification was about.
@@ -452,13 +558,22 @@ mod tests {
     #[test]
     fn only_what_came_since_is_news() {
         let mut noticed = Noticed::default();
+        let new = |messages, tags| New { messages, tags };
         let at = |a, b| HashMap::from([(A, a), (B, b)]);
-        assert_eq!(noticed.compare(at(4, 0)), (vec![], vec![]), "what was there at the start is not");
-        assert_eq!(noticed.compare(at(4, 1)), (vec![B], vec![]));
-        assert_eq!(noticed.compare(at(4, 1)), (vec![], vec![]));
-        assert_eq!(noticed.compare(at(0, 2)), (vec![B], vec![A]), "one was read, the other goes on");
+        let mut changes = |now| {
+            let Changes { more, tagged, read } = noticed.compare(now);
+            (more, tagged, read)
+        };
+        assert_eq!(changes(at(new(4, 1), new(0, 0))), (vec![], vec![], vec![]), "what was there at the start is not");
+        assert_eq!(changes(at(new(4, 1), new(1, 0))), (vec![B], vec![], vec![]));
+        assert_eq!(changes(at(new(4, 1), new(1, 0))), (vec![], vec![], vec![]));
+        assert_eq!(changes(at(new(4, 1), new(2, 1))), (vec![B], vec![B], vec![]), "this one names us");
+        assert_eq!(changes(at(new(4, 1), new(3, 1))), (vec![B], vec![], vec![]), "and this one does not");
+        // Changing an old message to name us is no news.
+        assert_eq!(changes(at(new(4, 2), new(3, 1))), (vec![], vec![], vec![]));
+        assert_eq!(changes(at(new(0, 0), new(4, 1))), (vec![B], vec![], vec![A]), "one was read, the other goes on");
         // A server we are no longer on.
-        assert_eq!(noticed.compare(HashMap::from([(A, 0)])), (vec![], vec![B]));
+        assert_eq!(changes(HashMap::from([(A, new(0, 0))])), (vec![], vec![], vec![B]));
     }
 
     #[test]

@@ -144,7 +144,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
     let said = first.map_or(&[][..], |c| state.messages(&c.id));
     let latest: Vec<_> = said[said.len().saturating_sub(4)..]
         .iter()
-        .map(|m| (Who::on(state, &m.author), in_words(&m.text), moment(m.ts)))
+        .map(|m| (Who::on(state, &m.author), in_words(state, &m.text), moment(m.ts)))
         .collect();
     let (name, parts, has_rules) = (state.name.clone(), described(state, cx), !state.rules.is_empty());
     drop(node);

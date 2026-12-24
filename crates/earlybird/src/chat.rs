@@ -27,6 +27,7 @@ use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
 use crate::sidebar::{COLUMN, RAIL, find, tool};
 use crate::skies::{sky::ours, view_here};
+use crate::tagging;
 use crate::talks;
 use crate::theme::palette;
 
@@ -314,7 +315,7 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                     let state = node.server(&server)?;
                     let (from, message) = state.channel(&id).filter(|c| c.kind == ChannelKind::Thread)?.from?;
                     let said = state.message(&message).map_or("a message that is gone".into(), |m| {
-                        format!("what {} said: “{}”", state.name_of(&m.author), model::preview(&m.text))
+                        format!("what {} said: “{}”", state.name_of(&m.author), model::preview(state, &m.text))
                     });
                     Some(format!("Started in #{} from {said}", state.channel(&from)?.name))
                 })
@@ -430,13 +431,17 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
     let pointed = app.pointed == Some(at) || app.pointed == Some(Pointed::Tools(id));
     let mut block = div()
         .id(SharedString::from(hex(&id)))
-        .aria_label(format!("{}: {}", m.author.name, model::in_words(&m.text)))
+        .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
         .test_support()
         .relative()
         .pl(px(INDENT))
         .pr(px(48.))
         .py(px(2.))
-        .when(pointed, |this| this.bg(p.row))
+        .when(m.tags_us, |this| {
+            let edge = div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(p.gold);
+            this.bg(p.gold.opacity(0.1)).child(edge)
+        })
+        .when(pointed, |this| this.bg(if m.tags_us { p.gold.opacity(0.16) } else { p.row }))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)));
 
     for (n, (who, said)) in m.replies.iter().enumerate() {
@@ -526,7 +531,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
         .children(words)
         .children(cards)
         .children(after)
-        .when(pointed, |this| this.child(tools(m, !has_files, threads, cx).top(px(-18.)).right_4()))
+        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(-18.)).right_4()))
         .into_any_element()
 }
 
@@ -560,6 +565,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
     let bare = pieces(&m.text).iter().all(|piece| match piece {
         Piece::Text(text) => text.trim().is_empty(),
         Piece::Custom(_) | Piece::Shared(_) => true,
+        Piece::Tag(_) => false,
     });
     let around = (!words.is_empty()).then(|| {
         let around = div().max_w(px(BUBBLE)).children(words);
@@ -570,7 +576,8 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         if mine {
             around.rounded_br(px(6.)).bg(ours(view_here(app))).text_color(white())
         } else {
-            around.rounded_tl(px(6.)).bg(p.surface).text_color(p.text)
+            let around = around.rounded_tl(px(6.)).bg(p.surface).text_color(p.text);
+            around.when(m.tags_us, |this| this.border_2().border_color(p.gold))
         }
     });
     let said_at = |words: String| div().flex_none().text_size(px(14.)).text_color(p.muted).child(words);
@@ -620,7 +627,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
     let up = if nameless { -28. } else { -16. };
     div()
         .id(SharedString::from(hex(&id)))
-        .aria_label(format!("{}: {}", m.author.name, model::in_words(&m.text)))
+        .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
         .test_support()
         .relative()
         .w_full()
@@ -632,7 +639,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .children(photo)
         .child(column)
-        .when(pointed, |this| this.child(tools(m, !has_files, threads, cx).top(px(up)).right(px(EDGE))))
+        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(up)).right(px(EDGE))))
         .into_any_element()
 }
 
@@ -653,7 +660,7 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
     let wordless = !cards.is_empty()
         && pieces(&m.text).iter().all(|piece| match piece {
             Piece::Text(text) => text.trim().is_empty(),
-            Piece::Custom(_) => false,
+            Piece::Custom(_) | Piece::Tag(_) => false,
             Piece::Shared(_) => true,
         });
     let has_files = !cards.is_empty();
@@ -674,7 +681,7 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
                 .child(SharedString::from(text.to_owned()))
                 .into_any_element()
         } else {
-            emoji::text(app, text, cx).into_any_element()
+            emoji::text(app, text, m.mine && style.design == Design::Skies, cx).into_any_element()
         });
     }
     let cards = cards.into_iter().chain(codes::cards(&m.text, m.mine, cx)).collect();
@@ -768,7 +775,7 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
 }
 
 /// What can be done with a message, over its top edge while it is pointed at.
-fn tools(m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> Stateful<Div> {
+fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> Stateful<Div> {
     let p = palette(cx);
     let id = m.id;
     let at = Pointed::Tools(id);
@@ -801,7 +808,7 @@ fn tools(m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybi
     let more = tool("more-emoji", IconName::FaceSlightlySmilingPlus, "React with another")
         .small()
         .on_click(cx.listener(move |app, _, window, cx| emoji::pick(app, emoji::Use::React(id), false, window, cx)));
-    let text = model::in_words(&m.text);
+    let text = app.in_words(&m.text);
     let reply = tool("reply", IconName::Reply, "Reply")
         .small()
         .on_click(cx.listener(move |app, _, window, cx| app.start_reply(id, window, cx)));
@@ -913,6 +920,7 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
         .flex_none()
         .flex()
         .flex_col()
+        .children(tagging::list(app, cx))
         .children(above)
         .child(
             div()
@@ -925,6 +933,9 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                 .when(!joined, |this| this.rounded_t(px(corner)))
                 .bg(p.field)
                 .capture_action(cx.listener(Earlybird::on_up))
+                .capture_action(cx.listener(Earlybird::on_down))
+                .capture_action(cx.listener(Earlybird::on_enter))
+                .capture_action(cx.listener(Earlybird::on_tab))
                 .capture_action(cx.listener(Earlybird::on_escape))
                 .child(files::button(cx))
                 .child(Textarea::new(&app.composer).appearance(false).text_size(px(style.said)).flex_1())

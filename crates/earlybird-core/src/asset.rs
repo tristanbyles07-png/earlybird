@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Serialize};
 
-use crate::{EventId, Key, PictureId, Shared};
+use crate::{EventId, Key, PictureId, Shared, Tag};
 
 /// Most of one kind on a server.
 pub(crate) const MAX_ASSETS: usize = 500;
@@ -76,6 +76,8 @@ pub enum Piece<'a> {
     Custom(Custom),
     /// A folder or a file to fetch.
     Shared(Shared),
+    /// Someone who is told about it.
+    Tag(Tag),
 }
 
 pub fn pieces(text: &str) -> Vec<Piece<'_>> {
@@ -86,7 +88,8 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
         let found = end.and_then(|end| {
             let inside = &text[open..end];
             let custom = Custom::parse(inside).map(Piece::Custom);
-            Some((end, custom.or_else(|| Shared::parse(inside).map(Piece::Shared))?))
+            let shared = || Shared::parse(inside).map(Piece::Shared);
+            Some((end, custom.or_else(shared).or_else(|| Tag::parse(inside).map(Piece::Tag))?))
         });
         let Some((end, piece)) = found else {
             at = open + 1;
@@ -108,7 +111,7 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
 pub(crate) fn files_in(text: &str) -> impl Iterator<Item = PictureId> + use<'_> {
     pieces(text).into_iter().filter_map(|piece| match piece {
         Piece::Custom(custom) => Some(custom.file),
-        Piece::Text(_) | Piece::Shared(_) => None,
+        Piece::Text(_) | Piece::Shared(_) | Piece::Tag(_) => None,
     })
 }
 
@@ -116,7 +119,7 @@ pub(crate) fn files_in(text: &str) -> impl Iterator<Item = PictureId> + use<'_> 
 pub fn files_shared_in(text: &str) -> impl Iterator<Item = Shared> + use<'_> {
     pieces(text).into_iter().filter_map(|piece| match piece {
         Piece::Shared(shared) => Some(shared),
-        Piece::Text(_) | Piece::Custom(_) => None,
+        Piece::Text(_) | Piece::Custom(_) | Piece::Tag(_) => None,
     })
 }
 

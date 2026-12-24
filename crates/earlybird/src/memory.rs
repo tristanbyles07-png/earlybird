@@ -92,7 +92,7 @@ impl Earlybird {
     }
 
     /// Puts what was half written in this channel back into the message box.
-    pub fn show_half_written(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_half_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page.filter(|_| self.main.is_none());
         let text = page.and_then(|page| self.client.node().half_written(&page)).unwrap_or_default();
         self.set_composer(&text, window, cx);

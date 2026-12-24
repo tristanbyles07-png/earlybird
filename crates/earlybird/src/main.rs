@@ -43,6 +43,8 @@ mod soundcheck;
 mod sounds;
 mod stage;
 mod status;
+mod tagging;
+mod tags;
 mod talks;
 mod theme;
 mod tray;

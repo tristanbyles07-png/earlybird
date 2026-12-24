@@ -11,13 +11,13 @@ use gpui_kit::*;
 
 use super::wire::{Seat, Wire, wire};
 use super::{Ink, Kind, below, button, count};
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, tagged, unread};
 use crate::design::style;
 use crate::model::{self, Who};
 use crate::profile::{self, Pointed, face};
 use crate::screen::Place;
 use crate::settings::Section;
-use crate::sidebar::tool;
+use crate::sidebar::{tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
 use crate::{channels, events, friends, pages, roles, talks, voice};
@@ -118,7 +118,7 @@ fn last_said(app: &Earlybird, server: &ServerId, channel: &EventId) -> Option<St
     let state = node.server(server)?;
     let last = state.messages(channel).last()?;
     let who = if last.author == node.me() { "You".to_owned() } else { state.name_of(&last.author) };
-    Some(format!("{who}: {}", model::preview(&last.text)))
+    Some(format!("{who}: {}", model::preview(state, &last.text)))
 }
 
 /// A channel to write in, as listed.
@@ -128,6 +128,7 @@ struct Line {
     name: String,
     icon: Option<IconName>,
     new: usize,
+    tagged: bool,
     thread: bool,
 }
 
@@ -143,6 +144,7 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         name: c.name.clone(),
         icon: c.gathering.map(|_| IconName::CalendarClock),
         new: unread(&node, &server, &c.id),
+        tagged: tagged(&node, &server, &c.id),
         thread: c.from.is_some(),
     });
     let private = talks::channels_beside(&node, &server, app.sight).into_iter().map(|id| Line {
@@ -151,6 +153,7 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         name: talks::title(&node, &id),
         icon: Some(IconName::Lock),
         new: unread(&node, &id, &id),
+        tagged: tagged(&node, &id, &id),
         thread: false,
     });
     let lines: Vec<Line> = public.chain(private).collect();
@@ -204,7 +207,7 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
 }
 
 fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
-    let Line { server, id, name, icon, new, thread } = line;
+    let Line { server, id, name, icon, new, tagged, thread } = line;
     let open = app.reading() == Some(id);
     let new = if open { 0 } else { new };
     let said = (new > 0).then(|| last_said(app, &server, &id)).flatten();
@@ -219,6 +222,7 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         })
         .child(words(name, said, new > 0 || open, ink))
         .children(icon.map(|icon| Icon::new(icon).size(px(16.)).text_color(ink.soft)))
+        .when(tagged && !open, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count(new, cx)))
         .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)))
         .into_any_element()
@@ -425,6 +429,7 @@ pub fn talks_beside(
                 .test_support()
                 .child(picture)
                 .child(words(talk.name, said, open || talk.new > 0, ink))
+                .when(talk.tagged, |this| this.child(tag_badge(cx)))
                 .when(talk.new > 0, |this| this.child(count(talk.new, cx)))
                 .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
                 .into_any_element()

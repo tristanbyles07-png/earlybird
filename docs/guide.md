@@ -68,6 +68,17 @@ for the first time, a member has to be online.
 Messages stay on your PC when you close Earlybird, private ones too. It opens again
 where you left it, with whatever you had not finished writing.
 
+### Tagging someone
+
+Type `@` in the message box to see who you can tag in this chat. A few letters of a name
+narrow the list; the arrow keys and Enter, Tab or a click pick someone. You can also type
+the whole name yourself, as in `@tristan`. `@everyone` tells everyone who can read the chat,
+and anyone may use it.
+
+Whoever you tag gets a notification, the message stands out for them, and the channel has an
+**@** beside it until they have read it. Changing a message to tag someone does not
+notify them. Friends on 0.1.1 or older are not told, and see a code in place of the name.
+
 ## Roles
 
 Click the server's name, then **Server settings** and **Roles**. A role has a name,
@@ -187,6 +198,9 @@ While you are not in Earlybird, Windows tells you about messages, someone starti
 friend requests, and events you said you would come to. Click one to go there. They make
 no sound, and those about messages go away once you have read them. If you never see any, they may
 be turned off in Windows. The settings page below says so.
+
+While you are in Earlybird but in another chat, private messages and messages that tag you
+pop up in the window instead.
 
 **Settings, under While you are away**, has all of it: which messages you hear about, whether
 what was written is shown, and whether closing the window quits instead. Once Earlybird is

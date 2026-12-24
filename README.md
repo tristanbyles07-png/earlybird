@@ -50,7 +50,7 @@ better picture.
 
 | | |
 |---|---|
-| **Servers and channels** | Replies, reactions, threads, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
+| **Servers and channels** | Replies, reactions, threads, tagging people with `@`, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
 | **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans, and a test lets you hear what your friends will |

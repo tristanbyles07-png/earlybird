@@ -336,7 +336,7 @@ impl Settings {
         };
         let kinds = [
             (Messages::All, "all", "All"),
-            (Messages::Private, "private", "Private ones only"),
+            (Messages::Private, "private", "Private ones and tags"),
             (Messages::None, "none", "None"),
         ];
         let kinds = kinds.map(|(kind, value, label)| {
@@ -421,7 +421,11 @@ impl Settings {
         let told = part("WINDOWS NOTIFICATIONS FOR MESSAGES", cx)
             .children(held_back)
             .child(div().flex().gap_2().children(kinds))
-            .child(note("Only while you are not in Earlybird. They make no sound.", cx))
+            .child(note(
+                "Only while you are not in Earlybird. They make no sound. Private messages and tags also pop up in the \
+                 window, while you are in another chat.",
+                cx,
+            ))
             .child(shown)
             .child(called);
         div().flex().flex_col().gap_6().child(running).child(told)

@@ -234,6 +234,11 @@ impl Desk {
         self.log().contains(text)
     }
 
+    /// How many times it has.
+    pub fn said_times(&self, text: &str) -> usize {
+        self.log().matches(text).count()
+    }
+
     fn log(&self) -> String {
         std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name))).unwrap_or_default()
     }

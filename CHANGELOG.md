@@ -31,6 +31,9 @@ they change to this one too.
   come back, right-click it to quit. A call ends when you close the window. The first time, it asks whether you want this
 - Windows notifications while you are not in Earlybird: messages, a call that starts, friend requests, and events you said
   you would come to. A click leads there. Choose which ones, and whether they show what was written
+- Tag someone with `@` and their name, or everyone with `@everyone`: they get a notification, the message stands out for them,
+  and the channel is marked with an @. Type `@` to pick from a list. Friends on 0.1.1 see a code in place of the name
+- Private messages, and messages that tag you, pop up in the window while you are in another chat
 - It can start with Windows, out of sight, once it is installed. That is off until you turn it on
 - All of this is in Settings, under While you are away
 
