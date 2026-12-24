@@ -1,10 +1,11 @@
 //! The computer's sound that goes with a share, through Windows' "process loopback": for a screen, what every program
-//! but Earlybird plays (so voices aren't sent back to the people who said them); for a window, only its own program.
-//! Delivered as 48 kHz stereo, left and right in turn.
+//! plays; for a window, only its own program. Calls are left out (see `programs`), so voices aren't sent back to the
+//! people who said them. Delivered as 48 kHz stereo, left and right in turn.
 
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -23,35 +24,21 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::BLOB;
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
+use windows::Win32::System::SystemServices::MAXIMUM_WAIT_OBJECTS;
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForMultipleObjects};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, Interface as _, Owned, Ref, implement};
 
 use crate::mf::Media;
-use crate::sources::{Source, program_of};
+use crate::mixer::Mixer;
+use crate::programs::{self, Programs, Tap, Wanted};
 
 const RATE: u32 = 48_000;
 
-/// Which sound to take.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tap {
-    /// What this program and those it started play.
-    Only(u32),
-    /// Everything except what this program and those it started play.
-    AllBut(u32),
-    /// A quiet made-up tone, for the test pattern.
-    Tone,
-}
-
-impl Tap {
-    pub(crate) fn of(source: &Source) -> Self {
-        match source {
-            Source::Screen { .. } => Tap::AllBut(unsafe { GetCurrentProcessId() }),
-            Source::Window { handle, .. } => Tap::Only(program_of(*handle)),
-            Source::Pattern => Tap::Tone,
-        }
-    }
-}
+/// How often to look for programs that started or stopped. A call that starts is not let in for longer than this.
+const LOOK: Duration = Duration::from_millis(500);
+/// Once nothing has arrived for this long, nothing plays.
+const QUIET: Duration = Duration::from_millis(60);
 
 /// Sends chunks of sound until dropped.
 pub(crate) struct Sound {
@@ -61,7 +48,17 @@ pub(crate) struct Sound {
 }
 
 impl Sound {
-    pub(crate) fn start(tap: Tap, chunks: async_channel::Sender<Vec<f32>>) -> Result<Self> {
+    pub(crate) fn start(wanted: Wanted, chunks: async_channel::Sender<Vec<f32>>) -> Result<Self> {
+        Self::start_in(unsafe { GetCurrentProcessId() }, wanted, programs::heard, chunks)
+    }
+
+    /// `me` is the program whose call is to be left out, and `heard` finds the programs that may play something.
+    pub(crate) fn start_in(
+        me: u32,
+        wanted: Wanted,
+        heard: Heard,
+        chunks: async_channel::Sender<Vec<f32>>,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let problem = Arc::new(Mutex::new(None));
         let (ready, started) = mpsc::channel();
@@ -69,11 +66,11 @@ impl Sound {
             let (stop, problem) = (stop.clone(), problem.clone());
             move || {
                 ahead_of_others();
-                if tap == Tap::Tone {
+                if wanted == Wanted::Tone {
                     let _ = ready.send(Ok(()));
                     return tone(&chunks, &stop);
                 }
-                let recording = match Loopback::open(tap) {
+                let recording = match Recording::start(me, wanted, heard) {
                     Ok(recording) => recording,
                     Err(error) => {
                         let _ = ready.send(Err(error));
@@ -130,17 +127,122 @@ fn tone(chunks: &async_channel::Sender<Vec<f32>>, stop: &AtomicBool) {
     }
 }
 
-/// Fields drop in this order: the audio objects, then COM.
+type Heard = fn() -> Result<Vec<u32>>;
+
+/// Finds out what to listen to, again and again. It takes Windows a while to say what runs and plays, and the sound cannot
+/// wait for that, so this has a thread of its own.
+struct Lookout {
+    /// Has it look at once. The thread ends when this is gone.
+    again: mpsc::Sender<()>,
+    found: mpsc::Receiver<Result<Vec<Tap>>>,
+}
+
+impl Lookout {
+    fn start(me: u32, wanted: Wanted, heard: Heard) -> Result<Self> {
+        let (again, asked) = mpsc::channel();
+        let (sender, found) = mpsc::channel();
+        std::thread::Builder::new().name("earlybird-share-lookout".into()).spawn(move || {
+            let com = Media::start();
+            let look = || {
+                com.as_ref().map_err(|error| anyhow!("{error:#}"))?;
+                let mut problem = None;
+                let heard = || heard().map_err(|error| problem = Some(error)).unwrap_or_default();
+                let taps = Programs::running()?.taps(wanted, me, heard);
+                problem.map_or(Ok(taps), |error| Err(error.context("Windows does not say what plays")))
+            };
+            while sender.send(look()).is_ok() && asked.recv_timeout(LOOK) != Err(RecvTimeoutError::Disconnected) {}
+        })?;
+        Ok(Self { again, found })
+    }
+}
+
+/// Everything being listened to. Fields drop in this order: the audio objects, then COM.
+struct Recording {
+    lookout: Lookout,
+    taps: Vec<(Tap, Loopback)>,
+    mixer: Mixer<Tap>,
+    _com: Media,
+}
+
+impl Recording {
+    fn start(me: u32, wanted: Wanted, heard: Heard) -> Result<Self> {
+        let com = Media::start()?;
+        let lookout = Lookout::start(me, wanted, heard)?;
+        let first = lookout.found.recv()??;
+        let mut recording = Self { lookout, taps: Vec::new(), mixer: Mixer::new(), _com: com };
+        recording.listen_to(&first)?;
+        Ok(recording)
+    }
+
+    /// Only to these from now on.
+    fn listen_to(&mut self, taps: &[Tap]) -> Result<()> {
+        self.taps.retain(|(tap, _)| taps.contains(tap));
+        for tap in taps {
+            if self.taps.iter().any(|(open, _)| open == tap) {
+                continue;
+            }
+            match Loopback::open(*tap) {
+                Ok(loopback) => self.taps.push((*tap, loopback)),
+                // One of several may have closed meanwhile.
+                Err(error) if taps.len() == 1 => return Err(error),
+                Err(_) => {}
+            }
+        }
+        self.mixer.keep(taps);
+        Ok(())
+    }
+
+    fn run(mut self, chunks: &async_channel::Sender<Vec<f32>>, stop: &AtomicBool) -> Result<()> {
+        let mut heard = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            match self.lookout.found.try_recv() {
+                Ok(taps) => self.listen_to(&taps?)?,
+                Err(TryRecvError::Empty) => {}
+                // A call could start unnoticed.
+                Err(TryRecvError::Disconnected) => return Err(anyhow!("nothing says what plays any more")),
+            }
+            // Nothing arrives while nothing plays, so don't wait for long.
+            let events: Vec<_> =
+                self.taps.iter().take(MAXIMUM_WAIT_OBJECTS as usize).map(|(_, one)| *one.event).collect();
+            if events.is_empty() {
+                std::thread::sleep(QUIET);
+            } else {
+                unsafe { WaitForMultipleObjects(&events, false, QUIET.as_millis() as u32) };
+            }
+            let (mixer, mut gone) = (&mut self.mixer, Vec::new());
+            for (tap, loopback) in &self.taps {
+                let read = loopback.read(|samples| {
+                    mixer.push(*tap, samples);
+                    heard = Instant::now();
+                });
+                if read.is_err() {
+                    gone.push(*tap);
+                }
+            }
+            if !gone.is_empty() {
+                // Looking has it opened again, or says why that does not work.
+                self.taps.retain(|(tap, _)| !gone.contains(tap));
+                let _ = self.lookout.again.send(());
+            }
+            let quiet = heard.elapsed() >= QUIET;
+            while let Some(mixed) = self.mixer.next(quiet) {
+                if let Err(TrySendError::Closed(_)) = chunks.try_send(mixed) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Loopback {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     event: Owned<windows::Win32::Foundation::HANDLE>,
-    _com: Media,
 }
 
 impl Loopback {
     fn open(tap: Tap) -> Result<Self> {
-        let com = Media::start()?;
         let client = activate(tap)?;
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
@@ -159,33 +261,32 @@ impl Loopback {
             let event = Owned::new(CreateEventW(None, false, false, None)?);
             client.SetEventHandle(*event)?;
             let capture: IAudioCaptureClient = client.GetService()?;
-            Ok(Self { client, capture, event, _com: com })
+            client.Start()?;
+            Ok(Self { client, capture, event })
         }
     }
 
-    fn run(&self, chunks: &async_channel::Sender<Vec<f32>>, stop: &AtomicBool) -> Result<()> {
-        unsafe { self.client.Start()? };
-        while !stop.load(Ordering::Relaxed) {
-            // Nothing arrives while nothing plays, so don't wait for long.
-            unsafe { WaitForSingleObject(*self.event, 50) };
-            while unsafe { self.capture.GetNextPacketSize()? } > 0 {
-                let (mut data, mut moments, mut flags) = (std::ptr::null_mut(), 0, 0);
-                unsafe { self.capture.GetBuffer(&mut data, &mut moments, &mut flags, None, None)? };
-                let length = moments as usize * 2;
-                let samples = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    vec![0.0; length]
-                } else {
-                    // SAFETY: the buffer holds `moments` pairs of 32-bit samples until it is released.
-                    unsafe { std::slice::from_raw_parts(data.cast::<f32>(), length) }.to_vec()
-                };
-                unsafe { self.capture.ReleaseBuffer(moments)? };
-                if let Err(TrySendError::Closed(_)) = chunks.try_send(samples) {
-                    return Ok(());
-                }
+    /// Passes on what has arrived.
+    fn read(&self, mut take: impl FnMut(&[f32])) -> Result<()> {
+        while unsafe { self.capture.GetNextPacketSize()? } > 0 {
+            let (mut data, mut moments, mut flags) = (std::ptr::null_mut(), 0, 0);
+            unsafe { self.capture.GetBuffer(&mut data, &mut moments, &mut flags, None, None)? };
+            let length = moments as usize * 2;
+            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                take(&vec![0.0; length]);
+            } else {
+                // SAFETY: the buffer holds `moments` pairs of 32-bit samples until it is released.
+                take(unsafe { std::slice::from_raw_parts(data.cast::<f32>(), length) });
             }
+            unsafe { self.capture.ReleaseBuffer(moments)? };
         }
-        unsafe { self.client.Stop()? };
         Ok(())
+    }
+}
+
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        let _ = unsafe { self.client.Stop() };
     }
 }
 
@@ -204,7 +305,6 @@ fn activate(tap: Tap) -> Result<IAudioClient> {
     let (process, mode) = match tap {
         Tap::Only(process) => (process, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE),
         Tap::AllBut(process) => (process, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE),
-        Tap::Tone => return Err(anyhow!("the test tone needs no capture")),
     };
     // Boxed so it can be left behind if Windows is still reading it when we give up.
     let mut params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {

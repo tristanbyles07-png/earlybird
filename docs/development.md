@@ -30,7 +30,7 @@ microphone, which is thrown away:
 cargo test -p earlybird-voice -- --ignored --nocapture
 ```
 
-Three screen tests also only run when asked for: they open test windows and play
+Some screen tests also only run when asked for: they open test windows and play
 a quiet tone on a virtual speaker, if there is one. Nothing else on the screen is
 captured:
 

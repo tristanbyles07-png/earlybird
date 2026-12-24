@@ -20,7 +20,8 @@ use crate::encoder::{Encoder, EncoderSettings};
 use crate::mf::Media;
 use crate::pace::{Eased, Pace};
 use crate::pattern::Pattern;
-use crate::sound::{Sound, Tap};
+use crate::programs::Wanted;
+use crate::sound::Sound;
 use crate::sources::Source;
 
 /// Send a picture at least this often, so viewers who joined a still screen get it and the numbers stay current.
@@ -171,7 +172,7 @@ impl Share {
         frames: async_channel::Sender<Arc<VideoFrame>>,
         sound: Option<async_channel::Sender<Vec<f32>>>,
     ) -> Result<Self> {
-        let tap = sound.as_ref().map(|_| Tap::of(&source));
+        let wanted = sound.as_ref().map(|_| Wanted::of(&source));
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             key_wanted: AtomicBool::new(false),
@@ -186,8 +187,8 @@ impl Share {
             .spawn(move || run(with, source, settings, frames, &thread_shared, &ready))?;
         let mut share = Self { shared, thread: Some(thread), sound: None, no_sound: None };
         started.recv().map_err(|_| anyhow!("screen sharing stopped before it started"))??;
-        if let Some((tap, chunks)) = tap.zip(sound) {
-            match Sound::start(tap, chunks) {
+        if let Some((wanted, chunks)) = wanted.zip(sound) {
+            match Sound::start(wanted, chunks) {
                 Ok(sound) => share.sound = Some(sound),
                 Err(error) => share.no_sound = Some(format!("The computer's sound is not shared: {error:#}")),
             }

@@ -2,12 +2,22 @@
 
 ## Unreleased
 
-Works together with 0.1.1.
+Works together with 0.1.1. Friends who still have that one send calls along with a stream, until they change to this one
+too.
 
 ### New
 
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
+
+### Better
+
+- A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for
+  a whole screen as well as for a window
+
+### Fixed
+
+- Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
 
 ## 0.1.1 - 2026-12-23
 

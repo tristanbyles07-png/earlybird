@@ -21,7 +21,9 @@ does not.
   never recorded or stored. Each person sends their voice to every other one, so
   it suits a handful of friends rather than a crowd.
 - **Shared screens** go straight to the people watching, encrypted on the way,
-  and are not recorded. Anyone in your voice channel can watch. If two computers
+  and are not recorded. Anyone in your voice channel can watch. To leave calls out
+  of a stream's sound, Earlybird looks at which programs are running while you
+  share; their names stay on your PC. If two computers
   cannot connect directly, the picture goes through iroh's public relays, which
   are [rate-limited](https://docs.iroh.computer/relays/rate-limiting), so it may
   stutter or not arrive.

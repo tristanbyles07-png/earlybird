@@ -45,7 +45,7 @@ means built and tested.
 - [x] Updates from a pop-up, and an app that installs itself
 - [x] Opening where you left it, with what was half written
 - [x] Files at full speed that make room for calls and streams
-- [x] Streams watched in the app, in full screen or in a window of their own
+- [x] Streams watched in the app, in full screen or in a window of their own, and never with a call in their sound
 
 ## Next
 

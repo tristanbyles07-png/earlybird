@@ -52,7 +52,7 @@ better picture.
 | **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
 | **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, with echo cancelling and noise suppression, and a volume for each person |
-| **Screen sharing** | A screen or one window, with its sound. Watch it in the app, in full screen or in a window of its own. It uses your graphics card, and adapts when a connection cannot keep up |
+| **Screen sharing** | A screen or one window, with its sound but never your call. Watch it in the app, in full screen or in a window of its own. It uses your graphics card, and adapts when a connection cannot keep up |
 | **Files and folders** | Any size, dragged in, sent straight from your PC. They make room for calls and streams on the same connection |
 | **Making it yours** | Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and themes that set every colour |
 | **Getting together** | Events with reminders, guests who join one call with a code, and a look around a server before joining |

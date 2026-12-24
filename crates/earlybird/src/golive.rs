@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use earlybird_core::Node;
-use earlybird_screen::{Picture, Preview, Quality, Source, glimpses};
+use earlybird_screen::{Picture, Preview, Quality, Source, glimpses, is_for_calls};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -82,6 +82,8 @@ struct GoLive {
     /// What the chosen one shows now.
     picture: Option<Arc<RenderImage>>,
     problem: Option<SharedString>,
+    /// The chosen one is for calls, so its sound is not shared.
+    for_calls: bool,
     live: Option<Preview>,
     _watching: Task<()>,
     _glimpsing: Task<()>,
@@ -142,6 +144,7 @@ impl GoLive {
             choice,
             picture: None,
             problem: None,
+            for_calls: false,
             live: None,
             _watching: Task::ready(()),
             _glimpsing: glimpsing,
@@ -157,6 +160,7 @@ impl GoLive {
         self.problem = None;
         self.show(None, cx);
         let Some(source) = self.sources.get(self.chosen).cloned() else { return };
+        self.for_calls = is_for_calls(&source);
         let (sender, pictures) = async_channel::bounded(1);
         let room = ((PREVIEW.0 * scale) as u32, (PREVIEW.1 * scale) as u32);
         match Preview::start(source, room, PREVIEW_FPS, sender) {
@@ -335,13 +339,18 @@ impl Render for GoLive {
         let part = |title, inside| div().flex().flex_col().gap_2().child(small_heading(title, cx)).child(inside);
         let app = matches!(self.sources.get(self.chosen), Some(Source::Window { .. }));
         let sound = if app { "Share the app's sound too" } else { "Share the computer's sound too" };
+        let calls = match (self.for_calls, app) {
+            (true, _) => "This app is for calls, so its sound is never shared.",
+            (_, true) => "Nobody hears your call twice: it is never part of the sound.",
+            (_, false) => "Calls are left out: this one, and those in Discord and other apps for calls.",
+        };
         let cost = format!(
             "Uses about {} Mbit/s of your upload for each person watching.",
             quality.bitrate(self.choice.fps) / 1_000_000
         );
 
         // The rest of the pop-up needs this much. In a low window the preview gives way.
-        let height = (window.viewport_size().height - px(350.)).min(px(PREVIEW.1)).max(px(110.));
+        let height = (window.viewport_size().height - px(368.)).min(px(PREVIEW.1)).max(px(110.));
         let height = f32::from(height);
         let right = div()
             .flex_1()
@@ -356,13 +365,23 @@ impl Render for GoLive {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(14.)).text_color(p.text).child(sound))
-                    .child(Switch::new("sound").checked(self.choice.sound).accessibility_label(sound).on_click(
-                        cx.listener(|this, on: &bool, _, cx| {
-                            this.choice.sound = *on;
-                            cx.notify();
-                        }),
-                    )),
+                    .gap_4()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(div().text_size(px(14.)).text_color(p.text).child(sound))
+                            .child(div().text_size(px(12.)).text_color(p.muted).child(calls)),
+                    )
+                    .child(
+                        Switch::new("sound")
+                            .checked(self.choice.sound && !self.for_calls)
+                            .disabled(self.for_calls)
+                            .accessibility_label(sound)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.choice.sound = *on;
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(div().text_size(px(12.)).text_color(p.muted).child(cost));
         let buttons = div()
@@ -383,7 +402,7 @@ impl Render for GoLive {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().h(px(height + 154.)).flex().gap_4().child(list.h_full()).child(right))
+            .child(div().h(px(height + 172.)).flex().gap_4().child(list.h_full()).child(right))
             .child(buttons)
     }
 }

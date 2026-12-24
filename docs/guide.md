@@ -88,10 +88,14 @@ the voice channel, brings the picture back. Closing its own window also does.
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
   connection cannot keep up skips ahead, without slowing the others.
-- A screen is sent with everything the computer plays except Earlybird; a
-  window with only that program's sound. Windows documents the feature used for
-  this from build 20348 (Windows 11); where it is missing, the picture is shared
-  without sound and the panel says so.
+- A screen is sent with everything the computer plays, a window with only that
+  program's sound. Calls are never part of it: not yours, nor any in Discord,
+  TeamSpeak, Teams, Zoom, Slack, Signal, Telegram, WhatsApp and other apps for
+  calls. So nobody hears themselves or your friends twice.
+- Two kinds of call cannot be told apart from the rest: voice chat built into a
+  game, and a call in a browser tab.
+- Windows documents the feature used for this from build 20348 (Windows 11);
+  where it is missing, the picture is shared without sound and the panel says so.
 - Use headphones while sharing sound, or your microphone picks it up too and the
   others hear it twice.
 - On Windows 11 nothing on screen marks what is being shared, so look at the call
