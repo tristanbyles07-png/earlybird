@@ -9,6 +9,7 @@ use earlybird_core::{
     Backup, ChannelKind, EventId, Key, MAX_REPLIES, Node, ServerId, ShareId, files_shared_in, now_ms,
 };
 use earlybird_net::{Client, Reach, Update};
+use earlybird_voice::SoundCheck;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::{Escape, InputEvent, InputState, MoveUp, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -94,6 +95,8 @@ pub struct Earlybird {
     pub remembering: Task<()>,
     /// The voice call we are in, if any.
     pub call: Option<Call>,
+    /// While we test our microphone and headphones.
+    pub sound_check: Option<SoundCheck>,
     pub stage: Stage,
     /// Kept from one call to the next.
     pub muted: bool,
@@ -270,6 +273,7 @@ impl Earlybird {
             window_at: None,
             remembering: Task::ready(()),
             call: None,
+            sound_check: None,
             stage: Stage::default(),
             muted: false,
             deafened: false,

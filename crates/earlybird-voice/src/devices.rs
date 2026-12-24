@@ -24,6 +24,11 @@ pub fn output_devices() -> Vec<DeviceInfo> {
     cpal::default_host().output_devices().map_or_else(|_| Vec::new(), describe)
 }
 
+/// The id of the microphone that is used if this one is chosen, or none. It is not opened.
+pub fn microphone(chosen: Option<&str>) -> Option<String> {
+    Some(pick(chosen, true).ok()?.id().ok()?.to_string())
+}
+
 fn describe(devices: impl Iterator<Item = Device>) -> Vec<DeviceInfo> {
     devices
         .filter_map(|d| {
@@ -70,6 +75,8 @@ pub(crate) struct Capture {
     queue: Queue,
     failed: Arc<AtomicBool>,
     pub rate: u32,
+    /// Which one it is. Not always the one chosen, as that may be unplugged.
+    pub id: Option<String>,
 }
 
 impl Capture {
@@ -82,6 +89,7 @@ impl Capture {
     /// Opened but not started: nothing is recorded yet.
     fn ready(chosen: Option<&str>) -> Result<Self> {
         let device = pick(chosen, true)?;
+        let id = device.id().ok().map(|id| id.to_string());
         let supported = device.default_input_config().context("cannot use the microphone")?;
         let config = supported.config();
         let (queue, failed) = (Queue::default(), Arc::default());
@@ -92,7 +100,7 @@ impl Capture {
             SampleFormat::U16 => input::<u16>(&device, config, &queue, &failed),
             other => bail!("the microphone uses a format Earlybird cannot read ({other})"),
         }?;
-        Ok(Self { _stream: stream, queue, failed, rate: config.sample_rate })
+        Ok(Self { _stream: stream, queue, failed, rate: config.sample_rate, id })
     }
 
     /// Moves what was captured since last time onto `into`.

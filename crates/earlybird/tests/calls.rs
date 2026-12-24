@@ -114,6 +114,154 @@ fn noise_cancelling_can_be_chosen_in_a_call() {
     assert!(means("hear everything around you"), "it is remembered");
 }
 
+/// Opens the settings for voice and screen.
+fn open_voice_settings(desk: &Desk) {
+    desk.key("ctrl-,");
+    until("the settings open", || desk.shows("Voice and screen"));
+    desk.click("Voice and screen");
+    until("the page opens", || desk.shows("Settings: Voice and screen"));
+    pause(300);
+}
+
+/// Whether something can be seen, and is not scrolled away.
+fn in_sight(desk: &Desk, label: &str) -> bool {
+    desk.called(label).is_some_and(|found| found.visible)
+}
+
+/// Picks another device from one of the two lists.
+fn pick(desk: &Desk, list: &str, now: &str, wanted: &str) {
+    desk.click(&format!("{list}: {now}"));
+    until("the list opens at the one in use", || in_sight(desk, now) && desk.called(now).unwrap().checked);
+    pause(300);
+    let [from, to] = [now, wanted].map(|label| desk.called(label).unwrap().top);
+    // Of those above it, one sees half a line at the most.
+    if to < from || !in_sight(desk, wanted) {
+        desk.scroll(now, if to < from { -2000 } else { 2000 });
+        pause(300);
+        until("one scrolls to the other", || in_sight(desk, wanted));
+    }
+    desk.click(wanted);
+    until("it is chosen", || desk.shows(&format!("{list}: {wanted}")) && desk.called(wanted).is_none());
+}
+
+#[test]
+#[ignore = "opens a copy of the app on the desktop"]
+fn a_microphone_and_headphones_are_picked_from_lists() {
+    let mut ada = Desk::open("calls", "devices", SIZE, &[]);
+    ada.go_by("Ada");
+    open_voice_settings(&ada);
+    let [first, last] = [1, 12].map(|n| format!("Microphone {n} (made up for tests)"));
+    let place = |label: &str| ada.called(label).unwrap_or_else(|| panic!("{label} is not shown"));
+    let both = ["Microphone: System default", "Headphones or speakers: System default"];
+    assert!(both.map(place).iter().all(|list| list.height < 40.), "they take up a line");
+
+    ada.click(both[0]);
+    until("the list opens", || in_sight(&ada, &first));
+    pause(300);
+    ada.picture("microphones");
+    assert!(place("System default").checked && !place(&last).visible, "there is more to it than one sees");
+    ada.key("escape");
+    until("the list closes", || !ada.shows(&first));
+    pick(&ada, "Microphone", "System default", &last);
+    pick(&ada, "Headphones or speakers", "System default", "Headphones 3 (made up for tests)");
+    ada.key("escape");
+    pause(300);
+    open_voice_settings(&ada);
+    pick(&ada, "Headphones or speakers", "Headphones 3 (made up for tests)", "Headphones 5 (made up for tests)");
+    pick(&ada, "Microphone", &last, "System default");
+
+    ada.resize((900, 560));
+    pause(500);
+    let both = ["Microphone: System default", "Headphones or speakers: Headphones 5 (made up for tests)"];
+    let [microphone, headphones] = both.map(|label| ada.called(label).unwrap());
+    assert_eq!(microphone.top, headphones.top, "side by side in the smallest window as well");
+    assert!(microphone.left + microphone.width < headphones.left);
+    assert!(headphones.left + headphones.width < ada.shape().0);
+    ada.click(both[1]);
+    pause(500);
+    ada.picture("smallest-window");
+}
+
+#[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn we_hear_ourselves_and_set_what_is_cut() {
+    let ada = Desk::open("calls", "tester", SIZE, &[]);
+    let bo = Desk::open("calls", "friend", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    open_voice_settings(&ada);
+    let cut = || -> i32 {
+        let text = ada.part("cut").unwrap().label;
+        text.strip_prefix('−').unwrap().strip_suffix(" dB").unwrap().parse().unwrap()
+    };
+    let automatic = || ada.called("Automatic").unwrap().checked;
+    assert!(automatic() && cut() == 60 && ada.part("friends-hear").is_none());
+
+    // The made-up voice speaks all the time, and is about as loud as anyone.
+    ada.click("Test my sound");
+    until("a sound to know the headphones by", || ada.said("chime: Join"));
+    until("the voice comes through", || ada.shows("Friends hear this."));
+    until("the handle moves by itself", || cut() < 57);
+    ada.picture("test");
+    until("Ada gets to hear it, though it never stops", || ada.shows("This is what friends hear."));
+    until("and can speak again", || ada.shows("Friends hear this."));
+    ada.click_across("What is cut", 0.99);
+    until("all of it is cut, and Ada hears what came before", || ada.shows("This is what friends hear."));
+    ada.picture("test-hearing");
+    until("nothing comes through", || ada.shows("Friends hear nothing."));
+    assert!(!automatic() && cut() == 11, "it stays where one puts it");
+    ada.picture("test-cut");
+    ada.key("left");
+    until("one can move it with the keyboard", || cut() == 12);
+    ada.click_across("What is cut", 0.3);
+    until("less is cut", || cut() == 59 && ada.shows("Friends hear this."));
+    ada.click("Automatic");
+    until("it moves by itself again", || automatic() && cut() < 57);
+    ada.click("Stop the test");
+    until("the test is over", || ada.shows("Test my sound") && ada.part("friends-hear").is_none());
+
+    // In a call, it holds for the others at once.
+    ada.key("escape");
+    pause(300);
+    go_in(&ada);
+    go_in(&bo);
+    let heard = |what: &str| until(what, || bo.shows("Ada in voice, speaking"));
+    // Longer than anyone still shows as speaking once they have stopped.
+    let quiet = |what: &str| {
+        pause(900);
+        assert!((0..20).all(|_| bo.shows("Ada in voice")), "{what}");
+        println!("ok   {what}");
+    };
+    heard("Bo hears Ada");
+    open_voice_settings(&ada);
+    until("the gauge shows what goes on in the call", || cut() < 57);
+    ada.click_across("What is cut", 0.99);
+    quiet("Bo hears nothing");
+    ada.click_across("What is cut", 0.3);
+    heard("Bo hears Ada again");
+    ada.click("Test my sound");
+    until("Ada tests the sound in the call", || ada.shows("Friends hear this."));
+    quiet("Bo hears nothing of that");
+    ada.picture("test-in-a-call");
+    ada.click("Stop the test");
+    heard("Bo hears Ada after the test");
+    ada.click("Test my sound");
+    quiet("Bo hears nothing of another one");
+    ada.key("escape");
+    heard("it ended when Ada left the page");
+
+    // Every microphone has a place of its own for the handle.
+    open_voice_settings(&ada);
+    assert!(!automatic() && cut() == 59, "it is remembered");
+    let [first, second] = [1, 2].map(|n| format!("Microphone {n} (made up for tests)"));
+    pick(&ada, "Microphone", "System default", &second);
+    until("another microphone starts afresh", || automatic() && cut() < 57);
+    pick(&ada, "Microphone", &second, &first);
+    until("the one that is the default is as it was, by its own name too", || !automatic() && cut() == 59);
+    heard("Bo still hears Ada");
+}
+
 #[test]
 #[ignore = "opens three copies of the app on the desktop"]
 fn a_guest_comes_into_the_call_and_is_put_out() {

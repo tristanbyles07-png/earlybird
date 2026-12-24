@@ -96,15 +96,27 @@ screens by themselves.
 A new server has a voice channel called Lounge. Owners and admins add more
 with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
 Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
+Pick your microphone and headphones in Settings, under Voice and screen.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
   only while you talk.
-- **Noise cancelling** is under Voice and screen in Settings. *Strong*, the
-  usual choice, lets only voices through: typing, clicks, fans, knocking and
-  the like are taken out, also while you talk. It runs on your PC. *Standard*
-  takes out steady noise such as a fan, and is 0.02 seconds faster. Choose *Off*
-  to play an instrument for the others.
+- **Noise cancelling** is on the same page. *Strong*, the usual choice, lets only
+  voices through: typing, clicks, fans, knocking and the like are taken out, also
+  while you talk. It runs on your PC. *Standard* takes out steady noise such as a
+  fan, and is 0.02 seconds faster. Choose *Off* to play an instrument for the
+  others.
 - It cannot tell your voice from that of someone else in the room.
+- **Test my sound**, below that, is for trying it out. A sound tells you that you
+  picked the right headphones. Then type, click or talk: about a second after you
+  stop, you hear it back the way your friends do. If you are in a call, the others
+  hear nothing of it.
+- The **gauge** shows how loud you are, during a test and in a call. What is
+  quieter than its handle is not sent. If friends hear your keyboard, type, and
+  move the handle just past the thin line, which marks the loudest key. If they
+  miss some of your words, move it to the left. The handle has a place of its own
+  for each microphone, and on *Automatic* it moves by itself.
+- Once you speak, all of it is sent until you stop, so the gauge does not take a
+  keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than
   packing it does: at 256 kbit/s what comes out is within a fraction of a decibel
   of what went in.

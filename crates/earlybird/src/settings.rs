@@ -5,15 +5,17 @@ use earlybird_net::Reach;
 use earlybird_voice::{DeviceInfo, Noise};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
-use crate::design::{Design, Light, corner, letters};
+use crate::design::{Design, Light, corner, letters, quietly};
 use crate::format::{day_label, hex, local};
-use crate::pages::{boxed, head, note, part};
+use crate::pages::{self, boxed, head, note, part};
+use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
 use crate::{chimes, dialogs, files, install, looks, sounds, voice};
@@ -63,21 +65,51 @@ pub struct Settings {
     app: Entity<Earlybird>,
     me: Key,
     open: Section,
-    /// Microphones and speakers, looked up once they are wanted.
-    devices: Option<[Vec<DeviceInfo>; 2]>,
+    /// Where one speaks and listens.
+    voice: Option<VoiceParts>,
     /// Draws how far an update is.
     _updates: Subscription,
 }
 
+struct VoiceParts {
+    /// What the microphone and the speakers in use are called.
+    names: [SharedString; 2],
+    gauge: Entity<Gauge>,
+}
+
+/// Microphones first, and then speakers.
+const DEVICES: [(&str, &str); 2] = [("MICROPHONE", voice::INPUT), ("HEADPHONES OR SPEAKERS", voice::OUTPUT)];
+const DEFAULT: &str = "System default";
+
+/// How wide a page of settings is at the most.
+const WIDEST: f32 = 860.;
+/// What is between the two lists of devices.
+const BETWEEN: f32 = 16.;
+/// How much of a list shows before one scrolls, in lines of text: it ends in the middle of one, so one sees that it
+/// goes on.
+const IN_SIGHT: f32 = 13.3;
+
+/// What the device in use is called. While the one chosen is not plugged in, that is the usual one.
+fn in_use(chosen: &str, found: &[DeviceInfo]) -> String {
+    match found.iter().find(|device| device.id == chosen) {
+        Some(device) => device.name.clone(),
+        None if chosen.is_empty() => DEFAULT.to_owned(),
+        None => format!("{DEFAULT}, as yours is not plugged in"),
+    }
+}
+
 /// The page itself.
-pub fn page(app: &Earlybird, section: Section, cx: &mut Context<Earlybird>) -> AnyView {
+pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
     let (entity, me) = (cx.entity(), app.client.node().me());
     let updates = app.updates.clone();
+    let voice = (section == Section::Voice).then(|| {
+        let chosen = |key| app.client.node().setting(key).unwrap_or_default();
+        let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
+        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx) }
+    });
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
-        let devices =
-            (section == Section::Voice).then(|| [earlybird_voice::input_devices(), earlybird_voice::output_devices()]);
-        Settings { app: entity, me, open: section, devices, _updates: updates }
+        Settings { app: entity, me, open: section, voice, _updates: updates }
     });
     settings.into()
 }
@@ -195,43 +227,61 @@ impl Settings {
     }
 
     fn voice(&self, cx: &mut Context<Self>) -> Div {
+        let Some(VoiceParts { names, gauge }) = &self.voice else { return div() };
+        let wide = px((pages::room(self.app.read(cx)).min(WIDEST) - BETWEEN) / 2.);
+        let lists = [0, 1].map(|which| {
+            let list = Self::device_list(which, names[which].clone(), wide, cx);
+            part(DEVICES[which].0, cx).w(wide).child(list)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(div().flex().gap(px(BETWEEN)).children(lists))
+            .child(self.noise(cx))
+            .child(gauge.clone())
+            .child(note(
+                "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
+                 Nothing is recorded, and what you say in the test stays on this PC.",
+                cx,
+            ))
+    }
+
+    /// The microphone or the speakers in use, and all others in a list that opens below.
+    fn device_list(which: usize, name: SharedString, wide: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
-        let chosen = {
-            let app = self.app.read(cx);
-            let node = app.client.node();
-            [voice::INPUT, voice::OUTPUT].map(|key| node.setting(key).unwrap_or_default())
-        };
-        let mut page = div().flex().flex_col().gap_6();
-        let kinds = [("MICROPHONE", voice::INPUT), ("SPEAKERS", voice::OUTPUT)];
-        for ((heading, key), (found, chosen)) in kinds.into_iter().zip(self.devices.iter().flatten().zip(chosen)) {
-            let choices = std::iter::once((String::new(), "System default".to_owned()))
-                .chain(found.iter().map(|d| (d.id.clone(), d.name.clone())));
-            let mut list = part(heading, cx);
-            for (n, (id, name)) in choices.enumerate() {
-                let on = id == chosen;
-                list = list.child(
-                    Button::new((heading, n))
-                        .accessibility_label(name.clone())
-                        .w_full()
-                        .bg(if on { p.active } else { p.surface })
-                        .cursor_pointer()
-                        .child(ring(on, cx))
-                        .child(div().flex_1().min_w_0().truncate().child(name))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(|app, window, cx| app.choose_device(key, &id, window, cx), window, cx);
-                        })),
-                );
-            }
-            page = page.child(list);
-            if key == voice::INPUT {
-                page = page.child(self.noise(cx));
-            }
+        let (heading, key) = DEVICES[which];
+        let what = quietly(heading);
+        let settings = cx.entity();
+        let button = Button::new(key)
+            .accessibility_label(format!("{what}: {name}"))
+            .w_full()
+            .bg(p.surface)
+            .cursor_pointer()
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(Icon::new(IconName::ChevronDown).size(px(18.)).text_color(p.secondary));
+        // Looked up whenever it is opened, as something may have been plugged in.
+        button.dropdown_menu(move |menu, window, cx| {
+            let chosen = settings.read(cx).app.read(cx).client.node().setting(key).unwrap_or_default();
+            let usual = DeviceInfo { id: String::new(), name: DEFAULT.to_owned() };
+            let menu = menu.min_w(wide).max_w(wide).max_h(window.rem_size() * IN_SIGHT).scrollable(true);
+            let menu = menu.accessibility_label(what.clone());
+            std::iter::once(usual).chain(voice::devices(key)).fold(menu, |menu, DeviceInfo { id, name }| {
+                let settings = settings.clone();
+                let item = PopupMenuItem::new(name.clone()).checked(id == chosen);
+                menu.item(item.on_click(move |_, window, cx| {
+                    settings.update(cx, |this, cx| this.choose_device(which, &id, name.clone(), window, cx));
+                }))
+            })
+        })
+    }
+
+    fn choose_device(&mut self, which: usize, id: &str, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(|app, window, cx| app.choose_device(DEVICES[which].1, id, window, cx), window, cx);
+        if let Some(voice) = &mut self.voice {
+            voice.names[which] = name.into();
+            voice.gauge.update(cx, |gauge, cx| gauge.follow_choice(window, cx));
         }
-        page.child(note(
-            "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
-             Nothing is recorded.",
-            cx,
-        ))
     }
 
     fn noise(&self, cx: &mut Context<Self>) -> Div {
@@ -426,7 +476,7 @@ impl Render for Settings {
                 "Two looks, one app. Everything works the same in both, and only you see which one you use.",
                 self.look(cx),
             ),
-            Section::Voice => ("Your microphone, your speakers, and what the others hear of you.", self.voice(cx)),
+            Section::Voice => ("Your microphone, your headphones, and what the others hear of you.", self.voice(cx)),
             Section::Sounds => ("What you hear when something happens in a call.", self.sounds(cx)),
             Section::Identity => {
                 ("Who you are is a key on this PC. A backup is the only other one.", self.identity(cx))
@@ -436,6 +486,6 @@ impl Render for Settings {
             Section::Updates => ("New versions of Earlybird.", self.updates(cx)),
             Section::Keys => ("What the keyboard does anywhere in Earlybird.", Self::keys(cx)),
         };
-        div().max_w(px(860.)).child(head(title, about, None, cx)).child(page)
+        div().max_w(px(WIDEST)).child(head(title, about, None, cx)).child(page)
     }
 }

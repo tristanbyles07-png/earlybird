@@ -53,7 +53,7 @@ better picture.
 | **Servers and channels** | Replies, reactions, threads, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
-| **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans |
+| **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans, and a test lets you hear what your friends will |
 | **Screen sharing** | A screen or one window, with its sound but never your call. Watch it in the app, in full screen or in a window of its own. It uses your graphics card, and adapts when a connection cannot keep up |
 | **Files and folders** | Any size, dragged in, sent straight from your PC. They make room for calls and streams on the same connection |
 | **Two looks** | Skies, with a view for each server, by night or by day. Or Simple, with plain colours and themes. Change at any time, also during a call |

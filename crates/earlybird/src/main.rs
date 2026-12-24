@@ -38,6 +38,7 @@ mod settings;
 mod sidebar;
 mod simple;
 mod skies;
+mod soundcheck;
 mod sounds;
 mod stage;
 mod status;

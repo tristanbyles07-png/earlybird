@@ -23,6 +23,8 @@ they change to this one too.
 - Skies by night or by day, or as Windows is set
 - Noise cancelling with AI, on your own PC: the others hear your voice, not your typing, clicks or fan. It is on from the
   start. Settings, under Voice and screen, has the lighter kind from before, and none at all
+- Test your sound, on the same page: type, click or talk, and a moment later you hear it back the way your friends do. A gauge
+  sets how loud something must be before they hear it at all, so you can cut out a keyboard. Left alone, it sets itself
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
 
@@ -30,6 +32,7 @@ they change to this one too.
 
 - Your name, photo, status and friend code are on one page, instead of in pop-ups
 - AutoMod is called the message filter now, and says what it does
+- Microphones and headphones are in two lists that open with a click, and take up a line instead of half a page
 - A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for
   a whole screen as well as for a window
 

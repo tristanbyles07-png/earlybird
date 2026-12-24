@@ -87,6 +87,76 @@ fn typing_is_not_sent() {
     assert!(standard > 200 && strong == 0);
 }
 
+/// Typing 26 dB below the voice, half a second of each in turn. Gives how many of its packets were sent, and how many of
+/// the voice's.
+fn typing_and_talking(ada: &mut Engine) -> (usize, usize) {
+    let mut dice = 1u32;
+    let mut sent = (0, 0);
+    for step in 0..800 {
+        let talks = step / 50 % 2 == 1;
+        let sound: Vec<f32> = (step * STEP..(step + 1) * STEP)
+            .map(|n| {
+                dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let random = (dice >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let click = random * 0.05 * (-((n % 7919) as f32) / 400.0).exp();
+                if talks { voice(n, SAMPLE_RATE) } else { click }
+            })
+            .collect();
+        let packets = capture(ada, &sound).len();
+        // The mic stays open for a moment after the voice.
+        match step % 100 {
+            _ if step < 200 => {}
+            35..50 => sent.0 += packets,
+            50.. => sent.1 += packets,
+            _ => {}
+        }
+    }
+    sent
+}
+
+/// The gauge: the further up it is, the more is cut.
+#[test]
+fn what_is_quieter_than_the_cut_is_not_sent() {
+    for noise in [Noise::Off, Noise::Standard] {
+        let mut ada = engine_with(noise);
+        ada.set_cut(Some(-80.0));
+        let (typing, talking) = typing_and_talking(&mut ada);
+        assert!(typing > 20 && talking > 100, "{noise:?}, far down: {typing} of typing, {talking} of talking");
+        ada.set_cut(Some(-30.0));
+        let (typing, talking) = typing_and_talking(&mut ada);
+        assert!(typing == 0 && talking > 100, "{noise:?}, in between: {typing} of typing, {talking} of talking");
+        ada.set_cut(Some(-5.0));
+        assert_eq!(typing_and_talking(&mut ada), (0, 0), "{noise:?}, far up");
+        ada.set_cut(None);
+        let (_, talking) = typing_and_talking(&mut ada);
+        assert!(talking > 100, "{noise:?}, left to itself again: {talking} of talking");
+    }
+}
+
+/// Whoever moves the gauge goes by what it shows, so that has to be just what decides.
+#[test]
+fn the_gauge_shows_what_gets_through() {
+    for cut in [None, Some(-45.0), Some(-25.0)] {
+        let mut ada = engine_with(Noise::Standard);
+        ada.set_cut(cut);
+        let (mut agreed, mut through) = (0, 0);
+        for step in (0..1000).step_by(2) {
+            let quieter = 1.0 / (1 + step / 100 % 5 * 3) as f32;
+            let mut sound = [step_of_voice(step, SAMPLE_RATE), step_of_voice(step + 1, SAMPLE_RATE)].concat();
+            sound.iter_mut().for_each(|sample| *sample *= quieter);
+            // Only what opens the mic: it stays open by itself for a while after that.
+            ada.open_for = 0;
+            let sent = !capture(&mut ada, &sound).is_empty();
+            agreed += usize::from(sent == (ada.take_loudest() > ada.cut()));
+            through += usize::from(sent);
+        }
+        assert!((20..480).contains(&through), "{cut:?}: {through} of 500 got through");
+        assert_eq!(agreed, 500, "{cut:?}");
+        assert!(cut.is_none_or(|cut| (ada.cut() - cut).abs() < 0.01));
+        assert_eq!(ada.take_loudest(), SILENCE, "it was asked for just now");
+    }
+}
+
 /// Each second of a call with another kind of noise cancelling sounds like the one before.
 #[test]
 fn noise_cancelling_can_change_in_a_call() {

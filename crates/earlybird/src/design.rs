@@ -291,7 +291,7 @@ pub fn label(text: SharedString, cx: &App) -> SharedString {
 }
 
 /// The same words without the capitals, except those that always have them.
-fn quietly(text: &str) -> String {
+pub fn quietly(text: &str) -> String {
     let words = text.replace(" — ", ", ");
     let words = words.split(' ').enumerate().map(|(n, word)| match (n, word) {
         (_, "PC" | "GIF") => word.to_owned(),
