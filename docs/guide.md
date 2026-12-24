@@ -21,6 +21,9 @@ A server is for everyone together. Its messages come from any member who has the
 and is online, so whoever made it does not have to be there. When someone joins
 for the first time, a member has to be online.
 
+Messages stay on your PC when you close Earlybird, private ones too. It opens again
+where you left it, with whatever you had not finished writing.
+
 ## Roles
 
 Click the server's name at the top left and choose **Roles**. A role has a name,
@@ -35,10 +38,15 @@ Whoever may look after roles can only hand out what they may do themselves.
 
 ## Sharing files
 
-Files and folders stay on your computer, and the message holds a card with their
-name and size. Friends fetch them straight from you, so keep them where they are
+Drag a file or a folder into the chat, or use the button beside the message box.
+It stays on your computer, and the message holds a card with its name and size.
+However large it is, sharing it takes a moment, as nothing is uploaded. Friends fetch them straight from you, so keep them where they are
 and Earlybird open until they have. There is no size limit. A download that is
-interrupted goes on where it stopped.
+interrupted goes on where it stopped. Earlybird needs as much free space on the
+disk as the files take, and says so before it starts.
+
+Files use what the connection has left. During a call they make room for voices and
+screens by themselves.
 
 ## Voice
 

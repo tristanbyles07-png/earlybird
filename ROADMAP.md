@@ -42,11 +42,29 @@ means built and tested.
 - [x] Short invites, such as `Earlybird/KJEvSVbhk`
 - [x] Sharing folders and files of any size
 - [x] A simpler window to go live from: a preview, the resolution and the frame rate
+- [x] Updates from a pop-up, and an app that installs itself
+- [x] Opening where you left it, with what was half written
+- [x] Files at full speed that make room for calls and streams
 
 ## Next
 
 - [ ] Try all of it with friends, over the internet and on slow connections
 - [ ] The rest of the [order of work](docs/architecture.md#order-of-work)
+
+## Ideas for later
+
+Not promised, and not in order. Open an issue to say what you would use.
+
+- **In the chat:** pictures and videos shown in the conversation, pasting them from the clipboard, searching messages,
+  pinned messages
+- **In calls:** cameras, push-to-talk, and viewers who pass a stream on, so that one person's upload no longer sets how many
+  can watch
+- **Files:** whoever has a file helps to pass it on. [Why not yet](docs/decisions/0004-files-come-from-the-sharer.md)
+- **Add-ons:** small programs that add a button, a panel or a game to a server. They would run walled off, and get only what
+  each person agrees to. How is still to be [written down](docs/decisions/README.md#proposing-a-bigger-change) first
+- **On the desktop:** Windows notifications, staying in the tray, starting with Windows
+- **Trust:** updates signed with a key kept off GitHub, a signed program that Windows does not warn about, limits on how much
+  a member can send, and an independent security review
 
 ## Left out on purpose
 

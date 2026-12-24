@@ -28,7 +28,6 @@ What gets in the way is inside the crates:
 |---|---|---|
 | An unknown message closes the connection | `wire.rs` `read_frame`, `hub.rs` `serve` | A later version that adds a message would cut off this one (step 1) |
 | Every feature edits the same files | `event.rs`, `state.rs`, `node.rs`, `sidebar.rs` | Scheduled events touched 8 files, AutoMod 8; parallel work collides |
-| One type runs everything on the network | `hub.rs`, 1,405 lines; 19 kinds of `Command` | Calls, files, friends and sync cannot be changed or tested apart |
 | The window keeps everything in one struct | `app.rs`, 32 fields | Any change can redraw every part |
 | Tables are only ever created, never changed | `store.rs` | No safe way to change a table that friends already have |
 
@@ -74,9 +73,9 @@ cannot disagree. Comparing someone's rank anywhere else is a mistake, unless it 
 
 ### The network is split by job
 
-`hub.rs` keeps finding, dialing and accepting. The rest moves, without changing what it does, to `hub/sync.rs`,
-`hub/talks.rs` (letters and friends), `hub/call.rs`, `hub/screen.rs` and `hub/files.rs`. Each owns its commands, its messages
-and what it does at each tick. The lock order now written at the top of `hub.rs` stays there and still holds.
+`hub.rs` keeps finding, dialing and accepting. The rest is in `hub/`: `messages.rs`, `peers.rs`, `invites.rs`, `guests.rs`,
+`calls.rs`, `screens.rs` and `files.rs`. The lock order written at the top of `hub.rs` holds for all of them. `pacing.rs`
+decides [how fast each connection sends](decisions/0007-files-make-room.md).
 
 Queues to a peer get a limit. A peer too slow to keep up is disconnected and syncs again later, rather than filling memory.
 
@@ -147,7 +146,7 @@ Each step is useful by itself and leaves the app working. Steps 4 to 6 only move
 | 2 | Storage version, samples of this release | a folder from 0.1.0 opens and shows the same messages | before the release |
 | 3 | `may` | core asks nothing else about who may do what | built, with roles |
 | 4 | Core features in modules of their own | `check` and `apply` hold one line per action | when a feature is next changed |
-| 5 | Split `hub.rs` | no part of it is over about 500 lines | after the release |
+| 5 | Split `hub.rs` | no part of it is over about 500 lines | built |
 | 6 | Views that own their state, typed settings | a test shows typing does not redraw the member list | bit by bit |
 
 ## Considered and not chosen

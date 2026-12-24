@@ -39,7 +39,8 @@ does not.
   way to cancel a backup or replace a stolen key.
 - **Other things on disk** are not encrypted, including the messages of servers and
   the pictures you have. Anyone who copies your data folder can read them. Private
-  messages are stored locked, and need your identity key to open.
+  messages are stored locked, and need your identity key to open. So is what you
+  have half written, wherever that was.
 - **Who sees what:** to find each other, apps use public relays and address
   lookup run by the makers of [iroh](https://www.iroh.computer). They can see who
   connects to whom and when, not what is said. People you connect to can see your

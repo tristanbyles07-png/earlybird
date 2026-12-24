@@ -71,6 +71,44 @@ click and type in the app; see `GPUI_KIT_DRIVER` in the gpui-kit documentation.
 Such a build never opens a microphone or speakers: in voice it talks in a made-up
 voice. It never looks at your screen either: it can only share a test pattern.
 
+## Tests of the whole app
+
+These open test copies side by side, and click, type and drag files as a person
+would. Leave the mouse and keyboard alone until they are done:
+
+```powershell
+cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
+```
+
+To run one group, add `--test` and its name: `calls`, `files`, `friends`, `golive`,
+`looks`, `memory`, `popouts`, `servers` or `updates`.
+
+## Home connections
+
+These play five kinds of home connection on this computer, from fibre to poor
+wireless, and print how a file, a call and a screen get along on each:
+
+```powershell
+cargo test --release -p earlybird-net --lib homes -- --ignored --nocapture --test-threads=1
+```
+
+Two tests send really large files. The second one needs 50 GB of free space, though
+it hardly writes any of it:
+
+```powershell
+cargo test --release -p earlybird-net --test sync speed -- --ignored --nocapture
+```
+
+```powershell
+cargo test --release -p earlybird-net --test sync 50_gb -- --ignored --nocapture
+```
+
+And this one opens a server with 100,000 messages:
+
+```powershell
+cargo test --release -p earlybird-core long_history -- --ignored --nocapture
+```
+
 ## Pictures for the README
 
 These take new ones from test copies of the app, then crop them into `docs/images`.
@@ -86,28 +124,38 @@ powershell -ExecutionPolicy Bypass -File scripts/pictures.ps1
 
 ## Measured
 
-The load test below sent a noisy 1080p picture to five watchers for ten minutes
-on 23 December 2026: NVIDIA GeForce RTX 4070 Ti (driver 32.0.16.1714), AMD
-Ryzen 7 5800X, 32 GB, Windows 11.
+On 23 December 2026, with version 0.1.1 on one PC: NVIDIA GeForce RTX 4070 Ti, AMD Ryzen 7 5800X, 32 GB, Windows 11.
+Everything ran on that PC, so this shows what the app can do, not what your internet connection will.
 
 | | |
 |---|---|
-| Encoder | NVIDIA H.264, on the graphics card |
-| Sent | 59.1 pictures a second, 9.9 Mbit/s to each watcher |
-| Arrived | every picture, at all five; one of them decoded them all |
-| Seconds with fewer than 55 pictures | 31 of 598, the slowest with 36 |
-| Delay from encoder to arrival | median 8 ms, 99th percentile 25 ms, worst 158 ms |
+| 1080p at 60 a second, 10 Mbit/s, to five watchers | 60.00 pictures a second for each over 30 seconds, none lost. From encoder to arrival: median 4 ms, 99th percentile 8 ms |
+| A file of 6 GB | 331 MB a second |
+| Sharing a file of 50 GB | 12 ms, as nothing is read or uploaded first |
+| Opening a server with 100,000 messages | 0.16 seconds, 129 MB of memory |
 
-All six copies ran on that one PC. It shows the sharing side keeps up, not what
-an internet connection will do, and the delay leaves out capturing the screen and
-showing the picture.
+On made-up home connections, with a call, a screen at 8 Mbit/s and a large file all going to one friend at once:
+
+| Connection | Screen | Voice arrives after | File |
+|---|---|---|---|
+| Fibre, 500 Mbit/s | 59.7 pictures a second | 16 ms | 58.8 MB a second |
+| Cable, 20 Mbit/s up | 59.6 | 28 ms | 1.4 MB a second |
+| Far away, 100 Mbit/s, 70 ms each way | 59.1 | 77 ms | 10.9 MB a second |
+| Poor wireless, 50 Mbit/s, 1% lost | 59.6 | 23 ms | 4.9 MB a second |
+| Slow, 5 Mbit/s up | 58.9, at a lower quality | 34 ms | 0.1 MB a second |
+
+Without a call, a file alone used 95 to 96% of each of these lines. What does not fit does not work: three people watching over
+the slow line got about 15 pictures a second, more than a second late.
 
 ## Publish a new version
 
 1. Raise `version` in the main `Cargo.toml`, and where the crates name each other's version.
 2. In `CHANGELOG.md`, give the top section the version number and the date.
 3. Run `python scripts/third_party_licenses.py` if a library changed.
-4. Merge into `main` once CI passes, then push a tag such as `v0.2.0`.
+4. Leave samples of what this version stores and sends, and commit them:
+   `cargo test -p earlybird-core leave_a_sample -- --ignored` and
+   `cargo test -p earlybird-net leave_the_messages -- --ignored`.
+5. Merge into `main` once CI passes, then push a tag such as `v0.2.0`.
 
 GitHub then builds `earlybird.exe` and leaves a **draft** release with that
 changelog section. Try the file, then press **Publish release**. Nobody sees it

@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.1.1 - 2026-12-23
 
 **Everyone needs this version.** It cannot talk to 0.1.0. Your identity, servers and messages stay.
 
@@ -10,7 +10,7 @@
 - Earlybird can install itself, with an icon on the desktop and in the Start menu
 - Private and group messages, end-to-end encrypted
 - Friends, with short friend codes, and short invite codes
-- Files and folders of any size, sent straight from your computer
+- Files and folders of any size: drag them into the chat, and friends fetch them straight from your computer
 - Profile photos and banners, GIFs included
 - Custom emoji, stickers, and a soundboard in voice channels
 - A volume and a mute button for each person in a call, remembered for the next one
@@ -32,14 +32,18 @@
 - Themes that set every colour, and packs of your own sounds, to send to friends as a file
 - A picture of your profile with your friend code on it, and codes in messages you can click
 - A passphrase-protected backup of your identity
+- Earlybird opens where you left it: the same conversation, the window in its place, and what you had half written
 
 ### Better
 
 - A new look and a new logo
 - Voices are sent at 256 kbit/s, with their full range of sound
+- Files go as fast as the line allows, also during a call, without holding up voices and screens
 - On a weak line, voices switch to a light, sturdy version and back
 - A stream lowers itself when the connection or the PC cannot keep up, and says so
 - Streams made without a graphics card's help take a fifth of the time per picture, and are sharper
+- Streams keep going smoothly beside a game, and are shown at an even pace
+- Long histories open faster, and messages that arrive late no longer hold up the app
 - Moving pictures stay sharp: a stream no longer blurs for a moment every four seconds
 - Only the parts of the window that change are drawn again
 - No yellow border around what you share on Windows 11
@@ -47,6 +51,7 @@
 
 ### Fixed
 
+- A file dragged in right after typing was ignored, and nothing showed where to drop it
 - The harsh, very loud noise when someone paused or a packet was late
 - Someone whose PC crashed could be kept out for up to half a minute
 - A stream kept sending too much when a connection got slower, so it arrived late
