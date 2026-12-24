@@ -2,11 +2,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::node::{Friend, Held, KeptShare};
 use crate::{EventId, Invite, Key, PictureId, ServerId, ShareId, SignedEvent};
+
+/// How the tables are laid out, as a number kept in the file: 0 is what 0.1.0 made. New tables only need the number. To
+/// change one that is out there, add a step here that runs once, in a transaction, after copying the file.
+const LAYOUT: u32 = 1;
 
 /// This computer's copy, in one SQLite file. Only the identity key in it is
 /// encrypted; messages are not.
@@ -24,6 +28,8 @@ impl Store {
         let lock = std::fs::File::create(dir.join("lock"))?;
         lock.try_lock().context("Earlybird is already running with this data folder")?;
         let db = Connection::open(dir.join("earlybird.db"))?;
+        let layout: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(layout <= LAYOUT, "a newer version of Earlybird was used here. Get that one to open it");
         db.pragma_update(None, "journal_mode", "WAL")?;
         // Overwrite what is deleted or replaced.
         db.pragma_update(None, "secure_delete", "ON")?;
@@ -43,6 +49,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS friends(key BLOB PRIMARY KEY, friend BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS pictures(id BLOB PRIMARY KEY, data BLOB NOT NULL);",
         )?;
+        if layout < LAYOUT {
+            db.pragma_update(None, "user_version", LAYOUT)?;
+        }
         Ok(Self { db, kept: RefCell::default(), _lock: lock })
     }
 

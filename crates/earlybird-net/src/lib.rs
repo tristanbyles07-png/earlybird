@@ -2,6 +2,8 @@
 //! identifies both ends by their keys and encrypts what passes between them.
 
 mod book;
+#[cfg(test)]
+mod compat;
 mod files;
 mod guest;
 mod hub;

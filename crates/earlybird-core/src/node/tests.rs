@@ -2,6 +2,8 @@ use super::*;
 use crate::{ChannelKind, Power, Rank, Talk, TalkId, TicketProof};
 use tempfile::TempDir;
 
+mod compat;
+
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
 fn person(name: &str) -> (TempDir, Node) {
