@@ -8,12 +8,19 @@ use earlybird_core::{Key, PictureId, ShareId};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::sync::OwnedSemaphorePermit;
 
+use super::file_mail::LeftFile;
 use super::{Hub, MAX_FETCHING};
 use crate::files::{self, DownloadState, Stopped};
 use crate::{Shared, Update, lock, picture};
 
 /// Most pictures fetched at once.
 const MAX_FETCHES: usize = 3;
+
+/// How something shared gets here.
+enum Way {
+    Straight(Connection),
+    Mailbox(LeftFile),
+}
 
 impl Hub {
     /// Asks for the pictures we lack, of those who are online and may have them.
@@ -59,18 +66,27 @@ impl Hub {
         let due: Vec<_> =
             board.fetches.iter().filter(|(_, f)| f.is_due()).map(|(id, f)| (*id, f.download.from)).collect();
         for (id, from) in due {
-            let Some(peer) = peers.get(&from).filter(|_| running < MAX_FETCHING) else { continue };
+            if running >= MAX_FETCHING {
+                break;
+            }
+            let way = match peers.get(&from) {
+                Some(peer) => Way::Straight(peer.connection.clone()),
+                None => match self.left_file(&id, &from) {
+                    Some(file) => Way::Mailbox(file),
+                    None => continue,
+                },
+            };
             running += 1;
             board.runs += 1;
             let number = board.runs;
-            let run = tokio::spawn(self.clone().fetch_one(id, number, peer.connection.clone()));
+            let run = tokio::spawn(self.clone().fetch_one(id, number, way));
             if let Some(fetch) = board.fetches.get_mut(&id) {
                 fetch.run = Some((number, run.abort_handle()));
             }
         }
     }
 
-    async fn fetch_one(self: Arc<Self>, id: ShareId, number: u64, connection: Connection) {
+    async fn fetch_one(self: Arc<Self>, id: ShareId, number: u64, way: Way) {
         // Unless it was stopped in the meantime.
         let mine = |fetch: &&mut files::Fetch| fetch.run.as_ref().is_some_and(|(run, _)| *run == number);
         let job = lock(&self.shared.files).fetches.get_mut(&id).filter(mine).map(|fetch| fetch.job());
@@ -80,15 +96,31 @@ impl Hub {
                 fetch.contents = Some(contents.clone());
             }
         };
-        let result = files::fetch(connection, job, keep).await;
+        let result = match way {
+            Way::Straight(connection) => files::fetch(connection, job, keep).await,
+            Way::Mailbox(file) => self.clone().fetch_left(file, job, keep).await,
+        };
         {
             let mut board = lock(&self.shared.files);
+            let by_itself = board.kept.contains_key(&id);
             let Some(fetch) = board.fetches.get_mut(&id).filter(mine) else { return };
             fetch.stop();
             match result {
                 Ok(missed) => {
                     (fetch.download.state, fetch.download.missed) = (DownloadState::Done, missed);
                     fetch.contents = None;
+                    // The one file there was had changed.
+                    let nothing = by_itself && !fetch.download.into.exists();
+                    drop(board);
+                    if nothing {
+                        self.shared.let_go(&id);
+                    }
+                }
+                // Nobody asked for it, so nobody needs to know.
+                Err(Stopped::Failed(why)) if by_itself => {
+                    tracing::debug!("something did not come by itself: {why}");
+                    drop(board);
+                    self.shared.let_go(&id);
                 }
                 Err(Stopped::Failed(why)) => fetch.download.state = DownloadState::Failed(why),
                 Err(Stopped::Lost(error)) => {
@@ -99,9 +131,7 @@ impl Hub {
                 }
             }
         }
-        if let Err(error) = self.shared.save_downloads() {
-            tracing::warn!("cannot note down a download: {error:#}");
-        }
+        self.shared.note_files();
         let _ = self.updates.try_send(Update::Files);
     }
 
@@ -117,8 +147,16 @@ impl Hub {
         let _sending = Sending::new(&self.shared, id, to);
         let root = || lock(&self.shared.node).share_for(&to, &id);
         let list = || lock(&self.shared.node).share_contents(&id);
-        if let Err(error) = files::serve(send, &mut recv, root, list).await {
-            tracing::debug!("stopped sending a share: {error:#}");
+        match files::serve(send, &mut recv, root, list).await {
+            Ok(true) => {
+                let noted = lock(&self.shared.node).has_file(&id, to);
+                if let Err(error) = noted {
+                    tracing::warn!("cannot note down who has a file: {error:#}");
+                }
+                self.wake_files();
+            }
+            Ok(false) => {}
+            Err(error) => tracing::debug!("stopped sending a share: {error:#}"),
         }
     }
 }

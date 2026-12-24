@@ -11,6 +11,7 @@ mod guest;
 mod homes;
 mod hub;
 mod line;
+mod mail;
 mod pacing;
 mod picture;
 mod screen;
@@ -24,13 +25,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 use earlybird_core::{
-    FriendNews, Key, Node, PictureId, PutOut, ServerId, Shared as SharedFiles, SignedEvent, VideoFrame,
+    FriendNews, Key, Node, PictureId, PutOut, ServerId, ShareId, Shared as SharedFiles, SignedEvent, VideoFrame,
 };
 use iroh::EndpointAddr;
 
+pub use client::Away;
 pub use client::Client;
 pub use files::{Download, DownloadNow, DownloadState};
 pub use guest::Visiting;
+pub use mail::Mailbox;
 pub use screen::Ask;
 pub use voice::{Status, VoiceMember, VoiceSpot};
 pub use wire::InviteCode;
@@ -114,6 +117,14 @@ pub(crate) enum Command {
     /// There may be a download to start.
     Files,
     /// Remove what is left of a download that was given up, once nothing writes there.
+    /// Sees whether there is something to fetch.
+    Look,
+    /// Moves something that came by itself into a folder.
+    Save {
+        id: ShareId,
+        folder: PathBuf,
+        answer: async_channel::Sender<Result<PathBuf>>,
+    },
     ClearParts {
         what: SharedFiles,
         into: PathBuf,
@@ -149,7 +160,10 @@ pub(crate) struct Shared {
     screen: Mutex<screen::ScreenBoard>,
     status: Mutex<voice::StatusBoard>,
     files: Mutex<files::Board>,
+    /// For files that come by themselves.
+    files_dir: PathBuf,
     guests: Mutex<guest::Board>,
+    mail: Mutex<hub::MailBoard>,
 }
 
 impl Shared {

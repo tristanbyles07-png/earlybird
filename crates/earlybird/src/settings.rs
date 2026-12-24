@@ -7,6 +7,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -319,6 +320,49 @@ impl Settings {
             ))
     }
 
+    /// What friends who are away find when they come back, and what we do.
+    fn mailbox(&self, cx: &mut Context<Self>) -> Div {
+        type Change = fn(&mut Earlybird, bool) -> anyhow::Result<()>;
+        let (there, leaves, fetches) = {
+            let client = &self.app.read(cx).client;
+            let node = client.node();
+            (client.has_mailbox(), node.leaves_mail(), node.fetches_files())
+        };
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                let change = |app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>| {
+                    let result = change(app, on);
+                    app.report(result, window, cx);
+                };
+                this.act(change, window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        let leaving = there.then(|| {
+            line(
+                "leave-mail",
+                "Leave things in the mailbox",
+                leaves,
+                "Friends who are away find there what you said, locked so that only they can read it. Whoever runs the \
+                 mailbox sees who leaves something for whom, when and how much.",
+                |app, on| app.client.set_leaves_mail(on),
+            )
+        });
+        let fetching = line(
+            "fetch-files",
+            "Fetch files up to 100 MB by themselves",
+            fetches,
+            "They wait in Earlybird's own folder, 5 GB at most, until you save them. Nothing opens them.",
+            |app, on| app.client.set_fetches_files(on),
+        );
+        let none = "There is no mailbox for you: friends get what you say once you are both online.";
+        let none = (!there).then(|| note(none, cx));
+        part("WHILE SOMEONE IS AWAY", cx).children(none).children(leaving).child(fetching)
+    }
+
     fn network(&self, cx: &mut Context<Self>) -> Div {
         let (reach, folder) = {
             let app = self.app.read(cx);
@@ -332,11 +376,17 @@ impl Settings {
             }
             Reach::ThisComputer => "Local test mode: only copies on this computer can connect.",
         };
-        div().flex().flex_col().gap_6().child(part("NETWORK", cx).child(note(network, cx))).child(
-            part("DATA FOLDER", cx)
-                .child(note(folder, cx))
-                .child(note("Messages and pictures in it are not encrypted.", cx)),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(part("NETWORK", cx).child(note(network, cx)))
+            .child(self.mailbox(cx))
+            .child(
+                part("DATA FOLDER", cx)
+                    .child(note(folder, cx))
+                    .child(note("Messages, pictures and files in it are not encrypted.", cx)),
+            )
     }
 
     fn updates(&self, cx: &mut Context<Self>) -> Div {

@@ -25,7 +25,11 @@ fn take(to: &mut Node, from: Key, load: &Load) -> Taken {
 /// How many events there are for someone.
 fn count(left: &[(ParcelId, Vec<Key>, Load)], who: Key) -> usize {
     let theirs = left.iter().filter(|(_, to, _)| to.contains(&who));
-    theirs.map(|(.., Load::Letters(events) | Load::Events { events, .. })| events.len()).sum()
+    let events = theirs.map(|(.., load)| match load {
+        Load::Letters(events) | Load::Events { events, .. } => events.len(),
+        Load::File(_) => 0,
+    });
+    events.sum()
 }
 
 /// They are connected, and say what they have.
@@ -193,4 +197,62 @@ fn delivery_says_where_it_is() {
     ada.set_leaves_mail(false).unwrap();
     ada.post(talk, talk, "and this", None).unwrap();
     assert!(ada.lacking(now_ms()).is_empty());
+}
+
+#[test]
+fn files_go_to_those_who_lack_them() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let (_c, mut cy) = person("Cy");
+    cy.join(ada.invite(server, 60_000).unwrap()).unwrap();
+    both(&mut ada, &mut cy, server);
+    both(&mut ada, &mut bo, server);
+    let folder = tempfile::tempdir().unwrap();
+    let share = |ada: &mut Node, name: &str, bytes: u64| {
+        let path = folder.path().join(name);
+        std::fs::File::create(&path).unwrap().set_len(bytes).unwrap();
+        let what = crate::share::gather(&[path], &folder.path().join("data"), &mut |_, _| true).unwrap();
+        let general = ada.server(&server).unwrap().channels[0].id;
+        ada.share_files(server, general, &what).unwrap();
+        what.shared.id
+    };
+    let small = share(&mut ada, "small.bin", 100 * 1024 * 1024);
+    let large = share(&mut ada, "large.bin", 100 * 1024 * 1024 + 1);
+    let (now, both) = (now_ms(), BTreeSet::from([bo.me(), cy.me()]));
+    assert_eq!(ada.lacking_files(now), BTreeMap::from([(small, both)]));
+    assert!(ada.lacks_file(&large, now).is_empty());
+
+    // Bo is to fetch the small one by himself.
+    meet(&mut ada, &mut bo, server);
+    let cards = bo.recent_cards(now_ms());
+    let by_itself = |id| cards.iter().find(|card| card.what.id == id).unwrap().by_itself;
+    assert!(by_itself(small) && !by_itself(large));
+    assert!(ada.recent_cards(now).is_empty(), "nobody fetches their own");
+    ada.has_file(&small, bo.me()).unwrap();
+    assert_eq!(ada.lacks_file(&small, now), BTreeSet::from([cy.me()]));
+
+    // For Cy it goes in the mailbox. Only then does it wait there.
+    let load = crate::FileLoad { share: small, list: 1, bytes: 2, pieces: vec![[0; 32]] };
+    let (key, _) = crate::ParcelKey::lock(&Load::File(load.clone())).unwrap();
+    let mut parcel = crate::FileParcel { key, load, at: now, whole: false, waiting: BTreeSet::from([cy.me()]) };
+    ada.set_file_parcel(&small, Some(parcel.clone())).unwrap();
+    assert!(ada.file_waits_for(&small).is_empty() && !ada.lacks_file(&small, now).is_empty());
+    parcel.whole = true;
+    ada.set_file_parcel(&small, Some(parcel.clone())).unwrap();
+    assert_eq!(ada.file_waits_for(&small), [cy.me()]);
+    assert!(ada.lacks_file(&small, now).is_empty() && ada.files_to_take_back().is_empty());
+    ada.file_still_waits_for(&small, &[]).unwrap();
+    assert!(ada.file_parcel(&small).is_none() && ada.lacks_file(&small, now).is_empty());
+
+    // It is taken back with its message.
+    ada.set_file_parcel(&small, Some(parcel)).unwrap();
+    ada.stop_sharing_files(&small).unwrap();
+    assert_eq!(ada.files_to_take_back().len(), 1);
+    ada.set_file_parcel(&small, None).unwrap();
+    ada.tidy_file_mail(now).unwrap();
+    assert!(ada.mail.files.is_empty());
+    let message = cards.iter().find(|card| card.what.id == small).unwrap().message;
+    assert!(bo.card_stands(&server, &message, &small));
+    ada.delete(server, message).unwrap();
+    meet(&mut ada, &mut bo, server);
+    assert!(!bo.card_stands(&server, &message, &small));
 }

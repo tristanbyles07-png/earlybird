@@ -32,7 +32,7 @@ async fn leave(mailbox: &Mailbox, who: Key, id: u8, people: &[Key], bytes: usize
 
 async fn waiting(mailbox: &Mailbox, who: Key) -> Vec<Waiting> {
     match ask(mailbox, who, Ask::Waiting).await {
-        Answer::Waiting(waiting) => waiting,
+        Answer::Waiting { parcels, .. } => parcels,
         other => panic!("{other:?}"),
     }
 }
@@ -120,6 +120,13 @@ async fn only_those_let_in_can_leave_things() {
 
     assert_eq!(ask(&mailbox, ADA, Ask::Vouch { people: vec![BO] }).await, Answer::Done);
     assert_eq!(leave(&mailbox, BO, 2, &[ADA], 5).await, Answer::Done);
+    // He has not looked since he was let in.
+    let known = || Ask::Known { people: vec![ADA, BO, EVE] };
+    assert_eq!(ask(&mailbox, ADA, known()).await, Answer::Known(vec![]));
+    waiting(&mailbox, BO).await;
+    assert_eq!(ask(&mailbox, ADA, known()).await, Answer::Known(vec![BO]));
+    assert_eq!(ask(&mailbox, EVE, known()).await, Answer::NotLetIn);
+    assert_eq!(ask(&mailbox, EVE, Ask::Waiting).await, Answer::Waiting { parcels: vec![], let_in: false });
     // And on it goes.
     assert_eq!(ask(&mailbox, BO, Ask::Vouch { people: vec![CY] }).await, Answer::Done);
     assert_eq!(leave(&mailbox, CY, 3, &[ADA], 5).await, Answer::Done);

@@ -6,7 +6,7 @@ use iroh_base::SecretKey;
 use serde::{Deserialize, Serialize};
 
 use crate::talk::{lock, random, round_down, round_up, shared_key, unlock};
-use crate::{Key, ServerId, SignedEvent};
+use crate::{Key, ServerId, ShareId, SignedEvent};
 
 /// Chosen at random. The mailbox sees it.
 pub type ParcelId = [u8; 16];
@@ -20,9 +20,33 @@ pub enum Load {
     Letters(Vec<SignedEvent>),
     /// What whoever left it said or did on a server.
     Events { server: ServerId, events: Vec<SignedEvent> },
+    /// Something shared, which is in the pieces that come with the parcel.
+    File(FileLoad),
 }
 
-const KNOWN_LOADS: u32 = 2;
+/// A share as one run of bytes, cut in pieces: the list of what is in it, then its files, one after the other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLoad {
+    pub share: ShareId,
+    /// How long the list is, and all of it.
+    pub list: u32,
+    pub bytes: u64,
+    /// The hash of each piece, so that nobody else can put something else in its place.
+    pub pieces: Vec<[u8; 32]>,
+}
+
+impl FileLoad {
+    pub fn hash(piece: &[u8]) -> [u8; 32] {
+        *blake3::hash(piece).as_bytes()
+    }
+
+    /// Whether this is the piece with that number.
+    pub fn is_piece(&self, number: u32, piece: &[u8]) -> bool {
+        self.pieces.get(number as usize) == Some(&Self::hash(piece))
+    }
+}
+
+const KNOWN_LOADS: u32 = 3;
 
 /// What opens a parcel.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +63,22 @@ impl ParcelKey {
         let (id, key): (ParcelId, _) = (random()?, random()?);
         let locked = lock(&key, &round_up(&postcard::to_stdvec(load)?), &id)?;
         Ok((Self { id, key, contents: *blake3::hash(&locked).as_bytes() }, locked))
+    }
+
+    /// Locks up a piece of what comes with it.
+    pub fn lock_piece(&self, number: u32, piece: &[u8]) -> Result<Vec<u8>> {
+        lock(&self.key, piece, &self.about(number))
+    }
+
+    /// The piece with this number, if it is the one that was left.
+    pub fn open_piece(&self, load: &FileLoad, number: u32, locked: &[u8]) -> Result<Vec<u8>> {
+        let piece = unlock(&self.key, locked, &self.about(number))?;
+        ensure!(load.is_piece(number, &piece), "that is not the piece that was left");
+        Ok(piece)
+    }
+
+    fn about(&self, piece: u32) -> Vec<u8> {
+        [&self.id[..], &piece.to_le_bytes()].concat()
     }
 
     /// The key as only `to` can use it, who then also knows that it comes from us.
@@ -66,6 +106,12 @@ impl ParcelKey {
             return Ok(None);
         }
         Ok(Some(postcard::from_bytes(text)?))
+    }
+}
+
+impl std::fmt::Debug for ParcelKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ParcelKey")
     }
 }
 
@@ -117,6 +163,20 @@ mod tests {
         // Also by someone who has the key, as everyone it is for does.
         let forged = lock(&one.key, &round_up(b"\x00\x00"), &one.id).unwrap();
         assert!(one.unlock(&forged).is_err());
+    }
+
+    #[test]
+    fn pieces_stay_in_their_places() {
+        let pieces = [b"the first".to_vec(), b"another".to_vec()];
+        let hashes = pieces.iter().map(|piece| *blake3::hash(piece).as_bytes()).collect();
+        let load = FileLoad { share: [3; 32], list: 4, bytes: 16, pieces: hashes };
+        let (key, _) = ParcelKey::lock(&Load::File(load.clone())).unwrap();
+        let locked = [key.lock_piece(0, &pieces[0]).unwrap(), key.lock_piece(1, &pieces[1]).unwrap()];
+        assert_eq!(key.open_piece(&load, 1, &locked[1]).unwrap(), pieces[1]);
+        assert!(key.open_piece(&load, 0, &locked[1]).is_err());
+        // Someone else it is for has the key too.
+        assert!(key.open_piece(&load, 0, &key.lock_piece(0, b"a virus").unwrap()).is_err());
+        assert!(key.open_piece(&load, 2, &key.lock_piece(2, b"more").unwrap()).is_err());
     }
 
     #[test]

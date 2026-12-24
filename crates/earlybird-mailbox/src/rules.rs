@@ -5,8 +5,8 @@ use anyhow::{Context, Result, ensure};
 use data_encoding::{BASE64_NOPAD, HEXLOWER};
 
 use crate::{
-    Answer, Ask, KEEP_MS, Key, LOCK, Left, MAX_CONTENTS, MAX_FILE, MAX_IDS, MAX_PEOPLE, PIECE, ParcelId, UNFINISHED_MS,
-    Waiting,
+    Answer, Ask, DAY_MS, KEEP_MS, Key, LOCK, Left, MAX_CONTENTS, MAX_FILE, MAX_IDS, MAX_PEOPLE, PIECE, ParcelId,
+    Signed, UNFINISHED_MS, Waiting,
 };
 
 /// Most parcels listed at once. The rest follow once these are collected.
@@ -98,6 +98,8 @@ pub const SCHEMA: &[&str] = &[
         UPDATE used SET bytes = bytes - old.bytes WHERE who IN (old.sender, '') AND files = (old.pieces > 0); END",
     "CREATE TABLE IF NOT EXISTS let_in(person TEXT PRIMARY KEY, by TEXT NOT NULL) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS let_in_by ON let_in(by)",
+    // Who has looked for parcels, and on which day last.
+    "CREATE TABLE IF NOT EXISTS seen(person TEXT PRIMARY KEY, day INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS kept_out(person TEXT PRIMARY KEY) WITHOUT ROWID",
 ];
 
@@ -133,6 +135,32 @@ fn piece_name(parcel: &str, piece: u64) -> String {
 }
 
 impl<T: Table, S: Shelf> Rules<T, S> {
+    /// Answers whatever was asked by whoever signed it.
+    pub async fn ask(&self, signed: &Signed, now_ms: u64) -> Result<Answer> {
+        match signed.check(now_ms) {
+            Ok(ask) => self.answer(&signed.key, ask, now_ms).await,
+            Err(answer) => Ok(answer),
+        }
+    }
+
+    /// The same, for a piece that is brought.
+    pub async fn take(&self, signed: &Signed, body: S::Body, now_ms: u64) -> Result<Answer> {
+        match signed.check(now_ms) {
+            Ok(Ask::Put { id, piece, bytes, sha256 }) => self.put(&signed.key, id, piece, bytes, sha256, body).await,
+            Ok(_) => Ok(Answer::Refused("that comes without a piece".into())),
+            Err(answer) => Ok(answer),
+        }
+    }
+
+    /// The same, for a piece that is fetched.
+    pub async fn hand_out(&self, signed: &Signed, now_ms: u64) -> Result<Result<S::Body, Answer>> {
+        match signed.check(now_ms) {
+            Ok(Ask::Get { id, piece }) => Ok(self.get(&signed.key, id, piece).await?.ok_or(Answer::Gone)),
+            Ok(_) => Ok(Err(Answer::Refused("that is no piece".into()))),
+            Err(answer) => Ok(Err(answer)),
+        }
+    }
+
     /// Answers all but `Put` and `Get`, which come with a piece: see `put` and `get`.
     pub async fn answer(&self, who: &Key, ask: Ask, now_ms: u64) -> Result<Answer> {
         match ask {
@@ -180,7 +208,12 @@ impl<T: Table, S: Shelf> Rules<T, S> {
                         left_ms: row[5].number()?,
                     })
                 };
-                Ok(Answer::Waiting(found.into_iter().map(read).collect::<Result<_>>()?))
+                let parcels = found.into_iter().map(read).collect::<Result<_>>()?;
+                let let_in = self.is_let_in(who).await?;
+                if let_in {
+                    self.note_seen(who, now_ms / DAY_MS).await?;
+                }
+                Ok(Answer::Waiting { parcels, let_in })
             }
             Ask::Open { id } => {
                 let sql = "SELECT contents FROM people JOIN parcels ON id = parcel
@@ -229,6 +262,17 @@ impl<T: Table, S: Shelf> Rules<T, S> {
                 Ok(Answer::StillThere(found.into_iter().map(read).collect::<Result<_>>()?))
             }
             Ask::Vouch { people } => self.vouch(who, &people).await,
+            Ask::Known { people } => {
+                if people.len() > MAX_PEOPLE {
+                    return Ok(Answer::Refused("that is too many at once".into()));
+                }
+                if !self.is_let_in(who).await? {
+                    return Ok(Answer::NotLetIn);
+                }
+                let sql = "SELECT person FROM seen WHERE person IN (SELECT value FROM json_each(?1))";
+                let found = self.table.rows(sql, &[list(&people)]).await?;
+                Ok(Answer::Known(found.iter().map(|row| row[0].id()).collect::<Result<_>>()?))
+            }
             Ask::Put { .. } | Ask::Get { .. } => Ok(Answer::Refused("that comes with a piece".into())),
         }
     }
@@ -372,6 +416,16 @@ impl<T: Table, S: Shelf> Rules<T, S> {
         let row = found.first().context("the answer is always there")?;
         let (let_in, kept_out) = (row[0].number()? == 1, row[1].number()? == 1);
         Ok(!kept_out && (let_in || self.owner.is_none_or(|owner| owner == *who)))
+    }
+
+    /// Written down once a day at most: they ask every few minutes.
+    async fn note_seen(&self, who: &Key, day: u64) -> Result<()> {
+        let sql = "SELECT 1 FROM seen WHERE person = ?1 AND day = ?2";
+        let row = vec![hex(who), number(day)];
+        if self.table.rows(sql, &row).await?.is_empty() {
+            self.table.change(vec![("INSERT OR REPLACE INTO seen VALUES (?1, ?2)", row)]).await?;
+        }
+        Ok(())
     }
 
     async fn vouch(&self, who: &Key, people: &[Key]) -> Result<Answer> {

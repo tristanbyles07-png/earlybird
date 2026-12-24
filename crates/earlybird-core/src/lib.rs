@@ -29,10 +29,11 @@ pub use guest::{GUEST_LIFETIME_MS, GuestPass, PutOut};
 pub use invite::Invite;
 pub use media::VideoFrame;
 pub use node::{
-    Archive, CheckedLetters, CheckedLoad, Delivery, Friend, FriendCode, FriendNews, Friended, Friending, Ingested,
-    Lacks, Leaving, LeftInvite, Letter, Look, MAX_ARCHIVE_BYTES, Node, Standing, Taken, VersionVector,
+    Archive, Card, CheckedLetters, CheckedLoad, Delivery, FileParcel, Friend, FriendCode, FriendNews, Friended,
+    Friending, Ingested, Lacks, Leaving, LeftInvite, Letter, Look, MAX_ARCHIVE_BYTES, Node, Standing, Taken,
+    VersionVector,
 };
-pub use parcel::{Load, ParcelId, ParcelKey};
+pub use parcel::{FileLoad, Load, ParcelId, ParcelKey};
 pub use picture::{MAX_PICTURE_BYTES, PictureId, Pictures, picture_id};
 pub use role::{Power, Role, RoleInfo};
 pub use share::{Gathered, ShareId, Shared};

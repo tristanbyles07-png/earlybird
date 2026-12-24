@@ -136,6 +136,11 @@ impl ServerState {
         self.messages.get(channel).map_or(&[], Vec::as_slice)
     }
 
+    /// Messages in any channel since then.
+    pub(crate) fn recent_messages(&self, since: u64) -> impl Iterator<Item = &Message> {
+        self.messages.values().flat_map(move |all| all.iter().rev().take_while(move |message| message.ts > since))
+    }
+
     pub fn message(&self, id: &EventId) -> Option<&Message> {
         let (channel, at) = self.find(id)?;
         self.messages(&channel).get(at)

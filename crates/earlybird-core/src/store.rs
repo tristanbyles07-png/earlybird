@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::node::{Friend, Held, KeptShare, Left};
+use crate::node::{Friend, Handed, Held, KeptShare, Left};
 use crate::{EventId, Invite, Key, ParcelId, PictureId, ServerId, ShareId, SignedEvent};
 
 /// How the tables are laid out, as a number kept in the file: 0 is what 0.1.0 made. New tables only need the number. To
@@ -50,7 +50,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS pictures(id BLOB PRIMARY KEY, data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS mail_known(server BLOB NOT NULL, person BLOB NOT NULL,
                  number INTEGER NOT NULL, PRIMARY KEY(server, person));
-             CREATE TABLE IF NOT EXISTS mail_left(parcel BLOB PRIMARY KEY, what BLOB NOT NULL);",
+             CREATE TABLE IF NOT EXISTS mail_left(parcel BLOB PRIMARY KEY, what BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS mail_files(share BLOB PRIMARY KEY, handed BLOB NOT NULL);",
         )?;
         if layout < LAYOUT {
             db.pragma_update(None, "user_version", LAYOUT)?;
@@ -226,6 +227,29 @@ impl Store {
         let mut query = self.db.prepare("SELECT server, person, number FROM mail_known")?;
         let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Who has something we share.
+    pub fn set_handed(&self, id: &ShareId, handed: &Handed) -> Result<()> {
+        let handed = postcard::to_stdvec(handed)?;
+        self.unhurried(|| {
+            self.db.execute("INSERT OR REPLACE INTO mail_files VALUES (?1, ?2)", params![id, handed])?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_handed(&self, id: &ShareId) -> Result<()> {
+        self.unhurried(|| {
+            self.db.execute("DELETE FROM mail_files WHERE share = ?1", [id])?;
+            Ok(())
+        })
+    }
+
+    pub fn handed(&self) -> Result<BTreeMap<ShareId, Handed>> {
+        let mut query = self.db.prepare("SELECT share, handed FROM mail_files")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        rows.map(|row| row.map_err(Into::into).and_then(|(id, handed)| Ok((id, postcard::from_bytes(&handed)?))))
+            .collect()
     }
 
     /// Notes a parcel of ours. Should the power go out, it is left once more, which does no harm.

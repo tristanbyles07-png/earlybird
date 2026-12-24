@@ -65,6 +65,10 @@ pub enum Ask {
     Vouch {
         people: Vec<Key>,
     },
+    /// Which of these people look here. Those with an old version do not.
+    Known {
+        people: Vec<Key>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,9 +84,14 @@ pub enum Answer {
     Clock(u64),
     /// That makes no sense, and will not if asked again.
     Refused(String),
-    Waiting(Vec<Waiting>),
+    /// And whether whoever asks may leave things.
+    Waiting {
+        parcels: Vec<Waiting>,
+        let_in: bool,
+    },
     Contents(Vec<u8>),
     StillThere(Vec<Left>),
+    Known(Vec<Key>),
 }
 
 /// A parcel for whoever asked.

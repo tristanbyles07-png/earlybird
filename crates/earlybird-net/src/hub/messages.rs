@@ -151,6 +151,8 @@ impl Hub {
             for want in wants {
                 if node.may_sync(&want.server, &from, want.invite.as_ref()) {
                     trusted = true;
+                    let ours = want.have.get(&self.me).copied().unwrap_or(0);
+                    node.note_known(&want.server, from, ours)?;
                     if node.heard_count(&want.server, &want.have)? {
                         self.changed();
                     }

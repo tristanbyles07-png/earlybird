@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use earlybird_core::share::{downloads_folder, gather};
 use earlybird_core::{EventId, Gathered, Key, Node, ServerId, ShareId, Shared, files_shared_in};
-use earlybird_net::{DownloadNow, DownloadState};
+use earlybird_net::{Away, DownloadNow, DownloadState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -86,9 +86,16 @@ fn progress(now: &DownloadNow, from: &str, online: bool) -> String {
             format!("{part} · {}/s · {} left", size(now.speed as u64), about(left))
         }
         DownloadState::Going if now.running || online => format!("{part} · getting ready"),
+        // Nobody asked for it, so nobody waits.
+        DownloadState::Going if now.by_itself && now.done == 0 => {
+            format!("{} · starts when {from} is online", describe(&now.download.what))
+        }
         DownloadState::Going => format!("{part} · waiting for {from} to be online"),
         DownloadState::Paused => format!("{part} · paused"),
         DownloadState::Failed(why) => format!("Stopped: {why}"),
+        DownloadState::Done if now.by_itself && now.download.missed.is_empty() => {
+            format!("{} · here on this PC", describe(&now.download.what))
+        }
         DownloadState::Done => {
             let folder = now.download.into.parent().and_then(|at| at.file_name());
             let at = folder.map_or_else(|| "this PC".into(), |name| name.to_string_lossy());
@@ -100,6 +107,21 @@ fn progress(now: &DownloadNow, from: &str, online: bool) -> String {
                     format!("Saved in {at}. {files} had changed and did not come along")
                 }
             }
+        }
+    }
+}
+
+/// Where something of ours is for people who are away, in words.
+fn away(what: &Shared, away: &Away, name_of: impl Fn(&Key) -> String) -> String {
+    let names = |people: &[Key]| match people.len() {
+        1..=3 => people.iter().map(&name_of).collect::<Vec<_>>().join(", "),
+        more => format!("{more} people"),
+    };
+    let what = describe(what);
+    match away {
+        Away::Leaving(who, part) => format!("{what} · leaving it for {}, {:.0}%", names(who), part * 100.),
+        Away::Waiting(who) => {
+            format!("{what} · waiting for {} in the mailbox. You can close Earlybird.", names(who))
         }
     }
 }
@@ -144,7 +166,13 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
                 );
             }));
             match who.as_slice() {
-                [] => format!("{} · shared from this PC", describe(what)),
+                [] => match app.client.away_with(&id) {
+                    Some(how) => {
+                        let node = app.client.node();
+                        away(what, &how, |key| name_of(&node, app.server, key).to_string())
+                    }
+                    None => format!("{} · shared from this PC", describe(what)),
+                },
                 [one] => {
                     format!("{} · {} is downloading it", describe(what), name_of(&app.client.node(), app.server, one))
                 }
@@ -158,10 +186,12 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
         match now.download.state {
             DownloadState::Going => {
                 bar = Some((part, p.accent));
-                buttons.push(press(small("pause", IconName::Pause, "Pause"), |app, id, window, cx| {
-                    let result = app.client.pause_download(&id);
-                    app.report(result, window, cx);
-                }));
+                if !now.by_itself {
+                    buttons.push(press(small("pause", IconName::Pause, "Pause"), |app, id, window, cx| {
+                        let result = app.client.pause_download(&id);
+                        app.report(result, window, cx);
+                    }));
+                }
                 buttons.push(press(give_up("give-up"), Earlybird::give_up_download));
             }
             DownloadState::Paused | DownloadState::Failed(_) => {
@@ -171,6 +201,14 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
                     app.report(result, window, cx);
                 }));
                 buttons.push(press(give_up("give-up"), Earlybird::give_up_download));
+            }
+            DownloadState::Done if now.by_itself => {
+                buttons.push(press(
+                    small("save-to", IconName::FolderInput, "Save it in a folder of your choice"),
+                    |_, id, window, cx| choose_and_save(id, window, cx),
+                ));
+                let save = Button::new("save").primary().small().label("Save");
+                buttons.push(press(save, |app, id, window, cx| app.save_kept(id, downloads(), window, cx)));
             }
             DownloadState::Done => {
                 let open = Button::new("open").label(if what.folder { "Open" } else { "Show" }).small();
@@ -303,7 +341,24 @@ pub fn keep(name: &str, end: &'static str, data: Vec<u8>, window: &mut Window, c
                     .on_click(move |_, _, cx| cx.reveal_path(&file));
                 window.push_notification(note, cx);
             }
-            Err(error) => drop(app.report(Err(error), window, cx)),
+            Err(error) => {
+                app.report(Err(error), window, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn choose_and_save(id: ShareId, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let picked = pick(true, "Save it here", cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let folder = picked.await;
+        let _ = this.update_in(cx, |app, window, cx| match folder.map(|mut paths| paths.pop()) {
+            Ok(Some(folder)) => app.save_kept(id, Ok(folder), window, cx),
+            Ok(None) => {}
+            Err(error) => {
+                app.report(Err(error), window, cx);
+            }
         });
     })
     .detach();
@@ -335,6 +390,33 @@ impl Earlybird {
     ) {
         let result = folder.and_then(|folder| self.client.download(from, what, &folder));
         self.report(result, window, cx);
+    }
+
+    /// Moves something that came by itself to where the person wants it.
+    fn save_kept(&mut self, id: ShareId, folder: Result<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = match folder {
+            Ok(folder) => folder,
+            Err(error) => {
+                self.report(Err(error), window, cx);
+                return;
+            }
+        };
+        let saved = self.client.save_kept(id, folder);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(saved) = saved.recv().await else { return };
+            let _ = this.update_in(cx, |app, window, cx| match saved {
+                Ok(at) => {
+                    let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let note = Notification::success(format!("Saved as {name}. Click here to see it."))
+                        .on_click(move |_, _, cx| cx.reveal_path(&at));
+                    window.push_notification(note, cx);
+                }
+                Err(error) => {
+                    app.report(Err(error), window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn give_up_download(&mut self, id: ShareId, window: &mut Window, cx: &mut Context<Self>) {
@@ -381,7 +463,8 @@ impl Earlybird {
     /// Says so when something has arrived.
     pub fn on_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.client.downloads();
-        let going = |now: &&DownloadNow| now.download.state == DownloadState::Going;
+        // Those that come by themselves came with a message, which says enough.
+        let going = |now: &&DownloadNow| now.download.state == DownloadState::Going && !now.by_itself;
         let still: BTreeSet<ShareId> = all.iter().filter(going).map(|now| now.download.what.id).collect();
         for now in &all {
             let id = now.download.what.id;
@@ -677,6 +760,20 @@ pub fn cards(app: &Earlybird, text: &str, from: Key, cx: &mut Context<Earlybird>
 
 #[cfg(test)]
 mod tests {
+    use earlybird_core::Shared;
+    use earlybird_net::Away;
+
+    #[test]
+    fn a_card_says_when_one_can_close() {
+        let what = Shared { id: [1; 32], folder: false, name: "Trip.zip".into(), bytes: 50_541_363, files: 1 };
+        let say = |away| super::away(&what, &away, |key| ["Bo", "Cy", "Dee", "Eve"][key[0] as usize].into());
+        assert_eq!(say(Away::Leaving(vec![[0; 32]], 0.4)), "48.2 MB · leaving it for Bo, 40%");
+        let both = "48.2 MB · waiting for Bo, Cy in the mailbox. You can close Earlybird.";
+        assert_eq!(say(Away::Waiting(vec![[0; 32], [1; 32]])), both);
+        let all = "48.2 MB · waiting for 4 people in the mailbox. You can close Earlybird.";
+        assert_eq!(say(Away::Waiting((0..4).map(|n| [n; 32]).collect())), all);
+    }
+
     #[test]
     fn sizes_and_times_read_well() {
         let sizes = [0, 1, 999, 1000, 1024, 123_456, 9_999_999, 1_500_000_000, 700_000_000_000, 5_000_000_000_000_000];

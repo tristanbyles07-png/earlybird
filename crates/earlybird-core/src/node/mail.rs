@@ -7,15 +7,16 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::copy::ServerData;
+use super::kept::Handed;
 use super::{CheckedLetters, Ingested, Letter, Node};
 use crate::parcel::{Load, ParcelId};
 use crate::store::Store;
 use crate::talk::Talk;
-use crate::{Action, Checked, EventId, Key, ServerId, SignedEvent, now_ms};
+use crate::{Action, Checked, EventId, Key, ServerId, ShareId, SignedEvent, now_ms};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long we count on a parcel to be there: a day less than the mailbox keeps it.
-const KEEP_MS: u64 = 29 * DAY_MS;
+pub(super) const KEEP_MS: u64 = 29 * DAY_MS;
 /// How long after it was said something is still left again.
 const AGAIN_MS: u64 = 90 * DAY_MS;
 /// The most in one parcel, before locking.
@@ -54,7 +55,9 @@ pub(crate) struct Mail {
     pub(super) left: BTreeMap<ParcelId, Left>,
     /// The parcels each event is in.
     pub(super) parcels: HashMap<EventId, Vec<ParcelId>>,
-    since: u64,
+    pub(super) since: u64,
+    /// Who has the files we share.
+    pub(super) files: BTreeMap<ShareId, Handed>,
 }
 
 /// Where something is for one person.
@@ -76,7 +79,7 @@ impl Mail {
                 now
             }
         };
-        let mut mail = Self { since, ..Self::default() };
+        let mut mail = Self { since, files: store.handed()?, ..Self::default() };
         for (server, person, number) in store.known()? {
             mail.known.entry(server).or_default().insert(person, number);
         }
@@ -122,6 +125,13 @@ pub struct Lacks {
     events: BTreeMap<ServerId, Vec<EventId>>,
 }
 
+impl Lacks {
+    /// The servers they lack something of.
+    pub fn servers(&self) -> impl Iterator<Item = &ServerId> {
+        self.events.keys()
+    }
+}
+
 /// Something to leave.
 #[derive(Clone, Debug)]
 pub struct Leaving {
@@ -134,7 +144,12 @@ pub struct Leaving {
 /// A load whose signatures have been checked, which takes a while and needs nothing of ours.
 pub enum CheckedLoad {
     Letters(CheckedLetters),
-    Events { server: ServerId, events: Vec<Checked> },
+    Events {
+        server: ServerId,
+        events: Vec<Checked>,
+    },
+    /// Files are not taken in here.
+    File,
 }
 
 impl CheckedLoad {
@@ -145,6 +160,7 @@ impl CheckedLoad {
                 Self::Letters(CheckedLetters::new(letters))
             }
             Load::Events { server, events } => Self::Events { server, events: Checked::all(events) },
+            Load::File(_) => Self::File,
         }
     }
 }
@@ -373,6 +389,7 @@ impl Node {
     /// Takes in what `from` left for us, with the same checks as if they were here.
     pub fn take_load(&mut self, from: Key, load: CheckedLoad) -> Result<Taken> {
         match load {
+            CheckedLoad::File => Ok(Taken::Unwanted),
             CheckedLoad::Letters(letters) => {
                 if !self.contacts().contains(&from) {
                     return Ok(Taken::Unknown);
@@ -426,7 +443,7 @@ impl Node {
 
 impl Talk {
     /// Who last let someone into this conversation, and when.
-    fn brought_in(&self, who: &Key) -> Option<(Key, crate::history::Place)> {
+    pub(super) fn brought_in(&self, who: &Key) -> Option<(Key, crate::history::Place)> {
         let mut found = None;
         let mut there = false;
         for (id, body) in self.events.bodies() {
