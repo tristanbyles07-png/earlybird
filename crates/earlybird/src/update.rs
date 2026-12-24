@@ -21,6 +21,8 @@ use crate::theme::palette;
 
 /// How often to look by itself.
 const LOOK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+/// How long to wait when that did not work, such as before there is a connection.
+const TRY_AGAIN: Duration = Duration::from_secs(if cfg!(feature = "driver") { 1 } else { 10 * 60 });
 /// How often to see whether there is something to ask, and whether it is a good moment.
 const TICK: Duration = if cfg!(feature = "driver") { Duration::from_millis(300) } else { Duration::from_secs(5) };
 /// The setting for not looking by itself.
@@ -96,8 +98,7 @@ impl Updates {
             let program = std::env::current_exe().context("cannot tell where this program is")?;
             let new = program.with_extension("new");
             update::fetch(&source, &release, &new, &so_far)?;
-            install::put_in_place(&new, &program)?;
-            install::hand_over(&program)
+            install::change_to(&new, &program, install::hand_over)
         });
         self.work = cx.spawn(async move |this, cx| {
             let result: Result<()> = work.await;
@@ -155,15 +156,16 @@ impl Earlybird {
     }
 
     fn mind_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let due = self.updates.read(cx).looked.is_none_or(|looked| looked.elapsed() > LOOK_EVERY);
-        if due && self.updates.read(cx).can_look() && is_on(self) {
-            self.updates.update(cx, |updates, cx| updates.look(cx));
-        }
         // Not over a call, a pop-up, or something they are writing.
         let writing = !self.composer.read(cx).value().is_empty();
         let named = self.client.node().display_name().is_some();
         if self.call.is_some() || writing || !named || window.has_active_dialog(cx) {
             return;
+        }
+        let updates = self.updates.read(cx);
+        let wait = if matches!(updates.news, News::Problem(_)) { TRY_AGAIN } else { LOOK_EVERY };
+        if updates.can_look() && is_on(self) && updates.looked.is_none_or(|looked| looked.elapsed() > wait) {
+            self.updates.update(cx, |updates, cx| updates.look(cx));
         }
         let found = match &self.updates.read(cx).news {
             News::Found(release) => Some(release.version),

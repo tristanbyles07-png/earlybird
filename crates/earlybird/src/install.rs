@@ -210,6 +210,21 @@ pub fn put_in_place(new: &Path, program: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Puts `new` where `program` is and starts it. If Windows will not have it, everything is as it was.
+pub fn change_to(new: &Path, program: &Path, start: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let placed = put_in_place(new, program);
+    let changed = placed.and_then(|()| {
+        start(program).inspect_err(|_| {
+            let _ = fs::rename(program, new);
+            let _ = fs::rename(program.with_extension("old"), program);
+        })
+    });
+    if changed.is_err() {
+        let _ = fs::remove_file(new);
+    }
+    changed
+}
+
 /// Starts a copy that waits for this one to close.
 pub fn hand_over(program: &Path) -> Result<()> {
     Command::new(program).arg(TAKE_OVER).spawn().context("the new version would not start")?;
@@ -233,6 +248,8 @@ pub fn take_over(data: &Path) {
 /// draws.
 pub fn tidy() {
     let Ok(program) = std::env::current_exe() else { return };
+    // Half a download, if it was closed during one.
+    let _ = fs::remove_file(program.with_extension("new"));
     let old = program.with_extension("old");
     let gone = || !old.exists() || fs::remove_file(&old).is_ok();
     let _ = std::iter::repeat_with(gone).take(50).any(|gone| {
@@ -376,7 +393,9 @@ impl Render for Offer {
 mod tests {
     use std::fs;
 
-    use super::{Places, Version, put_in_place};
+    use anyhow::bail;
+
+    use super::{Places, Version, change_to, put_in_place};
 
     #[test]
     fn a_program_is_installed_updated_and_removed() {
@@ -407,5 +426,24 @@ mod tests {
         fs::write(&program, "old").unwrap();
         assert!(put_in_place(&folder.path().join("missing"), &program).is_err());
         assert_eq!(fs::read(&program).unwrap(), b"old");
+    }
+
+    #[test]
+    fn an_update_that_does_not_start_is_taken_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let (program, new) = (folder.path().join("earlybird.exe"), folder.path().join("earlybird.new"));
+        let is = |path: &std::path::Path, text: &str| fs::read_to_string(path).is_ok_and(|there| there == text);
+        fs::write(&program, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        let refused = change_to(&new, &program, |started| {
+            assert!(is(started, "new"));
+            bail!("Windows blocked it")
+        });
+        assert_eq!(refused.unwrap_err().to_string(), "Windows blocked it");
+        assert!(is(&program, "old") && !new.exists() && !program.with_extension("old").exists());
+
+        fs::write(&new, "new").unwrap();
+        change_to(&new, &program, |_| Ok(())).unwrap();
+        assert!(is(&program, "new") && is(&program.with_extension("old"), "old"));
     }
 }

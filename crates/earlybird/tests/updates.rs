@@ -20,7 +20,8 @@ fn downloaded(folder: &Path) -> PathBuf {
     program
 }
 
-/// Offers `program` as version 9.9.9, with the checksum of `promised`, for as long as the test runs.
+/// Offers `program` as version 9.9.9, with the checksum of `promised`, for as long as the test runs. Has no answer the
+/// first time, as when there is no connection yet.
 fn offer(program: Vec<u8>, promised: &[u8]) -> (&'static str, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -36,6 +37,7 @@ fn offer(program: Vec<u8>, promised: &[u8]) -> (&'static str, String) {
         }],
     });
     std::thread::spawn(move || {
+        drop(listener.accept());
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
@@ -103,6 +105,8 @@ fn a_damaged_update_changes_nothing() {
     bo.press("update-now");
     until("it says what is wrong", || bo.part("update-problem").is_some_and(|it| it.label.contains("damaged")));
     bo.picture("damaged");
+    pause(2500);
+    assert!(bo.part("update-problem").is_some(), "it looked again while someone was reading");
     assert!(std::fs::read(&program).unwrap() == before && !program.with_extension("new").exists());
     bo.press("later");
 }
