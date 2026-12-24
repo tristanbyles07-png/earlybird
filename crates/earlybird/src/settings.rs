@@ -7,6 +7,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -14,11 +15,12 @@ use gpui_kit::*;
 use crate::app::{BACKED_UP, Earlybird};
 use crate::design::{Design, Light, corner, letters, quietly};
 use crate::format::{day_label, hex, local};
+use crate::notices::Messages;
 use crate::pages::{self, boxed, head, note, part};
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, sounds, voice};
+use crate::{chimes, dialogs, files, install, looks, notices, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -26,6 +28,7 @@ pub enum Section {
     Look,
     Voice,
     Sounds,
+    Away,
     Identity,
     Files,
     Network,
@@ -34,11 +37,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [(Self, IconName, &'static str); 9] = [
+    pub const ALL: [(Self, IconName, &'static str); 10] = [
         (Self::You, IconName::CircleUserRound, "You"),
         (Self::Look, IconName::Palette, "Look"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
+        (Self::Away, IconName::Moon, "While you are away"),
         (Self::Identity, IconName::KeyRound, "Identity and backup"),
         (Self::Files, IconName::Folder, "Shared files"),
         (Self::Network, IconName::Globe, "Network and data"),
@@ -67,6 +71,8 @@ pub struct Settings {
     open: Section,
     /// Where one speaks and listens.
     voice: Option<VoiceParts>,
+    /// Whether Windows holds our notifications back.
+    held_back: bool,
     /// Draws how far an update is.
     _updates: Subscription,
 }
@@ -109,7 +115,8 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
     });
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
-        Settings { app: entity, me, open: section, voice, _updates: updates }
+        let held_back = section == Section::Away && notices::are_held_back();
+        Settings { app: entity, me, open: section, voice, held_back, _updates: updates }
     });
     settings.into()
 }
@@ -322,6 +329,104 @@ impl Settings {
         div().flex().flex_col().gap_6().child(volumes).child(packs)
     }
 
+    fn away(&self, cx: &mut Context<Self>) -> Div {
+        let (messages, words, calls, stays) = {
+            let node = self.app.read(cx).client.node();
+            (notices::messages(&node), notices::words(&node), notices::calls(&node), tray::stays(&node))
+        };
+        let kinds = [
+            (Messages::All, "all", "All"),
+            (Messages::Private, "private", "Private ones only"),
+            (Messages::None, "none", "None"),
+        ];
+        let kinds = kinds.map(|(kind, value, label)| {
+            choice(("notices", kind as usize), label, kind == messages, cx)
+                .accessibility_label(format!("Messages: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.choose_notice(notices::MESSAGES, value, window, cx), window, cx);
+                }))
+        });
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, cx: &App| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            (switch, words)
+        };
+        let row = |(switch, words): (Switch, Div)| div().flex().items_center().gap_4().child(words).child(switch);
+        let notice = |id, label, on, about, key: &'static str, cx: &mut Context<Self>| {
+            let (switch, words) = line(id, label, on, about, cx);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let value = if *on { "on" } else { "off" };
+                this.act(|app, window, cx| app.choose_notice(key, value, window, cx), window, cx);
+            }));
+            row((switch, words))
+        };
+        let shown = notice(
+            "notice-words",
+            "Show what was written",
+            words,
+            "Turned off, a notification only says who wrote. Windows keeps notifications for a while.",
+            notices::WORDS,
+            cx,
+        );
+        let called = notice(
+            "notice-calls",
+            "Say when a call starts",
+            calls,
+            "When someone joins an empty voice channel on one of your servers.",
+            notices::CALLS,
+            cx,
+        );
+        let (switch, words) = line(
+            "keep-running",
+            "Keep running when the window is closed",
+            stays,
+            "Earlybird waits by the clock, as a small crow. Right-click it to quit. A call ends when you close the window.",
+            cx,
+        );
+        let switch = switch.on_click(cx.listener(|this, on: &bool, window, cx| {
+            this.act(|app, window, cx| app.choose_stays(*on, window, cx), window, cx);
+        }));
+        let running = part("IN THE BACKGROUND", cx).child(row((switch, words)));
+        let running = match install::installed_here() {
+            Some(places) => {
+                let on = places.starts_with_windows();
+                let about = "It starts out of sight, by the clock.";
+                let (switch, words) = line("start-with-windows", "Start with Windows", on, about, cx);
+                let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                    let done = places.start_with_windows(*on);
+                    this.act(|app, window, cx| app.report(done, window, cx), window, cx);
+                }));
+                running.child(row((switch, words)))
+            }
+            None => running.child(note("Once Earlybird is installed, it can start with Windows too.", cx)),
+        };
+        let held_back = self.held_back.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(palette(cx).danger)
+                        .child("Notifications are turned off in Windows, so none of these show up."),
+                )
+                .child(
+                    Button::new("windows-settings")
+                        .label("Open Windows settings")
+                        .on_click(|_, _, cx| cx.open_url("ms-settings:notifications")),
+                )
+        });
+        let told = part("WINDOWS NOTIFICATIONS FOR MESSAGES", cx)
+            .children(held_back)
+            .child(div().flex().gap_2().children(kinds))
+            .child(note("Only while you are not in Earlybird. They make no sound.", cx))
+            .child(shown)
+            .child(called);
+        div().flex().flex_col().gap_6().child(running).child(told)
+    }
+
     fn identity(&self, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let backed_up = self.app.read(cx).client.node().setting(BACKED_UP).and_then(|at| at.parse().ok());
@@ -478,6 +583,7 @@ impl Render for Settings {
             ),
             Section::Voice => ("Your microphone, your headphones, and what the others hear of you.", self.voice(cx)),
             Section::Sounds => ("What you hear when something happens in a call.", self.sounds(cx)),
+            Section::Away => ("What Earlybird does while you do not look at it.", self.away(cx)),
             Section::Identity => {
                 ("Who you are is a key on this PC. A backup is the only other one.", self.identity(cx))
             }

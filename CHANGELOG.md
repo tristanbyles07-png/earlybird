@@ -27,9 +27,16 @@ they change to this one too.
   sets how loud something must be before they hear it at all, so you can cut out a keyboard. Left alone, it sets itself
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
+- Closing the window leaves Earlybird running by the clock, as a small crow with a red dot when something is new. Click it to
+  come back, right-click it to quit. A call ends when you close the window. The first time, it asks whether you want this
+- Windows notifications while you are not in Earlybird: messages, a call that starts, friend requests, and events you said
+  you would come to. A click leads there. Choose which ones, and whether they show what was written
+- It can start with Windows, out of sight, once it is installed. That is off until you turn it on
+- All of this is in Settings, under While you are away
 
 ### Better
 
+- Opening Earlybird while it already runs brings its window forward, instead of saying that it cannot start
 - Your name, photo, status and friend code are on one page, instead of in pop-ups
 - AutoMod is called the message filter now, and says what it does
 - Microphones and headphones are in two lists that open with a click, and take up a line instead of half a page
@@ -38,6 +45,7 @@ they change to this one too.
 
 ### Fixed
 
+- After closing, Earlybird could keep running unseen for up to 17 seconds on PCs with an NVIDIA graphics card
 - Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
 - The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
 - A microphone driver with a fault could silence you for the rest of a call

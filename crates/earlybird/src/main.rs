@@ -25,6 +25,7 @@ mod looks;
 mod members;
 mod memory;
 mod model;
+mod notices;
 mod order;
 mod pages;
 mod part;
@@ -44,6 +45,7 @@ mod stage;
 mod status;
 mod talks;
 mod theme;
+mod tray;
 mod update;
 mod voice;
 mod volume;
@@ -58,6 +60,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 actions!(
     earlybird,
@@ -112,6 +115,11 @@ fn main() {
     if asked(install::TAKE_OVER) {
         install::take_over(&dir);
     }
+    // Windows starts it like this when someone signs in.
+    let hidden = asked(install::HIDDEN);
+    if hidden && tray::runs(&dir) || !asked(install::TAKE_OVER) && tray::wake(&dir) {
+        return;
+    }
     let reach = match std::env::var_os("EARLYBIRD_LOCAL_ONLY") {
         Some(_) => Reach::ThisComputer,
         None => Reach::Internet,
@@ -146,7 +154,11 @@ fn main() {
         .detach();
         let (display_id, window_bounds) =
             memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
+        let ready = |client: &Client| client.node().display_name().is_some() && tray::stays(&client.node());
+        let hidden = hidden && client.as_ref().is_ok_and(ready);
         let options = WindowOptions {
+            show: !hidden,
+            focus: !hidden,
             display_id,
             window_bounds: Some(window_bounds),
             window_min_size: Some(memory::SMALLEST),
@@ -156,7 +168,7 @@ fn main() {
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
                 main_window.set(Some(window.window_handle().window_id()));
-                cx.new(|cx| app::Earlybird::new(client, dir, reach, window, cx))
+                cx.new(|cx| app::Earlybird::new(client, dir, reach, hidden, window, cx))
             })
             .detach_and_log_err(cx),
             Err(error) => {
@@ -164,6 +176,16 @@ fn main() {
                     .detach_and_log_err(cx)
             }
         }
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
+    end();
+}
+
+/// Ends the program at once. By now everything is kept and friends know we left. Returning from `main` would also let
+/// the graphics driver tidy up, and NVIDIA's keeps the program running for up to 17 seconds to do that.
+fn end() {
+    // SAFETY: a plain call on this process. Windows takes back all it has, and nothing of ours runs after it.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

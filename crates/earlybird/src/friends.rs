@@ -18,6 +18,7 @@ use crate::app::Earlybird;
 use crate::design::{corner, is_skies};
 use crate::dialogs::{big_code, confirm, focus_later};
 use crate::model::Who;
+use crate::notices::{Notice, Target};
 use crate::profile::{self, Pointed, face, light, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
@@ -215,6 +216,10 @@ impl Earlybird {
             // They are looking at it.
             return;
         }
+        let title = match news {
+            FriendNews::Asked => format!("{name} wants to be your friend"),
+            FriendNews::Accepted => format!("You and {name} are friends now"),
+        };
         let app = cx.entity();
         let (message, tab) = match news {
             FriendNews::Asked => (format!("{name} wants to be your friend. Click here to answer."), Tab::Pending),
@@ -223,6 +228,8 @@ impl Earlybird {
         let note = Notification::success(message)
             .on_click(move |_, window, cx| app.update(cx, |app, cx| app.open_friends(tab, window, cx)));
         window.push_notification(note, cx);
+        let body = if news == FriendNews::Asked { "Click here to answer." } else { "Click here to say hello." }.into();
+        self.tell_if_away(Notice { tag: "friends".into(), title, body, target: Target::Friends(tab) }, cx);
     }
 }
 
