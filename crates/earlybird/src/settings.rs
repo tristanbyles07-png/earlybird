@@ -47,7 +47,7 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 10] = [
+const SHORTCUTS: [(&str, &str); 11] = [
     ("Ctrl+K", "Jump to a server or channel"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("↑ in an empty box", "Edit your last message"),
@@ -56,7 +56,8 @@ const SHORTCUTS: [(&str, &str); 10] = [
     ("Ctrl+Shift+M", "Mute or unmute"),
     ("Ctrl+Shift+D", "Deafen or undeafen"),
     ("Ctrl+Shift+S", "Share your screen, or stop"),
-    ("Ctrl+Shift+O", "Open the conversation in its own window"),
+    ("F11   Esc", "Watch a screen in full screen, and leave it"),
+    ("Ctrl+Shift+O", "Open the conversation, or the screen you watch, in its own window"),
     ("Ctrl+,", "Settings"),
 ];
 

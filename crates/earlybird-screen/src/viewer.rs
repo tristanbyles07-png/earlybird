@@ -1,9 +1,10 @@
-//! The watching side: a window of its own that decodes a stream and draws it with the graphics card. Its title shows
-//! what is arriving; double-click or F11 fills the screen.
+//! The watching side: decodes a stream and draws it with the graphics card, for the app's window or in one of its own.
+//! The title of that one shows what is arriving; double-click or F11 fills the screen.
 
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use anyhow::{Context as _, Result, anyhow};
 use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
+use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
@@ -27,7 +29,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Interface, PCWSTR, w};
+use windows::core::{BOOL, IUnknown, Interface, PCWSTR, w};
 
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::decoder::{Decoder, Picture};
@@ -50,12 +52,27 @@ pub struct ViewerStats {
     pub bitrate: u64,
 }
 
+impl ViewerStats {
+    /// Such as "1080p · 60 fps · 6.2 Mbit/s".
+    pub fn text(&self) -> String {
+        let rate = crate::rate_text(self.bitrate);
+        format!("{} · {} fps · {rate}", sharpness((self.width, self.height)), self.fps)
+    }
+}
+
 struct Shared {
     /// Asks for a key frame.
     lost: Box<dyn Fn() + Send + Sync>,
     stop: AtomicBool,
-    closed: AtomicBool,
+    failed: AtomicBool,
+    /// Whether it is drawn in a window of its own, and whether that takes the keyboard when it opens.
+    outside: AtomicBool,
+    focus: AtomicBool,
     window: AtomicIsize,
+    /// How large the picture in the app is, in real pixels: the width in the upper half, the height in the lower.
+    size: AtomicU64,
+    /// Whether there has been a picture there yet.
+    drawn: AtomicBool,
     stats: Mutex<ViewerStats>,
     problem: Mutex<Option<String>>,
 }
@@ -64,25 +81,45 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The window stays open until this is dropped or the person closes it.
+/// The stream as it is drawn for the app's window.
+#[derive(Clone)]
+pub struct Surface(IDXGISwapChain1);
+
+// SAFETY: a swap chain may be used from any thread, and the graphics device it belongs to is protected (see `Gpu::new`).
+unsafe impl Send for Surface {}
+
+impl Surface {
+    /// Shows it in one of the window's visuals, handed over as the interface toolkit does it: an `IUnknown` in a box.
+    pub fn show_in(&self, visual: Box<dyn Any>) -> Result<()> {
+        let visual = visual.downcast::<IUnknown>().map_err(|_| anyhow!("this window cannot show streams"))?;
+        unsafe { visual.cast::<IDCompositionVisual>()?.SetContent(&self.0)? };
+        Ok(())
+    }
+}
+
+/// Watches until this is dropped.
 pub struct Viewer {
     shared: Arc<Shared>,
+    surface: Surface,
 }
 
 impl Viewer {
-    /// With `focus`, the new window takes the keyboard, as a window someone asked for should. `lost` is called when a
-    /// picture was damaged, so that only a key frame helps.
-    pub fn open(
+    /// Starts out in the app's window: see `surface` and `set_size`. `lost` is called when a picture was damaged, so
+    /// that only a key frame helps.
+    pub fn start(
         title: String,
         frames: async_channel::Receiver<Arc<VideoFrame>>,
-        focus: bool,
         lost: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         let shared = Arc::new(Shared {
             lost: Box::new(lost),
             stop: AtomicBool::default(),
-            closed: AtomicBool::default(),
+            failed: AtomicBool::default(),
+            outside: AtomicBool::default(),
+            focus: AtomicBool::default(),
             window: AtomicIsize::default(),
+            size: AtomicU64::default(),
+            drawn: AtomicBool::default(),
             stats: Mutex::default(),
             problem: Mutex::default(),
         });
@@ -90,18 +127,47 @@ impl Viewer {
         let thread_shared = shared.clone();
         std::thread::Builder::new()
             .name("earlybird-viewer".into())
-            .spawn(move || run(&title, focus, &frames, &thread_shared, &ready))?;
-        started.recv().map_err(|_| anyhow!("the viewer stopped before it opened"))??;
-        Ok(Self { shared })
+            .spawn(move || run(&title, &frames, &thread_shared, &ready))?;
+        let surface = started.recv().map_err(|_| anyhow!("the viewer stopped before it started"))??;
+        Ok(Self { shared, surface })
     }
 
-    /// True once the person has closed the window, or it failed.
-    pub fn closed(&self) -> bool {
-        self.shared.closed.load(Ordering::Relaxed)
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    /// How large to draw it for the app's window, in real pixels. Nothing is drawn there while either is zero.
+    pub fn set_size(&self, width: u32, height: u32) {
+        self.shared.size.store(u64::from(width) << 32 | u64::from(height), Ordering::Relaxed);
+    }
+
+    /// Goes on in a window of its own. With `focus`, that takes the keyboard, as a window someone asked for should.
+    pub fn pop_out(&self, focus: bool) {
+        self.shared.focus.store(focus, Ordering::Relaxed);
+        self.shared.outside.store(true, Ordering::Relaxed);
+    }
+
+    /// Goes on in the app's window, as it does when the person closes its own.
+    pub fn bring_back(&self) {
+        self.shared.outside.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_outside(&self) -> bool {
+        self.shared.outside.load(Ordering::Relaxed)
+    }
+
+    /// True once it has failed: see `problem`.
+    pub fn failed(&self) -> bool {
+        self.shared.failed.load(Ordering::Relaxed)
     }
 
     pub fn problem(&self) -> Option<String> {
         lock(&self.shared.problem).clone()
+    }
+
+    /// Whether there has been a picture for the app's window yet.
+    pub fn has_picture(&self) -> bool {
+        self.shared.drawn.load(Ordering::Relaxed)
     }
 
     pub fn stats(&self) -> ViewerStats {
@@ -115,7 +181,7 @@ impl Viewer {
 }
 
 impl Drop for Viewer {
-    /// Closes the window. Its thread ends by itself, so a window being dragged never holds up the app.
+    /// Its thread ends by itself, so a window being dragged never holds up the app.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
     }
@@ -123,47 +189,42 @@ impl Drop for Viewer {
 
 fn run(
     title: &str,
-    focus: bool,
     frames: &async_channel::Receiver<Arc<VideoFrame>>,
     shared: &Shared,
-    ready: &Sender<Result<()>>,
+    ready: &Sender<Result<Surface>>,
 ) {
     ahead_of_others();
     // COM must outlive everything made with it, so it is declared first.
     let _media;
     let gpu;
     let mut decoder;
-    let mut window;
-    let mut screen;
+    let mut inside;
     match (|| -> Result<_> {
         let media = Media::start()?;
         let gpu = Gpu::new()?;
         let decoder = Decoder::new(&gpu)?;
-        let window = Window::open(&format!("{title} · waiting for the picture…"), focus)?;
-        let screen = Screen::new(&gpu, window.handle)?;
-        Ok((media, gpu, decoder, window, screen))
+        let inside = Screen::for_the_app(&gpu)?;
+        Ok((media, gpu, decoder, inside))
     })() {
         Ok(started) => {
-            (_media, gpu, decoder, window, screen) = started;
-            shared.window.store(window.handle.0 as isize, Ordering::Relaxed);
-            let _ = ready.send(Ok(()));
+            (_media, gpu, decoder, inside) = started;
+            let _ = ready.send(Ok(Surface(inside.chain.clone())));
         }
         Err(error) => {
             let _ = ready.send(Err(error));
             return;
         }
     }
-    if let Err(error) = watch(&gpu, &mut decoder, &mut window, &mut screen, title, frames, shared) {
+    if let Err(error) = watch(&gpu, &mut decoder, &mut inside, title, frames, shared) {
         *lock(&shared.problem) = Some(format!("The stream could not be shown: {error:#}"));
+        shared.failed.store(true, Ordering::Relaxed);
     }
-    shared.closed.store(true, Ordering::Relaxed);
 }
 
 fn watch(
     gpu: &Gpu,
     decoder: &mut Decoder,
-    window: &mut Window,
-    screen: &mut Screen,
+    inside: &mut Screen,
     title: &str,
     frames: &async_channel::Receiver<Arc<VideoFrame>>,
     shared: &Shared,
@@ -175,16 +236,29 @@ fn watch(
     let mut waiting_for_key = true;
     let mut measured = (Instant::now(), 0u32, 0u64);
     let mut failures = 0;
+    let mut outside: Option<Outside> = None;
+    let mut now_arriving = format!("{title} · waiting for the picture…");
     while !shared.stop.load(Ordering::Relaxed) {
-        let events = window.pump();
-        if events.close {
-            break;
+        let mut repaint = false;
+        if let Some(Outside { window, .. }) = &mut outside {
+            let events = window.pump();
+            if events.close {
+                shared.outside.store(false, Ordering::Relaxed);
+            }
+            if events.fill_screen {
+                window.toggle_fullscreen();
+            }
+            if events.leave_screen {
+                window.leave_fullscreen();
+            }
+            repaint = events.repaint;
         }
-        if events.fill_screen {
-            window.toggle_fullscreen();
-        }
-        if events.leave_screen {
-            window.leave_fullscreen();
+        if shared.outside.load(Ordering::Relaxed) != outside.is_some() {
+            outside = match outside.take() {
+                Some(_) => None,
+                None => Some(Outside::open(gpu, &now_arriving, shared)?),
+            };
+            repaint = true;
         }
         while let Ok(frame) = frames.try_recv() {
             here.push_back((playout.show_at(frame.time_us, Instant::now()), frame));
@@ -215,8 +289,20 @@ fn watch(
                 }
             }
         }
-        if fresh || events.repaint {
-            screen.draw(gpu, decoder.picture())?;
+        if let Some(picture) = decoder.picture() {
+            let (screen, size) = match &mut outside {
+                Some(Outside { screen, window }) => (screen, window.size()?),
+                None => {
+                    let size = shared.size.load(Ordering::Relaxed);
+                    (&mut *inside, ((size >> 32) as u32, size as u32))
+                }
+            };
+            if fresh || repaint || size != screen.size {
+                screen.draw(gpu, picture, size)?;
+                if outside.is_none() && size.0 > 0 && size.1 > 0 {
+                    shared.drawn.store(true, Ordering::Relaxed);
+                }
+            }
         }
         let elapsed = measured.0.elapsed();
         if elapsed >= Duration::from_secs(1) {
@@ -234,12 +320,10 @@ fn watch(
             };
             *lock(&shared.stats) = stats;
             if stats.width > 0 {
-                let rate = crate::rate_text(stats.bitrate);
-                window.set_title(&format!(
-                    "{title} · {} · {} fps · {rate}",
-                    sharpness((stats.width, stats.height)),
-                    stats.fps
-                ));
+                now_arriving = format!("{title} · {}", stats.text());
+                if let Some(Outside { window, .. }) = &outside {
+                    window.set_title(&now_arriving);
+                }
             }
             measured = (Instant::now(), 0, 0);
         }
@@ -249,6 +333,20 @@ fn watch(
         }
     }
     Ok(())
+}
+
+/// A window of its own, and what is drawn in it, which goes first.
+struct Outside {
+    screen: Screen,
+    window: Window,
+}
+
+impl Outside {
+    fn open(gpu: &Gpu, title: &str, shared: &Shared) -> Result<Self> {
+        let window = Window::open(title, shared.focus.load(Ordering::Relaxed))?;
+        shared.window.store(window.handle.0 as isize, Ordering::Relaxed);
+        Ok(Self { screen: Screen::for_window(gpu, window.handle)?, window })
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -349,6 +447,13 @@ impl Window {
         }
     }
 
+    /// How large what can be drawn in it is. Nothing while it is minimised.
+    fn size(&self) -> Result<(u32, u32)> {
+        let mut client = RECT::default();
+        unsafe { GetClientRect(self.handle, &mut client)? };
+        Ok((client.right.max(0) as u32, client.bottom.max(0) as u32))
+    }
+
     fn pump(&self) -> Events {
         let mut message = MSG::default();
         unsafe {
@@ -412,18 +517,17 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// The window's picture on the graphics card.
+/// What the graphics card draws to.
 struct Screen {
     chain: IDXGISwapChain1,
-    window: HWND,
     size: (u32, u32),
     /// The converter and the picture size it was made for.
     converter: Option<(Converter, (u32, u32))>,
 }
 
 impl Screen {
-    fn new(gpu: &Gpu, window: HWND) -> Result<Self> {
-        let description = DXGI_SWAP_CHAIN_DESC1 {
+    fn description() -> DXGI_SWAP_CHAIN_DESC1 {
+        DXGI_SWAP_CHAIN_DESC1 {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -431,24 +535,36 @@ impl Screen {
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
             ..Default::default()
-        };
+        }
+    }
+
+    fn factory(gpu: &Gpu) -> Result<IDXGIFactory2> {
+        let device: IDXGIDevice = gpu.device.cast()?;
+        Ok(unsafe { device.GetAdapter()?.GetParent()? })
+    }
+
+    fn for_window(gpu: &Gpu, window: HWND) -> Result<Self> {
+        let factory = Self::factory(gpu)?;
         let chain = unsafe {
-            let device: IDXGIDevice = gpu.device.cast()?;
-            let factory: IDXGIFactory2 = device.GetAdapter()?.GetParent()?;
-            let chain = factory.CreateSwapChainForHwnd(&gpu.device, window, &description, None, None)?;
+            let chain = factory.CreateSwapChainForHwnd(&gpu.device, window, &Self::description(), None, None)?;
             factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)?;
             chain
         };
-        Ok(Self { chain, window, size: (0, 0), converter: None })
+        Ok(Self { chain, size: (0, 0), converter: None })
     }
 
-    fn draw(&mut self, gpu: &Gpu, picture: Option<Picture<'_>>) -> Result<()> {
-        let mut client = RECT::default();
-        unsafe { GetClientRect(self.window, &mut client)? };
-        let size = (client.right.max(0) as u32, client.bottom.max(0) as u32);
-        let Some(picture) = picture else { return Ok(()) };
+    /// Belongs to no window: the app places it in its own.
+    fn for_the_app(gpu: &Gpu) -> Result<Self> {
+        // It needs a size from the start, and gets the right one with the first picture.
+        let description = DXGI_SWAP_CHAIN_DESC1 { Width: 16, Height: 9, ..Self::description() };
+        let chain = unsafe { Self::factory(gpu)?.CreateSwapChainForComposition(&gpu.device, &description, None)? };
+        Ok(Self { chain, size: (0, 0), converter: None })
+    }
+
+    fn draw(&mut self, gpu: &Gpu, picture: Picture<'_>, size: (u32, u32)) -> Result<()> {
         if size.0 == 0 || size.1 == 0 {
-            return Ok(()); // Minimised.
+            self.size = size;
+            return Ok(()); // Out of sight.
         }
         if size != self.size {
             self.converter = None;

@@ -151,7 +151,7 @@ pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybir
 fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
     let p = palette(cx);
     let Line { id, name, with, people, new } = line;
-    let open = app.server == Some(id);
+    let open = app.server == Some(id) && !app.on_stage();
     let round = |icon: IconName| {
         let round = div().flex_none().size(px(32.)).rounded_full().flex().items_center().justify_center();
         round.bg(p.accent).child(Icon::new(icon).size(px(18.)).text_color(p.on_accent))

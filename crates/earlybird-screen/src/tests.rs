@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, MSG, PostMessageW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, IsWindow, MSG, PostMessageW,
     PostThreadMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WM_CLOSE, WM_QUIT, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -353,17 +353,30 @@ fn no_border_is_drawn_around_what_is_shared() {
 
 #[test]
 #[ignore = "opens windows on the desktop and captures one of them"]
-fn the_viewer_window_shows_the_stream() {
+fn a_stream_is_shown_in_the_app_or_in_a_window_of_its_own() {
     let settings = ShareSettings { fps: 60, quality: Quality::P1080 };
     let (sender, frames) = async_channel::bounded(64);
     let pattern = Share::start(Source::Pattern, settings, sender, None).unwrap();
-    let viewer = Viewer::open("Test stream".into(), frames, false, || ()).unwrap();
-    std::thread::sleep(Duration::from_millis(2300));
-    let stats = viewer.stats();
-    println!("{stats:?}");
-    assert!(!viewer.closed(), "{:?}", viewer.problem());
-    assert_eq!((stats.width, stats.height), (1280, 720));
-    assert!((55..=65).contains(&stats.fps), "{} frames a second shown", stats.fps);
+    let viewer = Viewer::start("Test stream".into(), frames, || ()).unwrap();
+    let keeps_up = |wait| {
+        std::thread::sleep(Duration::from_millis(wait));
+        let stats = viewer.stats();
+        println!("{}", stats.text());
+        assert!(!viewer.failed(), "{:?}", viewer.problem());
+        assert_eq!((stats.width, stats.height), (1280, 720));
+        assert!((55..=65).contains(&stats.fps), "{} frames a second shown", stats.fps);
+    };
+    keeps_up(2300);
+    assert!(!viewer.has_picture(), "the app has not said how large it is yet");
+    // As when the window is dragged larger.
+    for step in 0..60 {
+        viewer.set_size(640 + step * 7, 480 + step * 3);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert!(viewer.has_picture());
+    viewer.pop_out(false);
+    keeps_up(2300);
+    assert!(viewer.is_outside());
 
     // Capture the viewer's own window and look for the bars in it.
     let window = HWND(viewer.window() as *mut _);
@@ -402,11 +415,19 @@ fn the_viewer_window_shows_the_stream() {
         }
     }
 
-    // Closing the window is noticed.
+    // Closing the window brings the stream back into the app.
     unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
     std::thread::sleep(Duration::from_millis(300));
-    assert!(viewer.closed());
-    drop(pattern);
+    assert!(!viewer.is_outside() && !unsafe { IsWindow(Some(window)) }.as_bool());
+    keeps_up(2000);
+    // Nor is the window left when it is over.
+    viewer.pop_out(false);
+    std::thread::sleep(Duration::from_millis(500));
+    let window = HWND(viewer.window() as *mut _);
+    assert!(unsafe { IsWindow(Some(window)) }.as_bool());
+    drop((viewer, pattern));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
 }
 
 /// The screens and windows are listed; only their number is printed, not their titles.

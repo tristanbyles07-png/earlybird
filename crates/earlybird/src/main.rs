@@ -33,6 +33,7 @@ mod screen;
 mod settings;
 mod sidebar;
 mod sounds;
+mod stage;
 mod status;
 mod talks;
 mod theme;
@@ -61,7 +62,9 @@ actions!(
         ToggleMute,
         ToggleDeafen,
         ToggleShare,
-        PopOut
+        PopOut,
+        FillScreen,
+        LeaveFullScreen
     ]
 );
 
@@ -120,6 +123,8 @@ fn main() {
             KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
             KeyBinding::new("ctrl-shift-s", ToggleShare, None),
             KeyBinding::new("ctrl-shift-o", PopOut, None),
+            KeyBinding::new("f11", FillScreen, None),
+            KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
         ]);
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));

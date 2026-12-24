@@ -16,7 +16,7 @@ earlybird-core = { version = "0.1.1", path = "../earlybird-core" }
 earlybird-net = { version = "0.1.1", path = "../earlybird-net" }
 earlybird-screen = { version = "0.1.1", path = "../earlybird-screen" }
 earlybird-voice = { version = "0.1.1", path = "../earlybird-voice" }
-gpui-kit = "1.1.0"
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -40,6 +40,7 @@ tempfile = "3.27.0"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -77,4 +78,8 @@ required-features = ["driver"]
 
 [[test]]
 name = "updates"
+required-features = ["driver"]
+
+[[test]]
+name = "watching"
 required-features = ["driver"]

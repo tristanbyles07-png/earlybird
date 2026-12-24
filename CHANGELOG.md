@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+Works together with 0.1.1.
+
+### New
+
+- A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
+  goes back, and one button moves it to a window of its own. In another channel you still hear it
+
 ## 0.1.1 - 2026-12-23
 
 **Everyone needs this version.** It cannot talk to 0.1.0. Your identity, servers and messages stay.

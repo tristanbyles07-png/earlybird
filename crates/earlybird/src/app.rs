@@ -26,12 +26,13 @@ use crate::profile::Pointed;
 use crate::roles::Sight;
 use crate::settings::Section;
 use crate::sounds::Kept;
+use crate::stage::{self, Stage};
 use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute,
-    ToggleShare,
+    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
+    ToggleMembers, ToggleMute, ToggleShare,
 };
 use crate::{channels, chat, dialogs, emoji, friends, home, looks, settings, sidebar, sounds, talks, theme};
 
@@ -77,6 +78,7 @@ pub struct Earlybird {
     pub remembering: Task<()>,
     /// The voice call we are in, if any.
     pub call: Option<Call>,
+    pub stage: Stage,
     /// Kept from one call to the next.
     pub muted: bool,
     pub deafened: bool,
@@ -240,6 +242,7 @@ impl Earlybird {
             window_at: None,
             remembering: Task::ready(()),
             call: None,
+            stage: Stage::default(),
             muted: false,
             deafened: false,
             chimes: Chimes::default(),
@@ -468,7 +471,7 @@ impl Earlybird {
 
     /// Whether there was anything new.
     fn mark_read(&self, window: &Window) -> bool {
-        let Some((server, channel)) = self.server.zip(self.channel) else { return false };
+        let Some((server, channel)) = self.server.zip(self.reading()) else { return false };
         if !window.is_window_active() {
             return false;
         }
@@ -481,8 +484,13 @@ impl Earlybird {
         new
     }
 
+    /// The channel whose messages are on screen.
+    pub fn reading(&self) -> Option<EventId> {
+        self.channel.filter(|_| !self.on_stage())
+    }
+
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.channel.is_some() {
+        if self.reading().is_some() {
             self.composer.update(cx, |s, cx| s.focus(window, cx));
         } else {
             window.focus(&self.focus, cx);
@@ -495,7 +503,7 @@ impl Earlybird {
         let Some(focused) = window.focused(cx).filter(|_| !window.has_active_dialog(cx)) else {
             return !window.has_active_dialog(cx);
         };
-        !focused.is_rendered(window) || (self.channel.is_some() && focused == self.focus)
+        !focused.is_rendered(window) || (self.reading().is_some() && focused == self.focus)
     }
 
     pub fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -513,6 +521,7 @@ impl Earlybird {
         if self.in_main(cx, |app, window, cx| app.go_home(window, cx)) {
             return;
         }
+        self.clear_stage();
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -522,6 +531,7 @@ impl Earlybird {
         if self.in_main(cx, move |app, window, cx| app.select_server(server, window, cx)) {
             return;
         }
+        self.clear_stage();
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
             (self.server, self.channel) = (Some(server), None);
@@ -546,6 +556,7 @@ impl Earlybird {
             }
             return;
         }
+        self.clear_stage();
         self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -873,14 +884,18 @@ impl Render for Earlybird {
                 }
             });
         }
+        self.follow_stage(window, cx);
+        let stage = stage::view(self, window, cx);
+        let full = self.stage_is_full();
         let body = if named {
-            let body = div().flex().flex_1().min_h_0().child(self.parts.rail());
-            match self.server {
-                Some(server) => body
-                    .child(self.parts.left())
+            let body = div().flex().flex_1().min_h_0();
+            let body = body.when(!full, |this| this.child(self.parts.rail()).child(self.parts.left()));
+            match (stage, self.server) {
+                (Some(stage), _) => body.child(stage),
+                (None, Some(server)) => body
                     .child(chat::view(self, server, cx))
                     .when(self.show_members, |this| this.child(self.parts.members())),
-                None => body.child(self.parts.left()).child(friends::view(self, cx)),
+                (None, None) => body.child(friends::view(self, cx)),
             }
             .into_any_element()
         } else {
@@ -900,13 +915,17 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))
             .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
+            .on_action(cx.listener(|this, _: &FillScreen, window, cx| this.toggle_full(window, cx)))
+            .on_action(cx.listener(|this, _: &LeaveFullScreen, window, cx| {
+                if this.stage_is_full() { this.fill_screen(false, window, cx) } else { cx.propagate() }
+            }))
             .size_full()
             .flex()
             .flex_col()
             .bg(p.rail)
             .text_color(p.text)
             .text_size(px(14.))
-            .child(sidebar::top_bar(self, cx))
+            .when(!full, |this| this.child(sidebar::top_bar(self, cx)))
             .child(body)
             .child(crate::files::notice_files_held());
         #[cfg(feature = "driver")]

@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::format::hex;
 use crate::profile::small_heading;
+use crate::stage;
 use crate::theme::palette;
 
 /// In percent, as people set it.
@@ -79,7 +80,19 @@ pub struct Panel {
     key: Key,
     name: SharedString,
     knobs: Vec<Knob>,
+    /// Over their screen rather than on their profile.
+    on_stage: bool,
     problem: Option<SharedString>,
+}
+
+/// How loud their screen is to be, in percent.
+pub fn of_screen(app: &Earlybird, key: &Key) -> f32 {
+    percent(&app.client.node(), Of::Screen, key)
+}
+
+/// Only that of their screen, to go over it.
+pub fn on_stage(app: &Earlybird, key: Key, name: &str, cx: &mut Context<Earlybird>) -> Entity<Panel> {
+    Panel::new(key, name, &[(Of::Screen, of_screen(app, &key))], true, cx)
 }
 
 /// `None` if there is nothing of them to hear now.
@@ -92,14 +105,7 @@ pub fn panel(app: &Earlybird, key: Key, name: &str, cx: &mut Context<Earlybird>)
     let volumes = [Of::Voice, Of::Screen].map(|of| (of, percent(&app.client.node(), of, &key)));
     let shown = volumes.into_iter().filter(|(of, percent)| *of == Of::Voice || shares || *percent != NORMAL);
     let shown: Vec<_> = shown.collect();
-    let (entity, name) = (cx.entity(), SharedString::from(name.to_owned()));
-    Some(cx.new(|cx| Panel {
-        app: entity,
-        key,
-        name,
-        knobs: shown.into_iter().map(|(of, percent)| Knob::new(of, percent, cx)).collect(),
-        problem: None,
-    }))
+    Some(Panel::new(key, name, &shown, false, cx))
 }
 
 impl Knob {
@@ -115,6 +121,27 @@ impl Knob {
 }
 
 impl Panel {
+    fn new(key: Key, name: &str, volumes: &[(Of, f32)], on_stage: bool, cx: &mut Context<Earlybird>) -> Entity<Self> {
+        let (app, name) = (cx.entity(), SharedString::from(name.to_owned()));
+        cx.new(|cx| Self {
+            app,
+            key,
+            name,
+            knobs: volumes.iter().map(|(of, percent)| Knob::new(*of, *percent, cx)).collect(),
+            on_stage,
+            problem: None,
+        })
+    }
+
+    /// Shows this volume, if it was changed somewhere else.
+    pub fn follow(&mut self, percent: f32, window: &mut Window, cx: &mut Context<Self>) {
+        for knob in &self.knobs {
+            if knob.state.read(cx).value().end() != percent {
+                knob.state.update(cx, |state, cx| state.set_value(percent, window, cx));
+            }
+        }
+    }
+
     fn set(&mut self, of: Of, percent: f32, cx: &mut Context<Self>) {
         if let Some(knob) = self.knobs.iter_mut().find(|knob| knob.of == of && percent > 0.) {
             knob.before = percent;
@@ -152,17 +179,35 @@ impl Render for Panel {
                     false => (IconName::VolumeX, "Unmute"),
                 };
                 let label = format!("{verb} {}'s {what} for you", self.name);
+                let toggle = cx.listener(move |panel, _: &ClickEvent, window, cx| panel.toggle(index, window, cx));
+                let slider = Slider::new(&knob.state)
+                    .horizontal()
+                    .accessibility_label(format!("Volume of {}'s {what}", self.name));
+                let text = format!("{percent:.0}%");
+                if self.on_stage {
+                    return div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(stage::control("stage-mute", icon, label, toggle))
+                        .child(div().flex_1().child(slider.bg(white()).text_color(white())))
+                        .child(
+                            div()
+                                .id("stage-volume")
+                                .aria_label(text.clone())
+                                .test_support()
+                                .w(px(40.))
+                                .text_size(px(12.))
+                                .child(text),
+                        );
+                }
                 let mute = Button::new(("mute-them", index))
                     .icon(Icon::new(icon))
                     .tooltip(label.clone())
                     .accessibility_label(label)
                     .ghost()
                     .small()
-                    .on_click(cx.listener(move |panel, _, window, cx| panel.toggle(index, window, cx)));
-                let slider = Slider::new(&knob.state)
-                    .horizontal()
-                    .accessibility_label(format!("Volume of {}'s {what}", self.name));
-                let text = format!("{percent:.0}%");
+                    .on_click(toggle);
                 div().flex().flex_col().gap_1().child(small_heading(heading, cx)).child(
                     div().flex().items_center().gap_2().child(mute).child(div().flex_1().child(slider)).child(
                         div()

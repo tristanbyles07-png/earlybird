@@ -11,6 +11,7 @@ What was hard to choose, or would be costly to change: what was chosen, what els
 | [5](0005-private-channels-are-locked.md) | Private channels are locked, not hidden |
 | [6](0006-updates-come-from-github.md) | New versions come from GitHub, when someone clicks for them |
 | [7](0007-files-make-room.md) | Files make room for calls |
+| [8](0008-video-inside-the-window.md) | Video goes into the window past the interface |
 
 ## Proposing a bigger change
 

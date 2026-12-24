@@ -13,8 +13,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tempfile::TempDir;
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, ReleaseDC, SelectObject,
+};
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+};
 use windows::core::BOOL;
 
 /// Waits until something has happened.
@@ -235,6 +242,43 @@ impl Desk {
         Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
     }
 
+    /// The same, but of any window of this copy and as Windows shows it, with what the graphics card draws into it by
+    /// itself. There is nothing but that window in it, whatever covers it.
+    pub fn photo(&self, window: HWND, name: &str) -> Shot {
+        let (mut area, mut pixels) = (RECT::default(), Vec::new());
+        // SAFETY: plain calls, with a buffer as large as they are told. All that is made is let go of.
+        unsafe {
+            GetClientRect(window, &mut area).unwrap();
+            let screen = GetDC(None);
+            let context = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, area.right, area.bottom);
+            let before = SelectObject(context, bitmap.into());
+            // Only what is inside its frame (1), with what the graphics card draws (2).
+            assert!(PrintWindow(window, context, PRINT_WINDOW_FLAGS(3)).as_bool());
+            SelectObject(context, before);
+            let header = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: area.right,
+                biHeight: -area.bottom,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            };
+            let mut about = BITMAPINFO { bmiHeader: header, ..Default::default() };
+            pixels.resize((area.right * area.bottom * 4) as usize, 0u8);
+            let to = Some(pixels.as_mut_ptr().cast());
+            GetDIBits(context, bitmap, 0, area.bottom as u32, to, &mut about, DIB_RGB_COLORS);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(context);
+            ReleaseDC(None, screen);
+        }
+        let colours = pixels.as_chunks::<4>().0.iter().flat_map(|[blue, green, red, _]| [*red, *green, *blue]);
+        let picture = image::RgbImage::from_raw(area.right as u32, area.bottom as u32, colours.collect()).unwrap();
+        self.taken.set(self.taken.get() + 1);
+        picture.save(self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()))).unwrap();
+        Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
+    }
+
     fn open_windows(&self) -> Vec<Value> {
         self.ask("windows").ok().and_then(|reply| reply["windows"].as_array().cloned()).unwrap_or_default()
     }
@@ -259,8 +303,21 @@ impl Desk {
         self.process.borrow().id()
     }
 
-    /// The window that Windows knows by this title.
+    /// The window that Windows knows by this title. A copy can be talked to a moment before its window is shown.
     pub fn window(&self, title: &str) -> HWND {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let windows = self.windows_called(|called| called == title);
+            if let [window] = windows[..] {
+                return window;
+            }
+            assert!(Instant::now() < deadline, "{} windows are called {title}", windows.len());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The windows on the desktop with such a title.
+    pub fn windows_called(&self, wanted: impl Fn(&str) -> bool) -> Vec<HWND> {
         unsafe extern "system" fn note(window: HWND, windows: LPARAM) -> BOOL {
             // SAFETY: `windows` is the list below, which outlives the enumeration.
             unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
@@ -276,10 +333,10 @@ impl Desk {
                 GetWindowThreadProcessId(*window, Some(&mut owner));
                 GetWindowTextW(*window, &mut text)
             };
-            owner == self.process_id() && String::from_utf16_lossy(&text[..length as usize]) == title
+            let shown = unsafe { IsWindowVisible(*window) }.as_bool();
+            owner == self.process_id() && shown && wanted(&String::from_utf16_lossy(&text[..length as usize]))
         });
-        assert_eq!(windows.len(), 1, "one window is called {title}");
-        windows[0]
+        windows
     }
 
     /// Whether the copy has closed.
@@ -345,6 +402,12 @@ pub struct Shot {
 }
 
 impl Shot {
+    /// All of it.
+    pub fn whole(&self) -> Found {
+        let (width, height) = self.picture.dimensions();
+        Found { width: f64::from(width) / self.scale, height: f64::from(height) / self.scale, ..Default::default() }
+    }
+
     /// The colour at a part of the way across and down something, both from 0 to 1.
     pub fn at(&self, found: &Found, across: f64, down: f64) -> [u8; 3] {
         let x = (found.left + found.width * across) * self.scale;

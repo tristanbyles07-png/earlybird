@@ -77,9 +77,13 @@ desktop apps use it (Settings, Privacy & security, Microphone).
 
 Join a voice channel, press the screen button in the call panel (or
 Ctrl+Shift+S) and click what to share. Others in the channel get a **Watch**
-button beside your name. The picture opens in its own window: double-click or
-F11 fills the screen, Esc leaves full screen, closing the window stops
-watching.
+button beside your name.
+
+The picture opens in Earlybird, where the chat is. Move the pointer over it for
+its volume, full screen, a window of its own, and to stop. A double-click or F11
+fills your screen, and Esc goes back. Open any channel to read or write while the
+stream goes on: you still hear it, and **Show** in the call panel, or a click on
+the voice channel, brings the picture back. Closing its own window also does.
 
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
@@ -93,7 +97,7 @@ watching.
 - On Windows 11 nothing on screen marks what is being shared, so look at the call
   panel to see that you still are. Windows 10 draws a yellow border around it.
 - The call panel shows the size, frame rate, bitrate, encoder and loss of what
-  you send; the viewer's title shows what arrives.
+  you send. What arrives is shown over the picture.
 - H.264 only (no AV1).
 
 Sharing has been tried between copies on one computer with a made-up picture.

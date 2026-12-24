@@ -534,7 +534,7 @@ fn adding(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
 /// The row that opens this page, for the column at home.
 pub fn row(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let waiting = waiting(&app.client.node());
-    let open = app.server.is_none();
+    let open = app.server.is_none() && !app.on_stage();
     crate::sidebar::place("friends", IconName::Users, "Friends".into(), open, waiting > 0, cx)
         .aria_label("Friends")
         .test_support()

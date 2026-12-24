@@ -106,8 +106,8 @@ impl Earlybird {
         self.remembering = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SOON).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A minimised window does not say whether it was large.
-                if window.is_visible() {
+                // A minimised window does not say whether it was large, nor does one that fills the screen for a while.
+                if window.is_visible() && !window.is_fullscreen() {
                     this.window_at = Some(window.window_bounds());
                 }
                 this.remember(cx);

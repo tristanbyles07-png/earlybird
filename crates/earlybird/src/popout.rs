@@ -45,8 +45,12 @@ fn title(app: &Earlybird) -> String {
 }
 
 impl Earlybird {
-    /// Opens the conversation on screen in a window of its own, or brings that window forward.
+    /// Opens what is on screen in a window of its own: a conversation or the screen we watch. If a conversation has one
+    /// already, brings that forward.
     pub fn pop_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_stage() {
+            return self.pop_out_stage(window, cx);
+        }
         let Some(place) = self.server.zip(self.channel).filter(|_| self.main.is_none()) else { return };
         if let Some(there) = self.outside.iter().find(|outside| outside.place == place)
             && there.window.update(cx, |_, window, _| window.activate_window()).is_ok()

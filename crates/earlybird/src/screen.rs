@@ -1,9 +1,11 @@
 //! Sharing our screen with the voice channel we are in, and watching other people's.
 
+use std::sync::Arc;
+
 use anyhow::{Context as _, Result};
-use earlybird_core::Key;
+use earlybird_core::{Key, VideoFrame};
 use earlybird_net::Ask;
-use earlybird_screen::{Eased, Share, ShareSettings, Source, Viewer, rate_text, sharpness};
+use earlybird_screen::{Eased, Share, ShareSettings, Source, Viewer, ViewerStats, rate_text, sharpness};
 use earlybird_voice::Chime;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
@@ -25,6 +27,8 @@ pub struct Sharing {
     /// The computer's sound, for the call to send.
     pub sound: Option<async_channel::Receiver<Vec<f32>>>,
 }
+
+type Pictures = async_channel::Receiver<Arc<VideoFrame>>;
 
 impl Sharing {
     /// What is sent: what, to how many, and the numbers from the last second.
@@ -49,11 +53,31 @@ impl Sharing {
     }
 }
 
-/// Someone else's screen, in a window of its own.
+/// Where a screen we watch is to be seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// In the main window, in the place of the chat.
+    Stage,
+    /// In a window of its own.
+    Outside,
+    /// Something else was opened in the main window. It can still be heard.
+    Nowhere,
+}
+
+/// Someone else's screen.
 pub struct Watching {
     pub from: Key,
     name: String,
-    viewer: Viewer,
+    pub viewer: Viewer,
+    pub place: Place,
+    /// Whether there was a picture when the stage was last drawn, and the numbers on it if they were shown.
+    seen: (bool, Option<ViewerStats>),
+}
+
+impl Watching {
+    pub fn title(&self) -> String {
+        format!("{}'s screen", self.name)
+    }
 }
 
 fn watchers_text(watchers: usize) -> String {
@@ -119,12 +143,12 @@ impl Earlybird {
     }
 
     pub fn watch_screen(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
-        let result = self.open_screen(key);
+        let result = self.open_screen(key, window, cx);
         self.report(result, window, cx);
         self.focus_composer(window, cx);
     }
 
-    fn open_screen(&mut self, key: Key) -> Result<()> {
+    fn open_screen(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let spot = self.client.voice().context("join their voice channel first")?;
         let call = self.call.as_mut().context("join their voice channel first")?;
         // One screen at a time. Let go of the old one first, so it is not left arriving if the new one fails.
@@ -133,12 +157,26 @@ impl Earlybird {
         let who = profile::known(&self.client, &self.client.node(), Some(spot.server), &key);
         let name = who.map_or_else(String::new, |who| who.name.to_string());
         let pictures = self.client.watch(key)?;
-        // Test builds run on a desktop someone may be using, so their windows never take the keyboard.
-        let focus = !cfg!(feature = "driver");
-        let lost = self.client.picture_lost();
-        let viewer = Viewer::open(format!("{name}'s screen"), pictures, focus, lost)
-            .inspect_err(|_| self.client.stop_watching())?;
-        call.watching = Some(Watching { from: key, name, viewer });
+        let result = self.start_watching(key, name, pictures, window, cx);
+        if result.is_err() {
+            self.client.stop_watching();
+        }
+        result
+    }
+
+    fn start_watching(
+        &mut self,
+        from: Key,
+        name: String,
+        pictures: Pictures,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let viewer = Viewer::start(format!("{name}'s screen"), pictures, self.client.picture_lost())?;
+        self.build_stage(viewer.surface(), from, &name, window, cx)?;
+        if let Some(call) = &mut self.call {
+            call.watching = Some(Watching { from, name, viewer, place: Place::Stage, seen: Default::default() });
+        }
         Ok(())
     }
 
@@ -164,8 +202,9 @@ impl Earlybird {
                 cx.notify();
             }
         }
-        if let Some(watching) = &call.watching {
-            if watching.viewer.closed() {
+        let mut brought_back = false;
+        if let Some(watching) = &mut call.watching {
+            if watching.viewer.failed() {
                 notes.extend(watching.viewer.problem().map(|text| (NotificationType::Error, text)));
                 self.client.stop_watching();
                 call.watching = None;
@@ -174,12 +213,24 @@ impl Earlybird {
                 notes.push((NotificationType::Info, format!("{} stopped sharing", watching.name)));
                 call.watching = None;
                 cx.notify();
+            } else {
+                // The person closed its window.
+                brought_back = watching.place == Place::Outside && !watching.viewer.is_outside();
+                let numbers = self.stage.awake.then(|| watching.viewer.stats());
+                let seen = (watching.viewer.has_picture(), numbers);
+                if seen != watching.seen {
+                    watching.seen = seen;
+                    cx.notify();
+                }
             }
         }
         let numbers = call.sharing.as_ref().map(|sharing| sharing.lines(self.client.watchers()));
         if numbers != call.numbers {
             call.numbers = numbers;
             cx.notify();
+        }
+        if brought_back {
+            self.show_stage(window, cx);
         }
         for (kind, text) in notes {
             window.push_notification((kind, SharedString::from(text)), cx);
@@ -252,7 +303,28 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
         );
     }
     if let Some(watching) = &call.watching {
-        let text = format!("Watching {}'s screen", watching.name);
+        let text = format!("Watching {}", watching.title());
+        // On the stage, there are buttons for all of this.
+        let show = match watching.place {
+            Place::Stage => None,
+            Place::Outside => Some("Show here"),
+            Place::Nowhere => Some("Show"),
+        };
+        let show = show.map(|label| {
+            Button::new("show-stage")
+                .label(label)
+                .accessibility_label("Show the screen you watch")
+                .primary()
+                .xsmall()
+                .on_click(cx.listener(|app, _, window, cx| app.show_stage(window, cx)))
+        });
+        let stop = Button::new("stop-watching").label("Stop").accessibility_label("Stop watching").xsmall().on_click(
+            cx.listener(|app, _, window, cx| {
+                app.stop_watching(cx);
+                app.focus_composer(window, cx);
+            }),
+        );
+        let (beside, below) = if show.is_none() { (Some(stop), None) } else { (None, Some(stop)) };
         parts.push(
             div()
                 .id("watch-status")
@@ -260,17 +332,17 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
                 .test_support()
                 .px_1()
                 .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).child(text))
+                .flex_col()
+                .gap_1()
                 .child(
-                    Button::new("stop-watching").label("Stop").accessibility_label("Stop watching").xsmall().on_click(
-                        cx.listener(|app, _, window, cx| {
-                            app.stop_watching(cx);
-                            app.focus_composer(window, cx);
-                        }),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).child(text))
+                        .children(beside),
                 )
+                .children(below.map(|stop| div().flex().gap_2().children(show).child(stop)))
                 .into_any_element(),
         );
     }

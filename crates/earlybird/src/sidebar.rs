@@ -461,7 +461,7 @@ struct Line {
 
 fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> Div {
     let Line { server, id, icon, name, new, thread } = line;
-    let open = app.channel == Some(id);
+    let open = app.reading() == Some(id);
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let row = div().relative().px_2().when(thread, |this| this.pl_6());
     row.when(new > 0 && !open, |this| this.child(mark(8., 32., cx))).child(

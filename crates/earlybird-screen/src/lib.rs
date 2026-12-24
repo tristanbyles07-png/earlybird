@@ -28,7 +28,7 @@ pub use preview::{Picture, Preview, glimpses};
 pub use share::{Control, Quality, Share, ShareSettings, ShareStats, sharpness};
 pub use sound_file::read_sound;
 pub use sources::{Source, sources};
-pub use viewer::{Viewer, ViewerStats};
+pub use viewer::{Surface, Viewer, ViewerStats};
 pub use words::{Drawn, Words, draw_words};
 
 /// A bitrate for people: "6.1 Mbit/s", or "40 kbit/s" when small, as for a still picture.

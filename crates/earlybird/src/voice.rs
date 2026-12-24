@@ -58,7 +58,8 @@ impl Earlybird {
         }
         let there = self.client.voice().is_some_and(|v| (v.server, v.channel) == (server, channel));
         if there && self.call.is_some() {
-            return;
+            // Whoever watches a screen there gets to see it again.
+            return self.show_stage(window, cx);
         }
         // The old call stops before the new one starts.
         self.call = None;

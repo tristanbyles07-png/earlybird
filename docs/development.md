@@ -81,7 +81,7 @@ cargo test -p earlybird --features driver -- --ignored --nocapture --test-thread
 ```
 
 To run one group, add `--test` and its name: `calls`, `files`, `friends`, `golive`,
-`looks`, `memory`, `popouts`, `servers` or `updates`.
+`looks`, `memory`, `popouts`, `servers`, `updates` or `watching`.
 
 ## Home connections
 
