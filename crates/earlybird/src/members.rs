@@ -14,8 +14,9 @@ use crate::roles::{self, tinted};
 use crate::sidebar::{COLUMN, heading};
 use crate::theme::palette;
 
-fn title(text: String, cx: &App) -> Div {
-    div().px_4().pt_4().pb_1().flex().child(heading(text, cx))
+fn title(text: String, cx: &App) -> impl IntoElement + use<> {
+    let id = SharedString::from(text.clone());
+    div().id(id.clone()).aria_label(id).test_support().px_4().pt_4().pb_1().flex().child(heading(text, cx))
 }
 
 fn person(

@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -44,13 +45,17 @@ pub struct Desk {
     process: RefCell<Child>,
     pub pictures: PathBuf,
     taken: Cell<u32>,
-    _data: TempDir,
+    data: Rc<TempDir>,
 }
 
 impl Desk {
     /// Opens a copy, with a window of `size`. Its pictures go to `target/tmp/<test>/<name>-…png`.
     pub fn open(test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
-        let data = TempDir::new().unwrap();
+        Self::open_with(Rc::new(TempDir::new().unwrap()), test, name, size, settings)
+    }
+
+    /// The same, but with what an earlier copy kept.
+    pub fn open_with(data: Rc<TempDir>, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
         let pictures = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
         std::fs::create_dir_all(&pictures).unwrap();
         let log = File::create(pictures.join(format!("{name}.log"))).unwrap();
@@ -77,8 +82,13 @@ impl Desk {
             process: RefCell::new(process),
             pictures,
             taken: Cell::new(0),
-            _data: data,
+            data,
         }
+    }
+
+    /// Closes it, and gives what it kept.
+    pub fn close(self) -> Rc<TempDir> {
+        self.data.clone()
     }
 
     fn ask(&self, command: &str) -> std::io::Result<Value> {

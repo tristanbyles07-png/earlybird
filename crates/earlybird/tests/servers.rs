@@ -247,3 +247,197 @@ fn a_server_is_kept_in_a_file() {
     assert!(!cy.shows("Ada: remember this"));
     cy.picture("like-it");
 }
+
+/// Someone's PC breaks. They have a backup of who they are, and a server in a file.
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_server_is_brought_back() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let place = |path: &std::path::Path| [("EARLYBIRD_TEST_SHARE", path.display().to_string())];
+    let ada = Desk::open("back", "ada", SIZE, &place(folder.path()));
+    ada.go_by("Ada");
+    let kept = ada.close();
+    // Who she is, before there was any server: what a backup gives back.
+    let backup = std::rc::Rc::new(tempfile::TempDir::new().unwrap());
+    for file in std::fs::read_dir(kept.path()).unwrap().map(|file| file.unwrap()) {
+        if file.file_type().unwrap().is_file() {
+            std::fs::copy(file.path(), backup.path().join(file.file_name())).unwrap();
+        }
+    }
+
+    let ada = Desk::open_with(kept, "back", "ada", SIZE, &place(folder.path()));
+    until("Ada is home", || ada.shows("Create a server"));
+    let bo = Desk::open("back", "bo", SIZE, &[]);
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    say(&ada, "before the crash");
+    until("Bo has it", || bo.shows("Ada: before the crash"));
+    menu(&ada, "Save to a file");
+    let saved = || {
+        let mut files = std::fs::read_dir(folder.path()).unwrap().map(|file| file.unwrap().path());
+        files.find(|file| file.extension().is_some_and(|end| end == "earlybird"))
+    };
+    until("there is a file", || saved().is_some());
+    pause(300);
+    say(&ada, "after the file was made");
+    until("Bo has that too", || bo.shows("Ada: after the file was made"));
+    drop(ada.close());
+    let from = std::time::Instant::now();
+    until("Bo sees her go", || bo.shows("OFFLINE — 1"));
+    println!("gone after {:?}", from.elapsed());
+
+    let ada = Desk::open_with(backup, "back", "ada-again", SIZE, &place(&saved().unwrap()));
+    until("Ada is home again", || ada.shows("Create a server"));
+    ada.click("Create or join");
+    until("she can choose", || ada.part("add-saved").is_some());
+    ada.press("add-saved");
+    until("it was hers", || ada.part("bring-back").is_some());
+    pause(300);
+    ada.picture("hers");
+    ada.press("bring-back");
+    until("it is back", || ada.shows("Ada: before the crash"));
+    // Writing waits, or what she said after the file was made would be lost.
+    until("she is told to wait", || ada.part("catching-up").is_some());
+    ada.picture("waiting");
+    // Over the internet they would find each other. Here, an invite says where Bo is.
+    bo.click("Invite people");
+    until("there is an invite", || bo.part("invite-code").is_some());
+    let code = bo.part("invite-code").unwrap().label;
+    bo.key("escape");
+    ada.click("Create or join");
+    until("she can choose", || ada.part("add-join").is_some());
+    ada.press("add-join");
+    pause(300);
+    ada.write(&code);
+    ada.key("enter");
+    until("she catches up with Bo", || ada.shows("Ada: after the file was made") && ada.part("catching-up").is_none());
+    pause(300);
+    say(&ada, "back again");
+    until("Bo hears from her", || bo.shows("Ada: back again"));
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_server_is_kept_in_order() {
+    let ada = Desk::open("order", "ada", SIZE, &[]);
+    let bo = Desk::open("order", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+
+    // Two channels that are open now, and one that opens tomorrow.
+    let now = chrono::Local::now();
+    let (soon, tomorrow) = (now + chrono::Duration::minutes(5), now + chrono::Duration::days(1));
+    menu(&ada, "Events");
+    for (name, starts, kind) in [("Quiz", soon, "voice"), ("Film", soon, "text"), ("Picnic", tomorrow, "voice")] {
+        ada.press("plan");
+        pause(400);
+        ada.write(name);
+        for (hint, words) in [("2027-01-31", starts.format("%Y-%m-%d")), ("20:00", starts.format("%H:%M"))] {
+            ada.click(hint);
+            overwrite(&ada, &words.to_string());
+        }
+        ada.click(&format!("A {kind} channel of its own"));
+        pause(200);
+        ada.press("save-event");
+        until("it is planned", || ada.shows(&format!("Event {name}")));
+        pause(300);
+    }
+    ada.picture("planned");
+    ada.key("escape");
+    until("the first is open", || bo.shows("Voice channel Quiz"));
+    assert!(!bo.shows("Voice channel Picnic"), "that is tomorrow");
+    bo.click("Voice channel Quiz");
+    until("Bo is in it", || bo.shows("Voice connected: Quiz · Friends"));
+    bo.press("leave-voice");
+
+    // Called off, what was said stays, and nobody adds to it.
+    bo.click("Channel film");
+    pause(300);
+    say(&bo, "I bring popcorn");
+    ada.press("events");
+    until("the film is there", || ada.shows("Call off Film"));
+    ada.click("Call off Film");
+    until("Ada is asked", || ada.shows("Call it off"));
+    ada.click("Call it off");
+    until("Bo is told", || bo.part("closed").is_some());
+    assert!(bo.shows("Bo: I bring popcorn"));
+    bo.picture("called-off");
+
+    // Two things answered at once, in private.
+    ada.click("Member Bo");
+    until("Bo's profile is open", || ada.part("message").is_some());
+    ada.press("message");
+    pause(400);
+    say(&ada, "which film");
+    say(&ada, "and when");
+    bo.click("Home");
+    until("Bo has both", || bo.shows("Conversation Ada"));
+    bo.click("Conversation Ada");
+    until("Bo sees both", || bo.shows("Ada: which film") && bo.shows("Ada: and when"));
+    tool(&bo, "Ada: which film", "reply");
+    tool(&bo, "Ada: and when", "reply");
+    bo.picture("answers-two");
+    say(&bo, "it is off");
+    until("Ada is answered", || ada.shows("Bo: it is off"));
+    pause(300);
+    ada.picture("answered");
+    ada.click("Server Friends");
+    bo.click("Server Friends");
+    pause(300);
+
+    // Someone looks, and does not join.
+    ada.click("Invite people");
+    until("there is an invite", || ada.part("invite-code").is_some());
+    let code = ada.part("invite-code").unwrap().label;
+    ada.key("escape");
+    let cy = Desk::open("order", "cy", SIZE, &[]);
+    cy.go_by("Cy");
+    let try_code = |button: &str| {
+        cy.click("Create or join");
+        until("Cy can choose", || cy.part("add-join").is_some());
+        cy.press("add-join");
+        pause(300);
+        cy.write(&code);
+        cy.press(button);
+    };
+    try_code("look-first");
+    until("Cy sees the server", || cy.shows("Looking at Friends"));
+    cy.press("not-now");
+    until("Cy is home", || cy.shows("Create a server") && !cy.shows("Server Friends"));
+    try_code("ok");
+    until("Cy has joined", || cy.shows("Voice channel Lounge") && ada.shows("Member Cy"));
+
+    // Banned for good, whatever code they have.
+    ada.click("Member Cy");
+    until("Cy's profile is open", || ada.part("ban").is_some());
+    ada.press("ban");
+    pause(300);
+    ada.write("too loud");
+    ada.key("enter");
+    until("Cy is out", || !cy.shows("Server Friends") && !ada.shows("Member Cy"));
+    pause(300);
+    cy.picture("banned");
+    pause(700);
+    try_code("ok");
+    pause(2500);
+    assert!(!cy.shows("Voice channel Lounge") && !ada.shows("Member Cy"), "a ban holds");
+    cy.picture("still-out");
+
+    // An owner steps down once there is another.
+    ada.click("Member Bo");
+    until("Bo can be made an owner", || ada.part("owner").is_some());
+    ada.press("owner");
+    pause(300);
+    ada.key("enter");
+    pause(500);
+    ada.click("Member Ada");
+    until("Ada can step down", || ada.shows("Step down as owner"));
+    ada.press("owner");
+    pause(300);
+    ada.key("enter");
+    pause(500);
+    ada.click("Member Bo");
+    until("she has no say over Bo any more", || ada.part("profile").is_some());
+    assert!(ada.part("owner").is_none() && ada.part("ban").is_none());
+}

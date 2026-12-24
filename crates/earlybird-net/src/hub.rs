@@ -60,6 +60,7 @@ struct Peer {
     frames: mpsc::UnboundedSender<Frame>,
     connection: Connection,
     dialer: Key,
+    since: Instant,
     serial: u64,
     /// Invites they showed us, by server.
     invites: BTreeMap<ServerId, Invite>,
@@ -89,6 +90,9 @@ impl Dial {
         self.not_before = Some(Instant::now() + wait);
     }
 }
+
+/// Two connections made within this long of each other were made at once, by both sides.
+const AT_ONCE: Duration = Duration::from_secs(3);
 
 /// Nobody gets to play sounds faster than this.
 const SOUNDS_APART: Duration = Duration::from_millis(400);
@@ -738,7 +742,8 @@ impl Hub {
     }
 
     /// Keeps one connection per peer. When both sides dialed at once, both keep
-    /// the one dialed by the smaller key.
+    /// the one dialed by the smaller key. Someone who dials later than that has
+    /// lost the old one, as when their PC died: we may not have noticed yet.
     fn register(
         &self,
         key: Key,
@@ -748,7 +753,8 @@ impl Hub {
     ) -> Option<u64> {
         let mut peers = lock(&self.peers);
         if let Some(old) = peers.get(&key) {
-            if old.dialer != dialer && old.dialer == self.me.min(key) && old.connection.close_reason().is_none() {
+            let at_once = old.dialer != dialer && old.since.elapsed() < AT_ONCE;
+            if at_once && old.dialer == self.me.min(key) && old.connection.close_reason().is_none() {
                 return None;
             }
             old.connection.close(0u32.into(), b"replaced");
@@ -758,6 +764,7 @@ impl Hub {
             frames,
             connection,
             dialer,
+            since: Instant::now(),
             serial,
             invites: BTreeMap::new(),
             asked: BTreeSet::new(),

@@ -213,8 +213,9 @@ pub struct Node {
     friends: BTreeMap<Key, Friend>,
     /// Servers we have an invite to and only look at so far.
     looking: BTreeSet<ServerId>,
-    /// Servers brought back from a file: see `is_catching_up`.
-    catching_up: BTreeSet<ServerId>,
+    /// Servers brought back from a file, and how many of our events someone from there has, once we know: see
+    /// `is_catching_up`.
+    catching_up: BTreeMap<ServerId, Option<u64>>,
 }
 
 /// A short invite we have left in the address book.
@@ -255,7 +256,8 @@ impl Node {
             let found = servers.keys().filter(|id| store.meta(&key(id)).ok().flatten().is_some());
             found.copied().collect::<BTreeSet<_>>()
         };
-        let (looking, catching_up) = (marked(looking_key), marked(archive::catching_up_key));
+        let looking = marked(looking_key);
+        let catching_up = marked(archive::catching_up_key).into_iter().map(|server| (server, None)).collect();
         let mut node = Self { store, secret, servers, pending, held, talks, friends, looking, catching_up };
         node.dress_talks();
         node.tidy_shares()?;
@@ -715,6 +717,7 @@ impl Node {
             }
             data.update(server, &ids);
             self.dress_talks();
+            self.catch_up(&server)?;
         }
         if caught_up
             && let Some(invite) = self.pending.get(&server).cloned()
@@ -909,7 +912,7 @@ impl Node {
         let me = self.me();
         let data = self.servers.get(&server).context("unknown server")?;
         ensure!(!data.arriving, "this server's messages are still arriving");
-        ensure!(!self.catching_up.contains(&server), "wait until you meet someone from this server");
+        ensure!(!self.is_catching_up(&server), "wait until you meet someone from this server");
         let (seq, ts) = (data.last_number(&me) + 1, now_ms().max(data.latest.0 + 1));
         let body = Body { server: Some(server), author: me, seq, ts, action };
         let event = SignedEvent::sign(&body, &self.secret)?;

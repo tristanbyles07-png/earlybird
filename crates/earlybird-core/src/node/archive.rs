@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::Node;
 use crate::state::replay;
 use crate::{
-    Action, ChannelKind, Checked, EventId, Key, MAX_PICTURE_BYTES, Piece, ServerId, ServerState, SignedEvent, pieces,
+    Action, ChannelKind, Checked, EventId, MAX_PICTURE_BYTES, Piece, ServerId, ServerState, SignedEvent, pieces,
 };
 
 const MAGIC: &[u8] = b"earlybird server 1\n";
@@ -104,7 +104,7 @@ impl Node {
             self.clear_pending(server)?;
             if archive.state.members.len() > 1 {
                 self.store.set_meta(&catching_up_key(&server), &[])?;
-                self.catching_up.insert(server);
+                self.catching_up.insert(server, None);
             }
             self.servers.entry(server).or_default().state.id = server;
         }
@@ -167,21 +167,31 @@ impl Node {
 
     /// Whether we brought a server back from a file, and nobody has told us yet how much we had said there.
     pub fn is_catching_up(&self, server: &ServerId) -> bool {
-        self.catching_up.contains(server)
+        self.catching_up.contains_key(server)
     }
 
     /// Someone from there has this many of our events. Once that is no more than we have, we can go on. Returns
     /// whether that is now.
     pub fn heard_count(&mut self, server: &ServerId, theirs: &super::VersionVector) -> Result<bool> {
-        let me: Key = self.me();
-        let ours = self.servers.get(server).map_or(0, |data| data.last_number(&me));
-        let enough = self.is_catching_up(server) && theirs.get(&me).copied().unwrap_or(0) <= ours;
+        let me = self.me();
         // Someone who has just joined knows nothing, which is no answer.
-        if !enough || theirs.is_empty() {
-            return Ok(false);
+        if !theirs.is_empty()
+            && let Some(said) = self.catching_up.get_mut(server)
+        {
+            *said = (*said).max(Some(theirs.get(&me).copied().unwrap_or(0)));
         }
-        self.carry_on(server)?;
-        Ok(true)
+        self.catch_up(server)
+    }
+
+    /// Goes on in a server brought back from a file, if we now have all we were told we said there.
+    pub(super) fn catch_up(&mut self, server: &ServerId) -> Result<bool> {
+        let me = self.me();
+        let ours = self.servers.get(server).map_or(0, |data| data.last_number(&me));
+        let enough = self.catching_up.get(server).is_some_and(|said| said.is_some_and(|said| said <= ours));
+        if enough {
+            self.carry_on(server)?;
+        }
+        Ok(enough)
     }
 
     /// Goes on in a server brought back from a file without asking anyone.

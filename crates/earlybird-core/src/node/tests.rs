@@ -1203,7 +1203,7 @@ fn a_saved_server_comes_back_with_everything() {
     let mut again = Node::open(dir.path()).unwrap();
     assert!(!again.heard_count(&server, &ada.vector(&server)).unwrap(), "Ada has more of Bo's");
     both(&mut ada, &mut again, server);
-    assert!(again.heard_count(&server, &ada.vector(&server)).unwrap());
+    assert!(!again.is_catching_up(&server), "nothing more to wait for");
     again.post(server, general, "five", None).unwrap();
     both(&mut ada, &mut again, server);
     assert_eq!(texts(&ada, server), ["one\ntwo", "three", "four", "five"]);

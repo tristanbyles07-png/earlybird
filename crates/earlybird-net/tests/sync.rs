@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use earlybird_core::share::gather;
 use earlybird_core::{
-    AssetKind, Backup, FriendNews, PictureId, Pictures, RoleInfo, ServerId, Shared, Standing, VideoFrame, now_ms,
+    Archive, AssetKind, Backup, FriendNews, PictureId, Pictures, RoleInfo, ServerId, Shared, Standing, VideoFrame,
+    now_ms,
 };
 use earlybird_net::{Ask, Client, DownloadState, Status, Update};
 use people::{channel, friends, join, key, lounge, members, open, person, say, texts, wait};
@@ -641,4 +642,45 @@ fn speed_of_a_large_file() {
         std::thread::sleep(Duration::from_millis(20));
     }
     println!("{:.0} MB/s", 2000.0 / start.elapsed().as_secs_f64());
+}
+
+/// Their PC died, and nobody has noticed yet: it looks as if they never left.
+#[test]
+fn someone_whose_pc_died_is_let_back_in_at_once() {
+    // Of two connections, the one made by whoever has the smaller key was kept, so that has to be Bo.
+    let ((_a, ada), (_b, bo)) = loop {
+        let (ada, bo) = (person("Ada"), person("Bo"));
+        if key(&bo.1) < key(&ada.1) {
+            break (ada, bo);
+        }
+    };
+    let server = friends(&[&ada, &bo]);
+    let dir = TempDir::new().unwrap();
+    let mut again = open(dir.path());
+    // The old copy says nothing from here on, not even goodbye.
+    again.restore(&ada.node().backup()).unwrap();
+    std::thread::sleep(Duration::from_millis(3500));
+    again.join(&bo.invite_code(server).unwrap()).unwrap();
+    wait("Ada to be back", || members(&again, server) == 2);
+}
+
+#[test]
+fn a_server_brought_back_from_a_file_catches_up_at_once() {
+    let ((_a, ada), (_b, bo)) = (person("Ada"), person("Bo"));
+    let server = friends(&[&ada, &bo]);
+    let file = ada.node().save_server(&server).unwrap();
+    let backup = ada.node().backup();
+    say(&ada, server, "after the file was made");
+    wait("Bo to have it", || texts(&bo, server).len() == 1);
+    drop(ada);
+
+    let dir = TempDir::new().unwrap();
+    let mut ada = open(dir.path());
+    ada.restore(&backup).unwrap();
+    ada.arrange(|node| node.bring_back(Archive::read(&file).unwrap())).unwrap();
+    ada.join(&bo.invite_code(server).unwrap()).unwrap();
+    wait("Ada to have what she said since", || texts(&ada, server).len() == 1);
+    assert!(!ada.node().is_catching_up(&server), "there is nothing more to wait for");
+    say(&ada, server, "back again");
+    wait("Bo to hear from her", || texts(&bo, server) == ["after the file was made", "back again"]);
 }

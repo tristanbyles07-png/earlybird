@@ -44,6 +44,7 @@
 ### Fixed
 
 - The harsh, very loud noise when someone paused or a packet was late
+- Someone whose PC crashed could be kept out for up to half a minute
 
 ## 0.1.0 - 2026-12-23
 
