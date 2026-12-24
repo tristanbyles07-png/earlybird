@@ -38,6 +38,8 @@ use crate::{
 /// Where the identity key is stored. Versions before key locking kept it here in the clear, as 32 bytes. They refuse
 /// to start on the longer, locked form, rather than making a new identity.
 const SECRET_KEY: &str = "secret_key";
+/// The setting for the order of our servers.
+const ORDER: &str = "servers/order";
 /// Set while traces of a key in the clear may be left in the file.
 const TRACES: &str = "secret_key_traces";
 
@@ -47,6 +49,11 @@ fn half_key(channel: &EventId) -> String {
 
 fn arriving_key(server: &ServerId) -> String {
     format!("arriving/{}", HEXLOWER.encode(server))
+}
+
+/// Reads the id of a server as it is written in a setting.
+fn server_id(text: &str) -> Option<ServerId> {
+    HEXLOWER.decode(text.as_bytes()).ok()?.try_into().ok()
 }
 
 pub struct Node {
@@ -63,6 +70,8 @@ pub struct Node {
     /// Servers brought back from a file, and how many of our events someone from there has, once we know: see
     /// `is_catching_up`.
     catching_up: BTreeMap<ServerId, Option<u64>>,
+    /// The order we gave our servers. Those that are not in it go last.
+    order: Vec<ServerId>,
 }
 
 impl Node {
@@ -93,7 +102,9 @@ impl Node {
         };
         let looking = marked(looking_key);
         let catching_up = marked(archive::catching_up_key).into_iter().map(|server| (server, None)).collect();
-        let mut node = Self { store, secret, servers, pending, held, talks, friends, looking, catching_up };
+        let mut node =
+            Self { store, secret, servers, pending, held, talks, friends, looking, catching_up, order: Vec::new() };
+        node.order = node.setting(ORDER).map_or_else(Vec::new, |kept| kept.split(' ').filter_map(server_id).collect());
         node.dress_talks();
         node.tidy_shares()?;
         node.forget_old_pictures()?;
@@ -158,17 +169,34 @@ impl Node {
         self.servers.get(id).map(|d| &d.state).or_else(|| self.talk(id).map(|talk| &talk.state))
     }
 
-    /// Servers this member currently belongs to, oldest name order.
+    /// Servers this member currently belongs to: in the order they gave them, then by name.
     pub fn my_servers(&self) -> Vec<ServerId> {
         let me = self.me();
+        let place = |id: &ServerId| self.order.iter().position(|one| one == id).unwrap_or(usize::MAX);
         let mut mine: Vec<_> = self
             .servers
             .iter()
             .filter(|(_, d)| d.state.members.contains_key(&me) && !d.arriving)
-            .map(|(id, d)| (d.state.name.to_lowercase(), *id))
+            .map(|(id, d)| (place(id), d.state.name.to_lowercase(), *id))
             .collect();
         mine.sort();
-        mine.into_iter().map(|(_, id)| id).collect()
+        mine.into_iter().map(|(.., id)| id).collect()
+    }
+
+    /// Moves a server of ours before another, or to the end. Nobody else sees the order.
+    pub fn place_server(&mut self, server: ServerId, before: Option<ServerId>) -> Result<()> {
+        let mut order = self.my_servers();
+        ensure!(order.contains(&server), "you are not on that server");
+        if before == Some(server) {
+            return Ok(());
+        }
+        order.retain(|id| *id != server);
+        let at = before.and_then(|before| order.iter().position(|id| *id == before)).unwrap_or(order.len());
+        order.insert(at, server);
+        let written: Vec<String> = order.iter().map(|id| HEXLOWER.encode(id)).collect();
+        self.set_setting(ORDER, &written.join(" "))?;
+        self.order = order;
+        Ok(())
     }
 
     pub fn create_server(&mut self, name: &str) -> Result<(ServerId, Vec<SignedEvent>)> {

@@ -155,6 +155,14 @@ pub enum Action {
         about: String,
         rules: String,
     },
+    /// Gives the server another name.
+    RenameServer {
+        name: String,
+    },
+    /// Chooses the view a server has, by its number. One that a copy does not know counts as not chosen there.
+    SetView {
+        view: u8,
+    },
 }
 
 /// Someone being put out of a server: see `Action::Remove`.
@@ -190,7 +198,7 @@ impl Action {
 }
 
 /// How many kinds of action this version knows.
-const KNOWN_ACTIONS: u32 = 32;
+const KNOWN_ACTIONS: u32 = 34;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
@@ -330,7 +338,7 @@ mod tests {
     fn what_a_newer_version_made_is_kept_unread() {
         let secret = SecretKey::generate();
         let author = *secret.public().as_bytes();
-        let last = Action::SetAbout { about: String::new(), rules: String::new() };
+        let last = Action::SetView { view: 0 };
         assert_eq!(postcard::to_stdvec(&last).unwrap()[0] as u32, KNOWN_ACTIONS - 1, "count the new kind");
         let mut bytes = postcard::to_stdvec(&(Some([3u8; 32]), author, 5u64, 9u64)).unwrap();
         bytes.extend([KNOWN_ACTIONS as u8, 1, 2, 3]);

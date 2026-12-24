@@ -1103,6 +1103,75 @@ fn the_rules_can_be_someones_to_look_after() {
 }
 
 #[test]
+fn a_server_gets_another_name_and_view() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    assert_eq!(ada.server(&server).unwrap().view, None);
+    ada.rename_server(server, "  Film night  ").unwrap();
+    ada.set_view(server, 3).unwrap();
+    for name in ["", "  ", "two\nlines", &"n".repeat(101)] {
+        assert!(ada.rename_server(server, name).is_err(), "{name:?}");
+    }
+    assert!(bo.rename_server(server, "Bo's").is_err() && bo.set_view(server, 1).is_err(), "Bo looks after nothing");
+
+    // Looking after the rules is looking after the name too.
+    let clerk = ada.set_role(server, None, role("clerk", &[Power::Rules])).unwrap().id();
+    ada.give_role(server, clerk, bo.me(), None).unwrap();
+    sync(&ada, &mut bo, server);
+    bo.rename_server(server, "Films").unwrap();
+    // A number that only a later version knows is kept as it is.
+    bo.set_view(server, 200).unwrap();
+    both(&mut ada, &mut bo, server);
+    let state = ada.server(&server).unwrap();
+    assert_eq!((state.name.as_str(), state.view, Some(state)), ("Films", Some(200), bo.server(&server)));
+
+    // It all holds after a restart, and in a server made like this one.
+    let archive = Archive::read(&ada.save_server(&server).unwrap()).unwrap();
+    let (like, _) = ada.start_like(&archive, "New").unwrap();
+    assert_eq!(ada.server(&like).unwrap().view, Some(200));
+}
+
+#[test]
+fn a_name_that_arrives_late_does_not_undo_a_later_one() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let general = general(&ada, server);
+    let events = [
+        ada.rename_server(server, "One").unwrap(),
+        ada.post(server, general, "called One now", None).unwrap(),
+        ada.set_view(server, 1).unwrap(),
+        ada.rename_server(server, "Two").unwrap(),
+        ada.set_view(server, 2).unwrap(),
+        ada.post(server, general, "and Two", None).unwrap(),
+    ];
+    for event in events.into_iter().rev() {
+        bo.ingest(server, Checked::all(vec![event]), true).unwrap();
+    }
+    both(&mut ada, &mut bo, server);
+    let state = bo.server(&server).unwrap();
+    assert_eq!((state.name.as_str(), state.view, Some(state)), ("Two", Some(2), ada.server(&server)));
+}
+
+#[test]
+fn servers_keep_the_order_you_gave_them() {
+    let (dir, mut ada) = person("Ada");
+    let [climb, films, home] = ["Climb", "Films", "Home"].map(|name| ada.create_server(name).unwrap().0);
+    assert_eq!(ada.my_servers(), [climb, films, home], "by name, until one is moved");
+    ada.place_server(home, Some(climb)).unwrap();
+    assert_eq!(ada.my_servers(), [home, climb, films]);
+    ada.place_server(home, Some(home)).unwrap();
+    ada.place_server(climb, None).unwrap();
+    assert_eq!(ada.my_servers(), [home, films, climb]);
+    // Another name does not move it, a new one goes last, and one that is gone leaves no hole.
+    ada.rename_server(climb, "A new name").unwrap();
+    let (alps, _) = ada.create_server("Alps").unwrap();
+    assert_eq!(ada.my_servers(), [home, films, climb, alps]);
+    ada.place_server(alps, Some([9; 32])).unwrap();
+    assert!(ada.place_server([9; 32], None).is_err());
+    drop(ada);
+    let ada = Node::open(dir.path()).unwrap();
+    assert_eq!(ada.my_servers(), [home, films, climb, alps]);
+}
+
+#[test]
 fn roles_have_an_order_and_go_with_their_people() {
     let (_a, mut ada, _b, mut bo, server) = two_members();
     let ids = ["one", "two", "three"].map(|name| ada.set_role(server, None, role(name, &[])).unwrap().id());
