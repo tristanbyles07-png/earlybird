@@ -949,6 +949,52 @@ fn a_role_gives_powers_for_as_long_as_it_lasts() {
 }
 
 #[test]
+fn whoever_looks_after_roles_hands_out_no_more_than_they_have() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let (_c, mut cy) = person("Cy");
+    cy.join(ada.invite(server, DAY).unwrap()).unwrap();
+    both(&mut ada, &mut cy, server);
+    let keeper = ada.set_role(server, None, role("keeper", &[Power::Roles, Power::Messages])).unwrap().id();
+    let guard = ada.set_role(server, None, role("guard", &[Power::People])).unwrap().id();
+    ada.give_role(server, keeper, bo.me(), None).unwrap();
+    sync(&ada, &mut bo, server);
+
+    let sheep = bo.set_role(server, None, role("sheep", &[Power::Messages])).unwrap().id();
+    bo.give_role(server, sheep, cy.me(), None).unwrap();
+    bo.order_roles(server, vec![sheep, keeper, guard]).unwrap();
+    // Not a role that allows more, neither made, nor made out of another, nor handed out, changed or removed.
+    let stronger = role("wolf", &[Power::People]);
+    assert!(
+        bo.set_role(server, None, stronger.clone()).is_err() && bo.set_role(server, Some(sheep), stronger).is_err()
+    );
+    assert!(bo.set_role(server, Some(guard), role("guard", &[])).is_err() && bo.remove_role(server, guard).is_err());
+    assert!(bo.give_role(server, guard, bo.me(), None).is_err() && bo.take_role(server, guard, cy.me()).is_err());
+    assert!(bo.set_about(server, "Mine now", "").is_err(), "that is another power");
+    let mut unheard_of = role("later", &[]);
+    unheard_of.powers = 1 << 31;
+    assert!(bo.set_role(server, None, unheard_of).is_err(), "nor one from a version to come");
+
+    sync(&bo, &mut ada, server);
+    assert_eq!(ada.server(&server), bo.server(&server));
+    both(&mut ada, &mut cy, server);
+    assert!(cy.server(&server).unwrap().may(&cy.me(), Power::Messages, now_ms()));
+    assert!(cy.set_role(server, None, role("mine", &[])).is_err(), "having a role is not looking after them");
+}
+
+#[test]
+fn the_rules_can_be_someones_to_look_after() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let clerk = ada.set_role(server, None, role("clerk", &[Power::Rules])).unwrap().id();
+    ada.give_role(server, clerk, bo.me(), None).unwrap();
+    sync(&ada, &mut bo, server);
+    bo.set_about(server, "Fridays", "Be kind.").unwrap();
+    bo.set_automod(server, AutoMod { words: vec!["darn".into()], ..AutoMod::default() }).unwrap();
+    assert!(bo.set_role(server, None, role("mine", &[])).is_err());
+    sync(&bo, &mut ada, server);
+    assert_eq!((ada.server(&server).unwrap().rules.as_str(), ada.server(&server)), ("Be kind.", bo.server(&server)));
+}
+
+#[test]
 fn roles_have_an_order_and_go_with_their_people() {
     let (_a, mut ada, _b, mut bo, server) = two_members();
     let ids = ["one", "two", "three"].map(|name| ada.set_role(server, None, role(name, &[])).unwrap().id());

@@ -28,12 +28,18 @@ const COLOURS: [u32; 12] = [
     0xC08457,
 ];
 
-const POWERS: [(Power, &str, &str); 5] = [
+const POWERS: [(Power, &str, &str); 7] = [
     (Power::Channels, "Look after channels", "Add, rename and remove them. Private ones too, if they are in them."),
     (Power::Messages, "Delete messages", "What other people wrote."),
     (Power::People, "Remove people", "Kick, ban and unban members who have no say themselves."),
     (Power::Extras, "Look after emoji, stickers and sounds", "Add and remove them."),
     (Power::Events, "Look after events", "Change and call off what others planned."),
+    (Power::Rules, "Change the server's rules", "What it is about, its rules and AutoMod."),
+    (
+        Power::Roles,
+        "Look after roles",
+        "Add, change and give them, if they allow no more than their own do. That can let people into private channels.",
+    ),
 ];
 
 const MINUTE: u64 = 60 * 1000;
@@ -67,6 +73,12 @@ pub fn may(node: &Node, sight: Sight, server: &ServerId, power: Power) -> bool {
 pub fn my_rank(node: &Node, sight: Sight, server: &ServerId) -> Option<Rank> {
     let rank = node.server(server)?.rank_of(&node.me())?;
     Some(if sight.is_some_and(|(place, _)| place == *server) { Rank::Member } else { rank })
+}
+
+/// Whether we may make, change or give a role like this one, as far as the screen is concerned.
+fn may_handle(node: &Node, sight: Sight, server: &ServerId, role: &RoleInfo) -> bool {
+    let ours = node.server(server).is_some_and(|state| state.may_handle(&node.me(), role, now_ms()));
+    ours && may(node, sight, server, Power::Roles)
 }
 
 /// A colour as it is shown: never so close to what is behind it that it cannot be read.
@@ -194,13 +206,30 @@ struct Editing {
 struct Roles {
     app: Entity<Earlybird>,
     server: ServerId,
+    /// Whose roles were open when a new one was asked for. They are shown again afterwards.
+    whose: Option<Key>,
     editing: Option<Editing>,
     problem: Option<SharedString>,
 }
 
 pub fn open(_: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
     let app = cx.entity();
-    let roles = cx.new(|_| Roles { app, server, editing: None, problem: None });
+    let roles = cx.new(|_| Roles { app, server, whose: None, editing: None, problem: None });
+    show(roles, window, cx);
+}
+
+/// Adds a role while looking at someone's, and goes back to them.
+fn add_for(who: Key, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let app = cx.entity();
+    let roles = cx.new(|cx| {
+        let mut roles = Roles { app, server, whose: Some(who), editing: None, problem: None };
+        roles.edit(None, window, cx);
+        roles
+    });
+    show(roles, window, cx);
+}
+
+fn show(roles: Entity<Roles>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, _| dialog.title("Roles").w(px(540.)).child(roles.clone()));
 }
 
@@ -220,7 +249,9 @@ fn write_colour(colour: u32) -> String {
 
 impl Roles {
     fn edit(&mut self, role: Option<&Role>, window: &mut Window, cx: &mut Context<Self>) {
-        let info = role.map_or_else(|| RoleInfo::new("", COLOURS[0]), |role| role.info.clone());
+        // A new one stands on its own in the member list, unless that is turned off.
+        let mut info = role.map_or_else(|| RoleInfo::new("", COLOURS[0]), |role| role.info.clone());
+        info.apart |= role.is_none();
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Night owls").default_value(info.name.clone()));
         let colours = [info.colour, info.second.unwrap_or(0)].map(|colour| {
             cx.new(|cx| InputState::new(window, cx).placeholder("None").default_value(write_colour(colour)))
@@ -267,8 +298,19 @@ impl Roles {
         (info.name, info.colour, info.second) = (name, first, Some(second).filter(|second| *second != 0 && first != 0));
         let id = editing.id;
         if self.act(|node, server| node.set_role(server, id, info), window, cx) {
-            self.editing = None;
+            self.leave(window, cx);
         }
+    }
+
+    /// Goes back to where the role was opened from.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.editing, self.problem) = (None, None);
+        if let Some(who) = self.whose {
+            let server = self.server;
+            window.close_dialog(cx);
+            self.app.update(cx, |_, cx| give(server, who, window, cx));
+        }
+        cx.notify();
     }
 
     fn shift(&mut self, id: EventId, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -289,18 +331,20 @@ impl Roles {
 
     fn list(&self, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
-        let roles: Vec<(Role, usize)> = {
+        let roles: Vec<(Role, usize, bool)> = {
             let app = self.app.read(cx);
             let (node, now) = (app.client.node(), now_ms());
             let state = node.server(&self.server);
             let count = |role: &Role| role.given.keys().filter(|who| role.is_held_by(who, now)).count();
-            state.map_or_else(Vec::new, |s| s.roles.iter().map(|role| (role.clone(), count(role))).collect())
+            let ours = |role: &Role| may_handle(&node, app.sight, &self.server, &role.info);
+            let line = |role: &Role| (role.clone(), count(role), ours(role));
+            state.map_or_else(Vec::new, |s| s.roles.iter().map(line).collect())
         };
         let last = roles.len().saturating_sub(1);
         let none = roles.is_empty().then(|| {
             div().py_4().text_color(p.muted).child("No roles yet. The first might be for the people you play with.")
         });
-        let rows = roles.into_iter().enumerate().map(|(n, (role, people))| {
+        let rows = roles.into_iter().enumerate().map(|(n, (role, people, ours))| {
             let (id, name) = (role.id, role.info.name.clone());
             let button = |what: &'static str, icon: IconName| {
                 Button::new((what, n))
@@ -347,11 +391,13 @@ impl Roles {
                 })))
                 .child(
                     button("Change", IconName::Pencil)
+                        .disabled(!ours)
                         .on_click(cx.listener(move |this, _, window, cx| this.edit(Some(&edit), window, cx))),
                 )
-                .child(button("Remove", IconName::Trash).on_click(cx.listener(move |this, _, window, cx| {
-                    window.close_dialog(cx);
-                    this.app.update(cx, |_, cx| {
+                .child(button("Remove", IconName::Trash).disabled(!ours).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        window.close_dialog(cx);
+                        this.app.update(cx, |_, cx| {
                         dialogs::confirm(
                             "Remove this role?",
                             "Those who have it lose what it allows. Only admins can then see channels that were just \
@@ -365,7 +411,8 @@ impl Roles {
                             cx,
                         );
                     });
-                })))
+                    },
+                )))
         });
         div()
             .flex()
@@ -437,15 +484,33 @@ impl Roles {
             let switch = Switch::new(label).checked(on).accessibility_label(label);
             (div().flex().items_center().gap_4().child(words), switch)
         };
-        let powers = POWERS.map(|(power, label, about)| {
-            let (row, switch) = choice(label, about, editing.info.allows(power), cx);
-            row.child(switch.on_click(cx.listener(move |this, on: &bool, _, cx| {
-                if let Some(editing) = &mut this.editing {
-                    editing.info.allow(power, *on);
-                }
-                cx.notify();
-            })))
-        });
+        let ours = {
+            let app = self.app.read(cx);
+            let node = app.client.node();
+            POWERS.map(|(power, ..)| may(&node, app.sight, &self.server, power))
+        };
+        let all = POWERS.iter().zip(ours).all(|((power, ..), ours)| !ours || editing.info.allows(*power));
+        let (every, switch) = choice("All of it", "Everything below, as for an admin.", all, cx);
+        let every = every.child(switch.on_click(cx.listener(move |this, on: &bool, _, cx| {
+            if let Some(editing) = &mut this.editing {
+                let may = POWERS.iter().zip(ours).filter(|(_, ours)| *ours);
+                may.for_each(|((power, ..), _)| editing.info.allow(*power, *on));
+            }
+            cx.notify();
+        })));
+        let powers: Vec<_> = POWERS
+            .into_iter()
+            .zip(ours)
+            .map(|((power, label, about), ours)| {
+                let (row, switch) = choice(label, about, editing.info.allows(power), cx);
+                row.child(switch.disabled(!ours).on_click(cx.listener(move |this, on: &bool, _, cx| {
+                    if let Some(editing) = &mut this.editing {
+                        editing.info.allow(power, *on);
+                    }
+                    cx.notify();
+                })))
+            })
+            .collect();
         let (apart, switch) =
             choice("List them apart", "Under their own heading in the member list.", editing.info.apart, cx);
         let apart = apart.child(switch.on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -480,35 +545,39 @@ impl Roles {
                     .child(tinted(&name, tint, cx)),
             )
             .child(apart)
-            .child(part("THEY MAY", cx).gap_3().children(powers))
-            .children(self.warning(cx))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(Button::new("back").ghost().label("Back").on_click(cx.listener(|this, _, _, cx| {
-                        (this.editing, this.problem) = (None, None);
-                        cx.notify();
-                    })))
-                    .child(
-                        Button::new("save-role")
-                            .primary()
-                            .label("Save role")
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    ),
-            )
+            .child(part("THEY MAY", cx).gap_3().child(every).children(powers))
+    }
+
+    /// What stays in sight under the form, however long that is.
+    fn form_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let back = Button::new("back")
+            .ghost()
+            .label("Back")
+            .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
+        let save = Button::new("save-role")
+            .primary()
+            .label("Save role")
+            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
+        div()
+            .pt_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().children(self.warning(cx)))
+            .child(back)
+            .child(save)
     }
 }
 
 impl Render for Roles {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = window.viewport_size().height - px(170.);
-        let inside = match &self.editing {
-            Some(editing) => self.form(editing, cx),
-            None => self.list(cx),
+        let (inside, buttons) = match &self.editing {
+            Some(editing) => (self.form(editing, cx), Some(self.form_buttons(cx))),
+            None => (self.list(cx), None),
         };
-        div().id("roles").max_h(height).overflow_y_scroll().child(inside)
+        let height = if buttons.is_some() { height - px(48.) } else { height };
+        div().child(div().id("roles").max_h(height).overflow_y_scroll().child(inside)).children(buttons)
     }
 }
 
@@ -534,12 +603,18 @@ impl Render for Giving {
         let (name, roles) = {
             let app = self.app.read(cx);
             let node = app.client.node();
-            node.server(&server).map_or_else(Default::default, |s| (s.name_of(&who), s.roles.clone()))
+            let ours = |role: &Role| (role.clone(), may_handle(&node, app.sight, &server, &role.info));
+            let roles = |s: &earlybird_core::ServerState| s.roles.iter().map(ours).collect::<Vec<_>>();
+            node.server(&server).map_or_else(Default::default, |s| (s.name_of(&who), roles(s)))
         };
-        let none = roles.is_empty().then(|| {
-            div().py_2().text_color(p.muted).child("There are no roles yet. Make one from the server's menu.")
-        });
-        let rows = roles.into_iter().enumerate().map(|(n, role)| {
+        let none = roles.is_empty().then(|| div().py_2().text_color(p.muted).child("There are no roles yet."));
+        let add = Button::new("add-role").small().icon(Icon::new(IconName::Plus)).label("New role").on_click(
+            cx.listener(move |this, _, window, cx| {
+                window.close_dialog(cx);
+                this.app.update(cx, |_, cx| add_for(who, server, window, cx));
+            }),
+        );
+        let rows = roles.into_iter().enumerate().map(|(n, (role, ours))| {
             let on = role.is_held_by(&who, now);
             let until = role.given.get(&who).copied().flatten().filter(|_| on);
             let id = role.id;
@@ -556,8 +631,8 @@ impl Render for Giving {
                     let until = format!("until {}", moment(until));
                     div().text_size(px(12.)).text_color(p.muted).child(until)
                 }))
-                .child(Switch::new(("give", n)).checked(on).accessibility_label(label).on_click(cx.listener(
-                    move |this, on: &bool, window, cx| {
+                .child(Switch::new(("give", n)).checked(on).disabled(!ours).accessibility_label(label).on_click(
+                    cx.listener(move |this, on: &bool, window, cx| {
                         let (on, until) = (*on, this.holds.map(|hold| now_ms() + hold));
                         let result = this.app.update(cx, |app, cx| {
                             let result = app.client.act(server, |node| match on {
@@ -569,8 +644,8 @@ impl Render for Giving {
                         });
                         this.problem = result.err().map(|error| format!("That did not work: {error:#}.").into());
                         cx.notify();
-                    },
-                )))
+                    }),
+                ))
         });
         let holds = HOLDS.into_iter().enumerate().map(|(n, (hold, label))| {
             let on = self.holds == hold;
@@ -596,6 +671,7 @@ impl Render for Giving {
             )
             .child(div().id("roles-to-give").max_h(px(320.)).overflow_y_scroll().children(none).children(rows))
             .children(self.problem.clone().map(|problem| div().text_color(p.danger).child(problem)))
+            .child(div().flex().justify_end().child(add))
     }
 }
 

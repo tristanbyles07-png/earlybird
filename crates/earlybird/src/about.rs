@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
-use earlybird_core::{Archive, ChannelKind, MAX_ARCHIVE_BYTES, ServerId, ServerState};
+use earlybird_core::{Archive, ChannelKind, MAX_ARCHIVE_BYTES, Power, ServerId, ServerState};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -39,20 +39,20 @@ pub fn open(_: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut C
     let app = cx.entity();
     window.open_dialog(cx, move |dialog, window, cx| {
         let p = palette(cx);
-        let (parts, admin, name) = {
+        let (parts, may, name) = {
             let entity = app.read(cx);
             let node = entity.client.node();
             let state = node.server(&server);
-            let admin = roles::my_rank(&node, entity.sight, &server) >= Some(earlybird_core::Rank::Admin);
+            let may = roles::may(&node, entity.sight, &server, Power::Rules);
             let parts = state.map(|s| described(s, cx)).unwrap_or_default();
-            (parts, admin, state.map(|s| s.name.clone()).unwrap_or_default())
+            (parts, may, state.map(|s| s.name.clone()).unwrap_or_default())
         };
         let none = parts.is_empty().then(|| {
             div()
                 .text_color(p.muted)
                 .child("Nothing is written here yet. Admins can say what the server is about, and what its rules are.")
         });
-        let change = admin.then(|| {
+        let change = may.then(|| {
             let app = app.clone();
             div().flex().justify_end().child(Button::new("change-about").primary().label("Change").on_click(
                 move |_, window, cx| {

@@ -368,7 +368,8 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
 /// What we may do with a server.
 #[derive(Clone, Copy)]
 struct May {
-    admin: bool,
+    roles: bool,
+    rules: bool,
     channels: bool,
     /// Its last owner stays.
     leave: bool,
@@ -417,12 +418,11 @@ fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlyb
                     channels::create(app, true, window, cx);
                 }));
         }
-        if may.admin {
-            menu = menu.item(item("Roles", IconName::Tags, roles::open)).item(item(
-                "AutoMod",
-                IconName::ShieldCheck,
-                automod::open,
-            ));
+        if may.roles {
+            menu = menu.item(item("Roles", IconName::Tags, roles::open));
+        }
+        if may.rules {
+            menu = menu.item(item("AutoMod", IconName::ShieldCheck, automod::open));
         }
         menu = menu.item(item("Save to a file", IconName::Archive, about::save));
         if may.leave {
@@ -487,9 +487,9 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         drop(node);
         return column(app, header, div().flex_1(), cx);
     };
-    let rank = roles::my_rank(&node, app.sight, &server);
     let may = May {
-        admin: rank >= Some(Rank::Admin),
+        roles: roles::may(&node, app.sight, &server, Power::Roles),
+        rules: roles::may(&node, app.sight, &server, Power::Rules),
         channels: roles::may(&node, app.sight, &server, Power::Channels),
         leave: state.rank_of(&me) != Some(Rank::Owner) || state.owners() > 1,
     };

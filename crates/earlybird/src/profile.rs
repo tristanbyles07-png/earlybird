@@ -199,13 +199,14 @@ pub fn card(
     cx: &mut Context<Earlybird>,
 ) -> AnyElement {
     let p = palette(cx);
-    let (who, mine, place, rank, my_rank, standing, in_touch, held, may_remove, owners) = {
+    let (who, mine, place, rank, my_rank, standing, in_touch, held, may_give, may_remove, owners) = {
         let node = app.client.node();
         let state = server.and_then(|id| node.server(&id));
         let rank = state.and_then(|s| s.rank_of(&key));
         let place = state.filter(|s| rank.is_some() && node.talk(&s.id).is_none()).map(|s| s.name.clone());
         let my_rank = server.and_then(|id| roles::my_rank(&node, app.sight, &id));
         let held: Vec<Role> = state.map_or_else(Vec::new, |s| s.roles_of(&key, now_ms()).cloned().collect());
+        let may_give = state.is_some_and(|s| roles::may(&node, app.sight, &s.id, Power::Roles));
         let may_remove = state.is_some_and(|s| {
             roles::may(&node, app.sight, &s.id, Power::People) && s.may_remove(&node.me(), &key, now_ms())
         });
@@ -218,7 +219,7 @@ pub fn card(
             Who { tint: who.tint.or(tint), ..who }
         });
         let mine = key == node.me();
-        (who, mine, place, rank, my_rank, standing, in_touch, held, may_remove, owners)
+        (who, mine, place, rank, my_rank, standing, in_touch, held, may_give, may_remove, owners)
     };
     let Some(who) = who else {
         return div().p_4().text_color(p.secondary).child("You are no longer in touch.").into_any_element();
@@ -283,7 +284,7 @@ pub fn card(
         });
     }
     if let Some(server) = server.filter(|_| rank.is_some()) {
-        if my_rank >= Some(Rank::Admin) {
+        if may_give {
             actions.push(Button::new("roles").small().label("Roles").on_click(cx.listener(move |_, _, window, cx| {
                 window.close_dialog(cx);
                 roles::give(server, key, window, cx);

@@ -23,12 +23,17 @@ pub enum Power {
     Extras,
     /// Change and call off what others planned.
     Events,
+    /// Add, change and give roles, as long as they allow no more than whoever does it may do.
+    Roles,
+    /// Change what the server is about, its rules and its AutoMod.
+    Rules,
 }
 
 impl Power {
-    pub const ALL: [Self; 5] = [Self::Channels, Self::Messages, Self::People, Self::Extras, Self::Events];
+    pub const ALL: [Self; 7] =
+        [Self::Channels, Self::Messages, Self::People, Self::Extras, Self::Events, Self::Roles, Self::Rules];
 
-    fn bit(self) -> u32 {
+    pub(crate) fn bit(self) -> u32 {
         1 << self as u32
     }
 }
@@ -41,7 +46,7 @@ pub struct RoleInfo {
     pub colour: u32,
     /// The colour it fades into, if it does.
     pub second: Option<u32>,
-    powers: u32,
+    pub(crate) powers: u32,
     /// Whether its people are listed apart from the others.
     pub apart: bool,
 }

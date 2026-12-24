@@ -1,6 +1,6 @@
 //! Lists of people, and the right-hand column: who is on this server.
 
-use earlybird_core::{Key, Member, Power, Rank, ServerId, now_ms};
+use earlybird_core::{Key, Member, Power, Rank, RoleInfo, ServerId, now_ms};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
@@ -10,13 +10,16 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::model::Who;
 use crate::profile::{self, Pointed, badge, face, light};
-use crate::roles::{self, tinted};
+use crate::roles::{self, Tint, tinted};
 use crate::sidebar::{COLUMN, heading};
 use crate::theme::palette;
 
-fn title(text: String, cx: &App) -> impl IntoElement + use<> {
-    let id = SharedString::from(text.clone());
-    div().id(id.clone()).aria_label(id).test_support().px_4().pt_4().pb_1().flex().child(heading(text, cx))
+/// The words above some people, in the colours of their role if they are listed for one.
+fn title(text: String, tint: Option<Tint>, cx: &App) -> impl IntoElement + use<> {
+    let text = SharedString::from(text);
+    let words = tinted(&text, tint, cx);
+    let line = div().id(text.clone()).aria_label(text).test_support();
+    line.px_4().pt_4().pb_1().flex().child(heading("", cx).child(words))
 }
 
 fn person(
@@ -92,7 +95,7 @@ fn groups(
     app: &Earlybird,
     server: ServerId,
     people: Vec<Entry>,
-    headings: &[String],
+    headings: &[(String, Option<Tint>)],
     cx: &mut Context<Earlybird>,
 ) -> Vec<AnyElement> {
     let me = app.client.node().me();
@@ -108,12 +111,12 @@ fn groups(
             None => rest.push(one),
         }
     }
-    let apart = headings.iter().map(String::as_str).zip(apart).map(|(heading, group)| (heading, true, group));
-    for (label, online, group) in apart.chain([("ONLINE", true, rest), ("OFFLINE", false, away)]) {
+    let apart = headings.iter().zip(apart).map(|((heading, tint), group)| (heading.as_str(), *tint, true, group));
+    for (label, tint, online, group) in apart.chain([("ONLINE", None, true, rest), ("OFFLINE", None, false, away)]) {
         if group.is_empty() {
             continue;
         }
-        rows.push(title(format!("{label} — {}", group.len()), cx).into_any_element());
+        rows.push(title(format!("{label} — {}", group.len()), tint, cx).into_any_element());
         for Entry { who, rank, .. } in group {
             index += 1;
             rows.push(person(app, server, who, rank, online, index, cx).into_any_element());
@@ -143,11 +146,14 @@ pub fn panel(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
         } else {
             Vec::new()
         };
-        (people, apart.iter().map(|role| role.info.name.to_uppercase()).collect::<Vec<_>>(), banned)
+        let heading = |info: &RoleInfo| {
+            (info.name.to_uppercase(), Some((info.colour, info.second)).filter(|(colour, _)| *colour != 0))
+        };
+        (people, apart.iter().map(|role| heading(&role.info)).collect::<Vec<_>>(), banned)
     };
     let mut column = column.children(groups(app, server, people, &headings, cx));
     if !banned.is_empty() {
-        column = column.child(title(format!("BANNED — {}", banned.len()), cx));
+        column = column.child(title(format!("BANNED — {}", banned.len()), None, cx));
         for (i, (key, name, why)) in banned.into_iter().enumerate() {
             column = column.child(
                 div()

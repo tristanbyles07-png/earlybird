@@ -10,7 +10,7 @@ use crate::automod::{FLOOD_COUNT, FLOOD_MS};
 use crate::event::Removal;
 use crate::{
     Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, MAX_ASSETS, MAX_ROLES, PictureId,
-    Pictures, Power, Role, ServerId, valid_asset_name,
+    Pictures, Power, Role, RoleInfo, ServerId, valid_asset_name,
 };
 
 /// Longest name and description of something planned, how long it may last, and how many may be ahead.
@@ -167,8 +167,28 @@ impl ServerState {
         self.roles.iter().filter(move |role| role.is_held_by(who, at_ms))
     }
 
+    /// All that someone may do at that time, a bit for each power.
+    fn powers_of(&self, who: &Key, at_ms: u64) -> u32 {
+        if self.rank_of(who) >= Some(Rank::Admin) {
+            return u32::MAX;
+        }
+        self.roles_of(who, at_ms).fold(0, |all, role| all | role.info.powers)
+    }
+
     pub fn may(&self, who: &Key, power: Power, at_ms: u64) -> bool {
-        self.rank_of(who) >= Some(Rank::Admin) || self.roles_of(who, at_ms).any(|role| role.info.allows(power))
+        self.powers_of(who, at_ms) & power.bit() != 0
+    }
+
+    /// Whether `who` may make, change, give or take away a role like this one: only if it allows nothing that they may
+    /// not do themselves.
+    pub fn may_handle(&self, who: &Key, role: &RoleInfo, at_ms: u64) -> bool {
+        self.may(who, Power::Roles, at_ms) && role.powers & !self.powers_of(who, at_ms) == 0
+    }
+
+    fn check_role(&self, author: &Key, role: &EventId, ts: u64) -> Result<()> {
+        let Some(role) = self.role(role) else { bail!("that role is gone") };
+        ensure!(self.may_handle(author, &role.info, ts), "you may not change that role");
+        Ok(())
     }
 
     /// Whether `who` may put `member` out, or let them back in.
@@ -304,29 +324,26 @@ impl ServerState {
                 ensure!(self.scheduled.iter().any(|one| one.id == *gathering), "that was called off");
             }
             Action::SetAutoMod(rules) => {
-                ensure!(rank >= Rank::Admin, "only admins can change that");
+                ensure!(self.may(author, Power::Rules, body.ts), "you may not change the rules");
                 rules.check_rules()?;
             }
             Action::SetRole { change, info } => {
-                ensure!(rank >= Rank::Admin, "only admins can change roles");
                 info.check()?;
+                ensure!(self.may(author, Power::Roles, body.ts), "you may not change roles");
+                ensure!(self.may_handle(author, info, body.ts), "a role cannot allow more than you may do yourself");
                 match change {
-                    Some(id) => ensure!(self.role(id).is_some(), "that role is gone"),
+                    Some(id) => self.check_role(author, id, body.ts)?,
                     None => ensure!(self.roles.len() < MAX_ROLES, "there are {MAX_ROLES} roles already"),
                 }
             }
-            Action::RemoveRole { role } => {
-                ensure!(rank >= Rank::Admin, "only admins can change roles");
-                ensure!(self.role(role).is_some(), "that role is gone");
-            }
+            Action::RemoveRole { role } => self.check_role(author, role, body.ts)?,
             Action::GiveRole { role, member, until, .. } => {
-                ensure!(rank >= Rank::Admin, "only admins can give roles");
-                ensure!(self.role(role).is_some(), "that role is gone");
+                self.check_role(author, role, body.ts)?;
                 ensure!(self.members.contains_key(member), "no such member");
                 ensure!(until.is_none_or(|until| until > body.ts), "that is in the past");
             }
             Action::OrderRoles(order) => {
-                ensure!(rank >= Rank::Admin, "only admins can change roles");
+                ensure!(self.may(author, Power::Roles, body.ts), "you may not change roles");
                 let (now, new): (BTreeSet<_>, BTreeSet<_>) =
                     (self.roles.iter().map(|r| r.id).collect(), order.iter().copied().collect());
                 ensure!(now == new && order.len() == new.len(), "the roles have changed, try again");
@@ -357,7 +374,7 @@ impl ServerState {
                 self.check_automod(author, rank, body.ts, name, false)?;
             }
             Action::SetAbout { about, rules } => {
-                ensure!(rank >= Rank::Admin, "only admins can change that");
+                ensure!(self.may(author, Power::Rules, body.ts), "you may not change the rules");
                 ensure!(about.chars().count() <= MAX_ABOUT_CHARS, "that description is too long");
                 ensure!(rules.chars().count() <= MAX_RULES_CHARS, "those rules are too long");
             }

@@ -14,7 +14,8 @@
 - A volume and a mute button for each person in a call, remembered for the next one
 - Guests: let a friend into one voice channel with a short code, without joining the server
 - Events, with reminders and who is coming
-- Roles, with colours that can fade into another, for as long as you say
+- Roles: a name, a colour or two, what its people may do, and a place of its own in the member list
+- Someone can look after roles or the server's rules without being an admin
 - Private channels, encrypted for the people in them, and channels that open for an event
 - Threads, and a list of all of them
 - A look around a server before joining, with its rules and what it is about

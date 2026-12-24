@@ -59,7 +59,6 @@ fn a_server_is_run_together() {
     ada.click("Colour #B86BFF");
     ada.click("Fades into #1ABC9C");
     ada.click("Look after channels");
-    ada.click("List them apart");
     pause(200);
     ada.picture("role");
     ada.press("save-role");
@@ -213,6 +212,65 @@ fn a_server_is_run_together() {
         pause(100);
         there
     });
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_role_is_made_for_someone_and_changed() {
+    let ada = Desk::open("servers", "shepherd", SIZE, &[]);
+    let bo = Desk::open("servers", "sheep", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    say(&ada, "baa");
+    until("Bo has it", || bo.shows("Ada: baa"));
+
+    // From Bo's profile: a new role, and then Bo's roles again to give it.
+    until("Ada has Bo's roles", || {
+        ada.try_click("Member Bo");
+        pause(200);
+        ada.part("roles").is_some()
+    });
+    ada.press("roles");
+    until("a role can be added", || ada.part("add-role").is_some());
+    ada.press("add-role");
+    pause(400);
+    ada.write("Sheep");
+    ada.click("Colour #2ECC71");
+    ada.click("Delete messages");
+    ada.press("save-role");
+    until("it can be given", || ada.shows("Sheep"));
+    ada.click("Sheep");
+    pause(300);
+    ada.key("escape");
+    for desk in [&ada, &bo] {
+        until("Bo stands under it", || desk.shows("SHEEP — 1") && desk.shows("ONLINE — 1"));
+    }
+    // In its own colour.
+    let heading = ada.select("label:\"SHEEP — 1\"").pop().unwrap();
+    let green = |[r, g, b]: [u8; 3]| g > 150 && g - r.min(g) > 80 && g - b.min(g) > 40;
+    pause(500); // The pop-up fades away.
+    until("its heading is green", || {
+        let shot = ada.picture("under-it");
+        (0..200).filter(|across| green(shot.at(&heading, f64::from(*across) / 200., 0.75))).count() > 5
+    });
+    tool(&bo, "Ada: baa", "delete");
+    bo.key("enter");
+    until("Bo may delete what Ada wrote", || !ada.shows("Ada: baa"));
+
+    // Another name, and everything an admin may do.
+    menu(&ada, "Roles");
+    ada.click("Change Sheep");
+    pause(400);
+    overwrite(&ada, "Shepherds");
+    ada.click("All of it");
+    pause(200);
+    ada.picture("all-of-it");
+    ada.press("save-role");
+    until("it has another name", || bo.shows("SHEPHERDS — 1"));
+    menu(&bo, "Roles");
+    until("Bo looks after roles too", || bo.part("new-role").is_some());
+    bo.picture("looks-after-roles");
 }
 
 #[test]
