@@ -117,8 +117,9 @@ pub fn badge(rank: Option<Rank>, cx: &App) -> Option<AnyElement> {
     Some(div().id("rank").flex_none().tooltip(tip).child(icon).into_any_element())
 }
 
-pub fn small_heading(text: &'static str, cx: &App) -> Div {
-    div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(palette(cx).secondary).child(text)
+pub fn small_heading(text: impl Into<SharedString>, cx: &App) -> Div {
+    let color = palette(cx).secondary;
+    div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(text.into())
 }
 
 /// The top of a profile: the banner, the photo over its edge, and the name.

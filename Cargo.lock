@@ -1892,6 +1892,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "windows 0.62.2",
 ]
@@ -1926,7 +1927,10 @@ dependencies = [
  "getrandom 0.4.4",
  "iroh",
  "postcard",
+ "reqwest 0.13.5",
  "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tracing",

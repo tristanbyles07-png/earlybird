@@ -10,6 +10,7 @@ mod hub;
 mod line;
 mod picture;
 mod screen;
+pub mod update;
 mod voice;
 mod wire;
 

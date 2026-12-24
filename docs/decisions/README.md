@@ -9,6 +9,7 @@ What was hard to choose, or would be costly to change: what was chosen, what els
 | [3](0003-short-codes.md) | Short codes point to a locked note |
 | [4](0004-files-come-from-the-sharer.md) | Shared files come straight from whoever shares them |
 | [5](0005-private-channels-are-locked.md) | Private channels are locked, not hidden |
+| [6](0006-updates-come-from-github.md) | New versions come from GitHub, when someone clicks for them |
 
 ## Proposing a bigger change
 

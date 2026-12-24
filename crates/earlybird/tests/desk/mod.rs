@@ -42,10 +42,21 @@ pub struct Desk {
     name: String,
     size: (u32, u32),
     pipe: RefCell<BufReader<File>>,
+    address: String,
     process: RefCell<Child>,
     pub pictures: PathBuf,
     taken: Cell<u32>,
     data: Rc<TempDir>,
+}
+
+/// The way to a copy's window, once that is open.
+fn connect(name: &str, pipe: &str) -> BufReader<File> {
+    let mut opened = None;
+    until(&format!("{name}'s window opens"), || {
+        opened = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\{pipe}")).ok();
+        opened.is_some()
+    });
+    BufReader::new(opened.unwrap())
 }
 
 impl Desk {
@@ -56,11 +67,27 @@ impl Desk {
 
     /// The same, but with what an earlier copy kept.
     pub fn open_with(data: Rc<TempDir>, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        Self::start(Path::new(env!("CARGO_BIN_EXE_earlybird")), data, test, name, size, settings)
+    }
+
+    /// The same as `open`, but of a copy of the program somewhere else.
+    pub fn open_program(program: &Path, test: &str, name: &str, size: (u32, u32), settings: &[(&str, String)]) -> Self {
+        Self::start(program, Rc::new(TempDir::new().unwrap()), test, name, size, settings)
+    }
+
+    fn start(
+        program: &Path,
+        data: Rc<TempDir>,
+        test: &str,
+        name: &str,
+        size: (u32, u32),
+        settings: &[(&str, String)],
+    ) -> Self {
         let pictures = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
         std::fs::create_dir_all(&pictures).unwrap();
         let log = File::create(pictures.join(format!("{name}.log"))).unwrap();
         let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
-        let process = Command::new(env!("CARGO_BIN_EXE_earlybird"))
+        let process = Command::new(program)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
@@ -70,20 +97,29 @@ impl Desk {
             .stderr(log)
             .spawn()
             .unwrap();
-        let mut opened = None;
-        until(&format!("{name}'s window opens"), || {
-            opened = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\{pipe}")).ok();
-            opened.is_some()
-        });
+        let opened = connect(name, &pipe);
         Self {
             name: name.to_owned(),
             size,
-            pipe: RefCell::new(BufReader::new(opened.unwrap())),
+            pipe: RefCell::new(opened),
+            address: pipe,
             process: RefCell::new(process),
             pictures,
             taken: Cell::new(0),
             data,
         }
+    }
+
+    /// Goes on with the copy that this one started in its place before it closed.
+    pub fn reopened(&self) {
+        until(&format!("{} closes", self.name), || self.ended());
+        *self.pipe.borrow_mut() = connect(&self.name, &self.address);
+    }
+
+    /// Closes such a copy, and waits until its program is no longer in use.
+    pub fn quit_and_free(&self, program: &Path) {
+        let _ = self.ask("quit");
+        until(&format!("{} closes", self.name), || std::fs::remove_file(program).is_ok());
     }
 
     /// Closes it, and gives what it kept.

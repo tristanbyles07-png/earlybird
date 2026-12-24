@@ -6,6 +6,8 @@
 
 ### New
 
+- New versions arrive by themselves: a pop-up says what changed, and one click changes to it
+- Earlybird can install itself, with an icon on the desktop and in the Start menu
 - Private and group messages, end-to-end encrypted
 - Friends, with short friend codes, and short invite codes
 - Files and folders of any size, sent straight from your computer

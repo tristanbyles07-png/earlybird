@@ -26,6 +26,7 @@ use crate::roles::Sight;
 use crate::settings::Section;
 use crate::sounds::Kept;
 use crate::theme::Look;
+use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
     NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen, ToggleMembers, ToggleMute,
@@ -93,6 +94,9 @@ pub struct Earlybird {
     _listen: Task<()>,
     /// What happens now and then: see `keep_time`.
     pub clockwork: Task<()>,
+    /// Newer versions, and looking for them.
+    pub updates: Entity<Updates>,
+    watching: Task<()>,
     /// When we last looked at what is about to start.
     pub looked_at_events: u64,
     /// Downloads under way when we last looked.
@@ -135,6 +139,8 @@ impl Earlybird {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.remind_to_back_up(window, cx);
                 this.clockwork = Self::keep_time(window, cx);
+                this.say_if_updated(window, cx);
+                this.watching = Self::watch_for_updates(window, cx);
             });
         })
         .detach();
@@ -239,6 +245,8 @@ impl Earlybird {
             _subscriptions: subscriptions,
             _listen: Task::ready(()),
             clockwork: Task::ready(()),
+            updates: cx.new(|_| Updates::new(reach)),
+            watching: Task::ready(()),
             looked_at_events: now_ms(),
             arriving: BTreeSet::new(),
         }

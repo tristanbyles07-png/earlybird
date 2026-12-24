@@ -1,5 +1,5 @@
-// No console window behind the app in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No console window behind the app, in any build. What it writes can still be sent to a file.
+#![windows_subsystem = "windows"]
 
 mod about;
 mod app;
@@ -19,6 +19,7 @@ mod friends;
 mod gallery;
 mod golive;
 mod home;
+mod install;
 mod looks;
 mod members;
 mod model;
@@ -34,6 +35,7 @@ mod sounds;
 mod status;
 mod talks;
 mod theme;
+mod update;
 mod voice;
 mod volume;
 
@@ -91,6 +93,13 @@ impl Render for StartError {
 
 fn main() {
     let dir = data_dir();
+    let asked = |what: &str| std::env::args().nth(1).is_some_and(|word| word == what);
+    if asked(install::REMOVE) {
+        return install::remove_for_good(&dir);
+    }
+    if asked(install::TAKE_OVER) {
+        install::take_over(&dir);
+    }
     let reach = match std::env::var_os("EARLYBIRD_LOCAL_ONLY") {
         Some(_) => Reach::ThisComputer,
         None => Reach::Internet,

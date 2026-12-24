@@ -14,7 +14,8 @@ use crate::app::{BACKED_UP, Earlybird};
 use crate::format::{day_label, hex, local};
 use crate::profile::{card, small_heading};
 use crate::theme::palette;
-use crate::{card, chimes, dialogs, files, looks, sounds, voice};
+use crate::update::{self, News};
+use crate::{card, chimes, dialogs, files, install, looks, sounds, voice};
 
 /// How large the window is, if there is room for it.
 const SIZE: (f32, f32) = (820., 580.);
@@ -28,11 +29,12 @@ pub enum Section {
     Identity,
     Files,
     Network,
+    Updates,
     Keys,
 }
 
 impl Section {
-    const ALL: [(Self, IconName, &'static str); 8] = [
+    const ALL: [(Self, IconName, &'static str); 9] = [
         (Self::Profile, IconName::CircleUserRound, "Profile"),
         (Self::Look, IconName::Palette, "Look"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
@@ -40,6 +42,7 @@ impl Section {
         (Self::Identity, IconName::KeyRound, "Identity and backup"),
         (Self::Files, IconName::Folder, "Shared files"),
         (Self::Network, IconName::Globe, "Network and data"),
+        (Self::Updates, IconName::Download, "Updates"),
         (Self::Keys, IconName::Keyboard, "Keyboard shortcuts"),
     ];
 }
@@ -63,13 +66,17 @@ pub struct Settings {
     open: Section,
     /// Microphones and speakers, looked up once they are wanted.
     devices: Option<[Vec<DeviceInfo>; 2]>,
+    /// Draws how far an update is.
+    _updates: Subscription,
 }
 
 /// Opens the settings at `section`, or where they start.
 pub fn open(app: &mut Earlybird, section: Option<Section>, window: &mut Window, cx: &mut Context<Earlybird>) {
     let (entity, me) = (cx.entity(), app.client.node().me());
-    let settings = cx.new(|_| {
-        let mut settings = Settings { app: entity, me, open: Section::Profile, devices: None };
+    let updates = app.updates.clone();
+    let settings = cx.new(|cx| {
+        let updates = cx.observe(&updates, |_, _, cx| cx.notify());
+        let mut settings = Settings { app: entity, me, open: Section::Profile, devices: None, _updates: updates };
         settings.show(section.unwrap_or(Section::Profile));
         settings
     });
@@ -282,6 +289,58 @@ impl Settings {
         )
     }
 
+    fn updates(&self, cx: &mut Context<Self>) -> Div {
+        let (updates, on, install) = {
+            let app = self.app.read(cx);
+            (app.updates.clone(), update::is_on(app), install::could(app.reach).is_some())
+        };
+        let look = Button::new("look-now").label("Look now").on_click({
+            let updates = updates.clone();
+            move |_, _, cx| updates.update(cx, |updates, cx| updates.look(cx))
+        });
+        let state = div().flex().flex_col().gap_3();
+        let state = match &updates.read(cx).news {
+            _ if !updates.read(cx).can_look() => state.child(note("This copy does not look for new versions.", cx)),
+            News::Nothing => state.child(div().flex().child(look)),
+            News::Looking => state.child(note("Looking…", cx)),
+            News::Latest => state.child(note("This is the newest version.", cx)).child(div().flex().child(look)),
+            News::Found(release) => {
+                let now = Button::new("update-now").primary().label("Update now");
+                let updates = updates.clone();
+                let now = now.on_click(move |_, _, cx| updates.update(cx, |updates, cx| updates.change(cx)));
+                let found = format!("Version {} is ready. Earlybird closes and opens again.", release.version);
+                state.child(note(found, cx)).child(div().flex().child(now))
+            }
+            News::Coming(release, so_far) => state.child(update::progress(release, so_far, cx)),
+            News::Problem(problem) => state
+                .child(note(problem.clone(), cx))
+                .child(div().flex().gap_2().child(look).child(update::page_button())),
+        };
+        let switch = [(true, "look-by-itself", "By itself"), (false, "look-when-asked", "Only when I ask")];
+        let switch = switch.map(|(value, id, label)| {
+            choice(id, label, on == value, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.act(|app, _, _| update::turn(app, value), window, cx);
+            }))
+        });
+        let install = install.then(|| {
+            part("THIS PC", cx).child(note("Earlybird runs from the file you opened. It is not installed.", cx)).child(
+                div().flex().child(Button::new("install-now").label("Install").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        window.close_dialog(cx);
+                        this.act(install::offer, window, cx);
+                    },
+                ))),
+            )
+        });
+        let version = concat!("EARLYBIRD ", env!("CARGO_PKG_VERSION"));
+        let looking = part("LOOK FOR NEW VERSIONS", cx).child(div().flex().gap_2().children(switch)).child(note(
+            "When it opens and every four hours, Earlybird asks GitHub for the newest version. GitHub sees your IP \
+             address, and nothing about you or your messages.",
+            cx,
+        ));
+        div().flex().flex_col().gap_6().child(part(version, cx).child(state)).child(looking).children(install)
+    }
+
     fn keys(cx: &App) -> Div {
         let p = palette(cx);
         let rows = SHORTCUTS.iter().map(|(keys, what)| {
@@ -335,6 +394,7 @@ impl Render for Settings {
             Section::Identity => self.identity(cx),
             Section::Files => self.files(cx),
             Section::Network => self.network(cx),
+            Section::Updates => self.updates(cx),
             Section::Keys => Self::keys(cx),
         };
         div()
