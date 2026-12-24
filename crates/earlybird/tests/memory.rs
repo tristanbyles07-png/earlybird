@@ -53,7 +53,7 @@ fn everything_is_still_there() {
     let kept = bo.close();
 
     say(&ada, "are you there");
-    ada.click("Server Friends");
+    ada.go_to("Friends");
     pause(300);
     ada.click("Channel general");
     pause(300);
@@ -71,7 +71,7 @@ fn everything_is_still_there() {
         ada.shows("Conversation Bo")
     });
     assert_eq!(bo.half_written(), "");
-    bo.click("Server Friends");
+    bo.go_to("Friends");
     until("so are the messages of the server", || bo.shows("Ada: hello everyone") && bo.shows("Bo: hello Ada"));
     until("and what came meanwhile", || bo.shows("Ada: Bo has gone"));
     assert_eq!(bo.half_written(), "as I was saying");

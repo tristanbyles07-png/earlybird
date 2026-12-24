@@ -11,9 +11,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{is_skies, letters};
 use crate::part::Part;
+use crate::sidebar::COLUMN;
 use crate::theme::palette;
-use crate::{chat, talks, voice};
+use crate::{chat, skies, talks, voice};
 
 const SIZE: Size<Pixels> = size(px(520.), px(640.));
 const SMALLEST: Size<Pixels> = size(px(380.), px(320.));
@@ -135,19 +137,35 @@ impl Earlybird {
     }
 
     /// Everything in a window with one conversation.
-    pub fn alone(&self, server: ServerId, cx: &mut Context<Self>) -> AnyElement {
+    pub fn alone(&mut self, server: ServerId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let bar = TitleBar::new().bg(p.rail).child(
-            div().flex_1().min_w_0().flex().items_center().gap_2().text_size(px(12.)).child(self.crow(18., cx)).child(
-                div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(title(self)),
-            ),
+        let skies = is_skies(cx);
+        let behind = if skies { transparent_black() } else { p.rail };
+        let bar = TitleBar::new().bg(behind).when(skies, |this| this.border_0()).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(letters(12., cx))
+                .child(self.crow(18., cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.secondary)
+                        .child(title(self)),
+                ),
         );
-        let body = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(chat::view(self, server, cx))
-            .when(self.show_members, |this| this.child(self.parts.members()));
+        let body =
+            div().flex().flex_1().min_h_0().child(chat::view(self, server, cx)).when(self.show_members, |this| {
+                this.child(self.parts.members(if skies { skies::PEOPLE } else { COLUMN }))
+            });
+        if skies {
+            return skies::alone(self, bar.into_any_element(), body, cx);
+        }
         div().size_full().flex().flex_col().child(bar).child(body).into_any_element()
     }
 

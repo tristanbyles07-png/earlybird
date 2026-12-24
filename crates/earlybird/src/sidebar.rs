@@ -1,6 +1,6 @@
 //! The left side: the title bar, the rail of servers and the list of channels.
 
-use earlybird_core::{EventId, Power, Rank, ServerId};
+use earlybird_core::{EventId, Power, ServerId};
 use earlybird_net::Reach;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
@@ -12,11 +12,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
+use crate::design::{is_skies, label, style};
 use crate::format::{colour, initials};
 use crate::model::Who;
+use crate::pages::{self, Page, Place};
 use crate::profile::{self, Pointed, face, light};
+use crate::server::{confirm_leaving, may_leave};
+use crate::settings::Section;
 use crate::theme::palette;
-use crate::{about, automod, channels, dialogs, events, extras, friends, roles, settings, talks, voice};
+use crate::{about, channels, dialogs, events, friends, roles, talks, voice};
 
 /// How high the bar across the top of each column is.
 pub const HEADER: f32 = 48.;
@@ -83,13 +87,16 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(px(12.))
+        .text_size(px(style(cx).label))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette(cx).muted)
-        .child(text.into())
+        .child(label(text.into(), cx))
 }
 
 pub fn count_badge(count: usize, cx: &App) -> Div {
+    if is_skies(cx) {
+        return crate::skies::count(count, cx);
+    }
     let p = palette(cx);
     div()
         .flex_none()
@@ -300,20 +307,47 @@ pub fn column(
         .into_any_element()
 }
 
+/// The way back, and every page there is beside the one that is open.
+pub fn pages(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
+    let p = palette(cx);
+    let Some((back, lines)) = pages::list(app) else { return div().into_any_element() };
+    let label = format!("Back to {back}");
+    let back = Button::new("back-to")
+        .ghost()
+        .w_full()
+        .px_2()
+        .accessibility_label(label.clone())
+        .child(Icon::new(IconName::ArrowLeft).small().text_color(p.secondary))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.bright)
+                .child(label),
+        )
+        .on_click(cx.listener(|app, _, window, cx| {
+            app.close_page(window, cx);
+        }));
+    let header = div().h(px(HEADER)).flex_none().px_2().flex().items_center().border_b_1().border_color(p.shade);
+    let ours = lines.first().is_some_and(|line| matches!(line.place, Place::App(_)));
+    let rows = lines.into_iter().enumerate().map(|(n, line)| {
+        let row = place(("page", n), line.icon, line.name.to_owned(), line.open, false, cx);
+        row.aria_label(line.name)
+            .test_support()
+            .on_click(cx.listener(move |app, _, window, cx| app.open_page(line.place, window, cx)))
+    });
+    let list = div().id("pages").flex_1().min_h_0().overflow_y_scroll().px_2().pb_2().flex().flex_col().gap(px(2.));
+    let heading = if ours { "SETTINGS" } else { "SERVER SETTINGS" };
+    let list = list.child(group(heading, None, cx).pl_2()).children(rows);
+    column(app, header.child(back), list, cx)
+}
+
 /// Who we are, our microphone, and the way to our profile and the settings.
 fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let p = palette(cx);
-    let (muted, deafened) = (app.muted || app.deafened, app.deafened);
-    let microphone = if muted {
-        tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(p.danger)
-    } else {
-        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)")
-    };
-    let headphones = if deafened {
-        tool("deafen", IconName::HeadphoneOff, "Undeafen (Ctrl+Shift+D)").text_color(p.danger)
-    } else {
-        tool("deafen", IconName::Headphones, "Deafen (Ctrl+Shift+D)")
-    };
     let me = Who::me(&app.client.node());
     let key = me.key;
     let doing = app.client.status_of(&key).line().unwrap_or_else(|| "Online".into());
@@ -357,11 +391,11 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
                         ),
                 ),
         )
-        .child(microphone.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))))
-        .child(headphones.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx))))
+        .child(voice::microphone(app, cx))
+        .child(voice::headphones(app, cx))
         .child(
             tool("settings", IconName::Settings, "Settings (Ctrl+,)")
-                .on_click(cx.listener(|app, _, window, cx| settings::open(app, None, window, cx))),
+                .on_click(cx.listener(|app, _, window, cx| app.open_page(Place::App(Section::You), window, cx))),
         )
 }
 
@@ -402,13 +436,19 @@ fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlyb
                 .icon(Icon::new(icon))
                 .on_click(move |_, window, cx| app.update(cx, |app, cx| act(app, server, window, cx)))
         };
-        let extras: Act = |_, server, window, cx| extras::open(server, window, cx);
+        let page = |label: &'static str, icon: IconName, page: Page| {
+            let app = app.clone();
+            PopupMenuItem::new(label).icon(Icon::new(icon)).on_click(move |_, window, cx| {
+                app.update(cx, |app, cx| app.open_page(Place::Server(server, page), window, cx));
+            })
+        };
         let mut menu = menu
             .min_w(px(200.))
             .item(item("Invite people", IconName::UserPlus, dialogs::invite))
-            .item(item("Events", IconName::Calendar, |_, server, window, cx| events::open(server, window, cx)))
-            .item(item("Emoji, stickers and sounds", IconName::FaceSlightlySmiling, extras))
-            .item(item("About and rules", IconName::BookOpen, about::open));
+            .item(item("Server settings", IconName::SlidersHorizontal, Earlybird::open_server_settings))
+            .item(page("Events", IconName::Calendar, Page::Events))
+            .item(page("Emoji, stickers and sounds", IconName::FaceSlightlySmiling, Page::Extras))
+            .item(page("About and rules", IconName::BookOpen, Page::About));
         if may.channels {
             menu = menu
                 .item(item("Add a channel", IconName::Hash, |app, _, window, cx| {
@@ -419,23 +459,14 @@ fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlyb
                 }));
         }
         if may.roles {
-            menu = menu.item(item("Roles", IconName::Tags, roles::open));
+            menu = menu.item(page("Roles", IconName::Crown, Page::Roles));
         }
         if may.rules {
-            menu = menu.item(item("AutoMod", IconName::ShieldCheck, automod::open));
+            menu = menu.item(page("Message filter", IconName::ShieldCheck, Page::Filter));
         }
         menu = menu.item(item("Save to a file", IconName::Archive, about::save));
         if may.leave {
-            let leave: Act = |_, server, window, cx| {
-                dialogs::confirm(
-                    "Leave this server?",
-                    "You stop receiving its messages. You need a new invite to come back.",
-                    "Leave",
-                    move |app, window, cx| app.leave(server, window, cx),
-                    window,
-                    cx,
-                );
-            };
+            let leave: Act = |_, server, window, cx| confirm_leaving(server, window, cx);
             menu = menu.separator().item(item("Leave server", IconName::LogOut, leave).danger());
         }
         menu
@@ -481,6 +512,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
     let header =
         div().h(px(HEADER)).flex_none().px_2().flex().items_center().gap_1().border_b_1().border_color(p.shade);
     let in_use = channels::rooms_in_use(app, server);
+    let leave = may_leave(app, &server);
     let node = app.client.node();
     let me = node.me();
     let Some(state) = node.server(&server).filter(|s| s.members.contains_key(&me)) else {
@@ -491,7 +523,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         roles: roles::may(&node, app.sight, &server, Power::Roles),
         rules: roles::may(&node, app.sight, &server, Power::Rules),
         channels: roles::may(&node, app.sight, &server, Power::Channels),
-        leave: state.rank_of(&me) != Some(Rank::Owner) || state.owners() > 1,
+        leave,
     };
     let title = state.name.clone();
     let public = channels::listed(&node, state, app.channel).into_iter().map(|c| Line {
@@ -522,7 +554,9 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
             place("events", IconName::Calendar, "Events".into(), false, false, cx)
                 .aria_label("Events")
                 .test_support()
-                .on_click(cx.listener(move |_, _, window, cx| events::open(server, window, cx)))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.open_page(Place::Server(server, Page::Events), window, cx);
+                }))
                 .child(div().text_size(px(12.)).text_color(p.muted).child(ahead.to_string())),
         )
     });

@@ -16,6 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, letters};
 use crate::golive::{self, Choice};
 use crate::profile;
 use crate::theme::palette;
@@ -32,7 +33,7 @@ type Pictures = async_channel::Receiver<Arc<VideoFrame>>;
 
 impl Sharing {
     /// What is sent: what, to how many, and the numbers from the last second.
-    fn lines(&self, (watchers, loss): (usize, f32)) -> Vec<String> {
+    pub fn lines(&self, (watchers, loss): (usize, f32)) -> Vec<String> {
         let stats = self.share.stats();
         let mut lines = vec![format!("{} · {}", self.name, watchers_text(watchers))];
         if stats.width > 0 {
@@ -50,6 +51,13 @@ impl Sharing {
         }));
         lines.extend(self.share.sound_problem());
         lines
+    }
+}
+
+impl Sharing {
+    /// All of it in a few words.
+    pub fn label(&self, watchers: usize) -> String {
+        format!("Sharing {}, {}", self.name, watchers_text(watchers))
     }
 }
 
@@ -253,10 +261,10 @@ pub fn mark(
         return div()
             .flex_none()
             .px(px(5.))
-            .rounded(px(8.))
+            .rounded(corner(8., cx))
             .bg(palette(cx).alarm)
             .text_color(rgb(0xFFFFFF))
-            .text_size(px(10.))
+            .text_size(letters(10., cx))
             .line_height(px(16.))
             .font_weight(FontWeight::BOLD)
             .child("LIVE")
@@ -286,14 +294,14 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
         parts.push(
             div()
                 .id("share-status")
-                .aria_label(format!("Sharing {}, {}", sharing.name, watchers_text(watchers)))
+                .aria_label(sharing.label(watchers))
                 .test_support()
                 .px_1()
-                .text_size(px(11.))
+                .text_size(letters(11., cx))
                 .text_color(p.muted)
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(letters(12., cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.bright)
                         .child("Sharing your screen"),
@@ -339,7 +347,7 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).child(text))
+                        .child(div().flex_1().min_w_0().truncate().text_size(letters(12., cx)).child(text))
                         .children(beside),
                 )
                 .children(below.map(|stop| div().flex().gap_2().children(show).child(stop)))

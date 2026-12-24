@@ -8,7 +8,8 @@ use desk::{Desk, Shot, alike, pause, until};
 
 const SIZE: (u32, u32) = (1100, 720);
 /// The colour around the place to drop it.
-const ACCENT: [u8; 3] = [0x58, 0x65, 0xF2];
+/// Of the plain design, and of the one with the skies by night.
+const ACCENTS: [[u8; 3]; 2] = [[0x58, 0x65, 0xF2], [0xFF, 0xD2, 0x7A]];
 
 /// What the card of a file says about it.
 fn card(desk: &Desk, name: &str) -> Option<String> {
@@ -34,7 +35,8 @@ fn a_file_is_dragged_into_the_chat() {
     pause(300);
 
     let chat = ada.part("chat").unwrap();
-    let place_to_drop = |shot: &Shot| (0..2000).any(|n| alike(shot.at(&chat, f64::from(n) / 2000., 0.5), ACCENT));
+    let accent = |colour: [u8; 3]| ACCENTS.iter().any(|accent| alike(colour, *accent));
+    let place_to_drop = |shot: &Shot| (0..2000).any(|n| accent(shot.at(&chat, f64::from(n) / 2000., 0.5)));
     assert!(!place_to_drop(&ada.picture("before")));
     ada.tell("move id:chat");
     ada.key("f9");

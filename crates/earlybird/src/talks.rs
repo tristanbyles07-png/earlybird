@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
+use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::model::Who;
 use crate::profile::{face, light, small_heading};
@@ -117,35 +118,38 @@ pub fn channels_beside(node: &Node, server: &ServerId, sight: Sight) -> Vec<Talk
     ids
 }
 
-struct Line {
-    id: TalkId,
-    name: String,
-    with: Option<Who>,
-    people: usize,
-    new: usize,
+/// A conversation, as listed.
+pub struct Line {
+    pub id: TalkId,
+    pub name: String,
+    /// The one other person, in a conversation of two.
+    pub with: Option<Who>,
+    pub people: usize,
+    pub new: usize,
 }
 
 /// The conversations shown with a server, or with none.
-pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
-    let lines: Vec<Line> = {
-        let node = app.client.node();
-        let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
-        let shown = |id: &TalkId| {
-            // Someone who only looked at us has not written to us.
-            let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
-            let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
-            home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
-        };
-        let line = |id: TalkId| Line {
-            id,
-            name: title(&node, &id),
-            with: other(&node, &id),
-            people: node.talk(&id).map_or(0, |talk| talk.people().len()),
-            new: unread(&node, &id, &id),
-        };
-        node.talks().into_iter().filter(shown).map(line).collect()
+pub fn lines(app: &Earlybird, beside: Option<ServerId>) -> Vec<Line> {
+    let node = app.client.node();
+    let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
+    let shown = |id: &TalkId| {
+        // Someone who only looked at us has not written to us.
+        let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
+        let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
+        home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
     };
-    lines.into_iter().enumerate().map(|(n, one)| line(app, n, one, cx)).collect()
+    let line = |id: TalkId| Line {
+        id,
+        name: title(&node, &id),
+        with: other(&node, &id),
+        people: node.talk(&id).map_or(0, |talk| talk.people().len()),
+        new: unread(&node, &id, &id),
+    };
+    node.talks().into_iter().filter(shown).map(line).collect()
+}
+
+pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
+    lines(app, beside).into_iter().enumerate().map(|(n, one)| line(app, n, one, cx)).collect()
 }
 
 fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
@@ -164,8 +168,9 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         None if people == 1 => round(IconName::Pencil),
         None => round(IconName::Users),
     };
-    let below = (people > 2)
-        .then(|| div().text_size(px(12.)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people")));
+    let below = (people > 2).then(|| {
+        div().text_size(letters(12., cx)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people"))
+    });
     div()
         .id(("talk", n))
         .aria_label(format!("Conversation {name}"))
@@ -177,7 +182,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .flex()
         .items_center()
         .gap_3()
-        .rounded(px(4.))
+        .rounded(corner(4., cx))
         .cursor_pointer()
         .text_size(px(15.))
         .font_weight(if new > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
@@ -317,7 +322,8 @@ impl Render for Picker {
             .enumerate()
             .map(|(n, (who, face))| {
                 let (key, on) = (who.key, self.chosen.contains(&who.key));
-                let tick = div().flex_none().size(px(20.)).rounded(px(4.)).border_1().border_color(p.strong_border);
+                let tick =
+                    div().flex_none().size(px(20.)).rounded(corner(4., cx)).border_1().border_color(p.strong_border);
                 let tick = tick.flex().items_center().justify_center().when(on, |this| {
                     this.bg(p.accent).child(Icon::new(IconName::Check).size(px(14.)).text_color(p.on_accent))
                 });
@@ -331,7 +337,7 @@ impl Render for Picker {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .rounded(px(4.))
+                    .rounded(corner(4., cx))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .child(face)

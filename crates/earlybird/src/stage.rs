@@ -15,6 +15,7 @@ use gpui_kit::*;
 use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 
 use crate::app::Earlybird;
+use crate::design::letters;
 use crate::screen::{Place, Watching};
 use crate::volume::{self, Panel};
 
@@ -31,6 +32,8 @@ pub struct Stage {
     volume: Option<Entity<Panel>>,
     /// Whether it takes up the whole screen.
     full: bool,
+    /// Whether it has the room of the channels and the chat as well. Skies only.
+    pub bigger: bool,
     /// Whether the controls are there.
     pub awake: bool,
     /// Whether the last click was on the picture itself, so that another makes it a double-click.
@@ -104,6 +107,7 @@ impl Earlybird {
         let Some(watching) = self.call.as_mut().and_then(|call| call.watching.as_mut()) else { return };
         watching.viewer.bring_back();
         watching.place = Place::Stage;
+        self.pages = None;
         self.focus_composer(window, cx);
         // What was said meanwhile is no longer being read.
         self.refresh(window, cx);
@@ -309,7 +313,7 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
                 .aria_label(numbers.clone())
                 .test_support()
                 .flex_none()
-                .text_size(px(12.))
+                .text_size(letters(12., cx))
                 .line_height(px(22.))
                 .text_color(white().opacity(0.75))
                 .child(numbers)

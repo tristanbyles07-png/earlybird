@@ -14,7 +14,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
+use crate::design::{corner, is_skies, letters};
 use crate::home::way;
+use crate::skies::start;
 use crate::theme::palette;
 use crate::{about, channels, sidebar, talks};
 
@@ -31,7 +33,7 @@ pub fn add(window: &mut Window, cx: &mut Context<Earlybird>) {
             .test_support()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                first.update(cx, |_, cx| create_server(window, cx));
+                first.update(cx, |app, cx| create_server(app, window, cx));
             });
         let join = way("add-join", IconName::Mail, "Join with an invite", "Paste what a friend sent you.", cx)
             .test_support()
@@ -110,7 +112,10 @@ pub fn form(
     });
 }
 
-pub fn create_server(window: &mut Window, cx: &mut Context<Earlybird>) {
+pub fn create_server(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    if is_skies(cx) {
+        return start::create(app, window, cx);
+    }
     form(
         "Create a server",
         "You will be its owner, with a #general channel and a voice channel to start.",
@@ -354,7 +359,7 @@ pub fn big_code(id: &'static str, code: &SharedString, cx: &App) -> AnyElement {
         .aria_label(code.clone())
         .test_support()
         .py_4()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .bg(p.rail)
         .text_center()
         .text_size(px(26.))
@@ -373,10 +378,10 @@ fn code_box(id: &'static str, code: &str, cx: &App) -> impl IntoElement {
         .aria_label(code.to_owned())
         .test_support()
         .p_3()
-        .rounded(px(4.))
+        .rounded(corner(4., cx))
         .bg(p.rail)
         .font_family("Consolas")
-        .text_size(px(11.))
+        .text_size(letters(11., cx))
         .flex()
         .flex_col()
         .children(lines)
@@ -638,7 +643,9 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
                 sidebar::place(("place", i), place.icon, place.name.clone(), i == 0, false, cx)
                     .aria_label(format!("{} on {}", place.name, place.on))
                     .test_support()
-                    .child(div().flex_none().text_size(px(12.)).text_color(p.secondary).child(place.on.clone()))
+                    .child(
+                        div().flex_none().text_size(letters(12., cx)).text_color(p.secondary).child(place.on.clone()),
+                    )
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         go(window, cx);

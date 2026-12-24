@@ -16,10 +16,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::chimes::Chimes;
+use crate::design::{self, Design, Light};
 use crate::format::hex;
 use crate::gallery::Gallery;
 use crate::memory::last_channel;
 use crate::model::{self, Row};
+use crate::pages::{Open, Place};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
 use crate::profile::Pointed;
@@ -34,7 +36,7 @@ use crate::{
     FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
     ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, chat, dialogs, emoji, friends, home, looks, settings, sidebar, sounds, talks, theme};
+use crate::{channels, dialogs, emoji, friends, looks, simple, skies, sounds, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -62,6 +64,17 @@ pub struct Earlybird {
     /// The role we see a server as, instead of as ourselves.
     pub sight: Sight,
     pub show_members: bool,
+    /// The same, where there is only room for them over the conversation. Skies only.
+    pub members_over: bool,
+    /// Which of the two designs, and whether Skies is dark or bright.
+    pub design: Design,
+    pub light: Light,
+    /// How large the window is.
+    pub room: Size<Pixels>,
+    /// Whether what the server's name opens is open. Skies only.
+    pub menu_open: bool,
+    /// What is shown in place of the conversation, if anything is.
+    pub pages: Option<Open>,
     /// The theme in use, and those that did not come with the app.
     pub look: Look,
     pub looks: Vec<Look>,
@@ -131,7 +144,9 @@ pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
 impl Earlybird {
     pub fn new(client: Client, data_dir: PathBuf, reach: Reach, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::empty(Rc::new(client), data_dir, reach, None, window, cx);
-        theme::apply(&this.look, cx);
+        this.dress(window, cx);
+        let follow = cx.observe_window_appearance(window, |this, window, cx| this.dress(window, cx));
+        this.subscriptions.push(follow);
         this._listen = Self::listen(&this.client, window, cx);
         this.sounds = sounds::kept(&this.data_dir);
         this.start_remembering(window, cx);
@@ -183,6 +198,7 @@ impl Earlybird {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (design, light) = design::kept(&client.node());
         let (look, looks) = looks::kept(&client.node());
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
         let composer =
@@ -201,10 +217,10 @@ impl Earlybird {
                 }
                 _ => {}
             }),
-            cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save_first_name(window, cx);
-                }
+            cx.subscribe_in(&name_input, window, |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save_first_name(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
             }),
             cx.observe_window_activation(window, |this, window, cx| this.refresh(window, cx)),
             // What had the keyboard has gone from the screen. Without it, no shortcut would work.
@@ -233,6 +249,12 @@ impl Earlybird {
             replying: Vec::new(),
             sight: None,
             show_members: true,
+            members_over: false,
+            design,
+            light,
+            room: window.viewport_size(),
+            menu_open: false,
+            pages: None,
             look,
             looks,
             always_move,
@@ -320,7 +342,7 @@ impl Earlybird {
             let app = cx.entity();
             let reminder = Notification::warning("Your identity only exists on this PC. Click here to back it up.")
                 .on_click(move |_, window, cx| {
-                    app.update(cx, |app, cx| settings::open(app, Some(Section::Identity), window, cx));
+                    app.update(cx, |app, cx| app.open_page(Place::App(Section::Identity), window, cx));
                 });
             window.push_notification(reminder, cx);
         }
@@ -390,13 +412,13 @@ impl Earlybird {
                 node.pending_invites().iter().map(|i| i.server).filter(|s| !mine.contains(s)).collect();
             let here =
                 self.server.is_some_and(|s| mine.contains(&s) || waiting.contains(&s) || node.talks().contains(&s));
-            if !here && !self.at_home {
+            // In Skies, home is where all of them are.
+            if !here && !self.at_home && self.design == Design::Simple {
                 self.server = mine.first().or_else(|| waiting.first()).copied();
                 self.channel = None;
             } else if !here {
                 // Such as a group we have left.
-                self.server = None;
-                self.channel = None;
+                (self.server, self.channel, self.at_home) = (None, None, true);
             }
             // Voice is joined, not opened.
             let state = self.server.filter(|id| !waiting.contains(id)).and_then(|id| node.server(&id));
@@ -407,6 +429,7 @@ impl Earlybird {
                 self.channel = remembered.filter(there).or_else(|| first().map(|c| c.id));
             }
         }
+        self.keep_page();
         self.turn_page(window, cx);
         self.note_place();
         for message in lost {
@@ -486,7 +509,25 @@ impl Earlybird {
 
     /// The channel whose messages are on screen.
     pub fn reading(&self) -> Option<EventId> {
-        self.channel.filter(|_| !self.on_stage())
+        self.channel.filter(|_| self.pages.is_none() && (!self.on_stage() || self.chat_beside()))
+    }
+
+    /// Whether there is room for columns on both sides of a conversation, and for one beside a screen.
+    pub fn is_roomy(&self) -> bool {
+        self.room.width >= px(skies::ROOMY)
+    }
+
+    /// Whether the conversation is beside the screen we watch, instead of making way for it.
+    pub fn chat_beside(&self) -> bool {
+        let shown = self.on_stage() && !self.stage_is_full() && !self.stage.bigger;
+        shown && self.design == Design::Skies && self.is_roomy() && self.server.is_some()
+    }
+
+    /// Whether the people on this server are listed.
+    pub fn members_shown(&self) -> bool {
+        // A window with one conversation has them beside it, however small it is.
+        let over = self.design == Design::Skies && self.main.is_none() && !self.is_roomy();
+        if over { self.members_over } else { self.show_members }
     }
 
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -522,6 +563,8 @@ impl Earlybird {
             return;
         }
         self.clear_stage();
+        self.pages = None;
+        (self.friends.open, self.menu_open) = (false, false);
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -531,7 +574,16 @@ impl Earlybird {
         if self.in_main(cx, move |app, window, cx| app.select_server(server, window, cx)) {
             return;
         }
-        self.clear_stage();
+        self.pages = None;
+        let before = self.beside();
+        let to = {
+            let node = self.client.node();
+            if node.talk(&server).is_some() { talks::home_of(&node, &server) } else { Some(server) }
+        };
+        if !self.chat_beside() || before != to {
+            self.clear_stage();
+        }
+        (self.friends.open, self.menu_open, self.members_over) = (false, false, false);
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
             (self.server, self.channel) = (Some(server), None);
@@ -556,7 +608,10 @@ impl Earlybird {
             }
             return;
         }
-        self.clear_stage();
+        self.pages = None;
+        if !self.chat_beside() {
+            self.clear_stage();
+        }
         self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -696,9 +751,19 @@ impl Earlybird {
     }
 
     pub fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel(window, cx) {
+        if self.close_something(window, cx) || self.cancel(window, cx) {
             cx.stop_propagation();
         }
+    }
+
+    /// Closes what lies over the rest of the window. False if nothing did.
+    fn close_something(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let menu = std::mem::take(&mut self.menu_open);
+        let over = !menu && !self.is_roomy() && std::mem::take(&mut self.members_over);
+        if menu || over {
+            cx.notify();
+        }
+        menu || over || self.close_page(window, cx)
     }
 
     pub fn react(&mut self, id: EventId, emoji: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -727,19 +792,12 @@ impl Earlybird {
     }
 
     /// Saves our name and pictures. For each picture: `None` leaves it, `Some(None)` takes it away.
-    pub fn save_profile(
-        &mut self,
+    pub fn change_profile(
+        &self,
         name: &str,
         photo: Option<Option<&[u8]>>,
         banner: Option<Option<&[u8]>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let result = self.change_profile(name, photo, banner);
-        self.report(result, window, cx)
-    }
-
-    fn change_profile(&self, name: &str, photo: Option<Option<&[u8]>>, banner: Option<Option<&[u8]>>) -> Result<()> {
+    ) -> Result<()> {
         // First, as it is the one part that may be refused.
         if self.client.node().display_name().as_deref() != Some(name.trim()) {
             self.client.set_display_name(name)?;
@@ -848,7 +906,12 @@ impl Earlybird {
     }
 
     pub fn toggle_members(&mut self, cx: &mut Context<Self>) {
-        self.show_members = !self.show_members;
+        let shown = self.members_shown();
+        if self.design == Design::Skies && self.main.is_none() && !self.is_roomy() {
+            self.members_over = !shown;
+        } else {
+            self.show_members = !shown;
+        }
         cx.notify();
     }
 }
@@ -857,6 +920,7 @@ impl Render for Earlybird {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette(cx);
         self.gallery.scale = window.scale_factor();
+        self.room = window.viewport_size();
         if let Some(server) = self.server.filter(|_| self.main.is_some()) {
             return div()
                 .key_context("Earlybird")
@@ -886,20 +950,9 @@ impl Render for Earlybird {
         }
         self.follow_stage(window, cx);
         let stage = stage::view(self, window, cx);
-        let full = self.stage_is_full();
-        let body = if named {
-            let body = div().flex().flex_1().min_h_0();
-            let body = body.when(!full, |this| this.child(self.parts.rail()).child(self.parts.left()));
-            match (stage, self.server) {
-                (Some(stage), _) => body.child(stage),
-                (None, Some(server)) => body
-                    .child(chat::view(self, server, cx))
-                    .when(self.show_members, |this| this.child(self.parts.members())),
-                (None, None) => body.child(friends::view(self, cx)),
-            }
-            .into_any_element()
-        } else {
-            home::welcome(self, cx)
+        let frame = match self.design {
+            Design::Skies => skies::frame(self, stage, cx),
+            Design::Simple => simple::frame(self, stage, cx),
         };
         let page = div()
             .key_context("Earlybird")
@@ -907,7 +960,9 @@ impl Render for Earlybird {
             // A click on nothing in particular leaves the keyboard where it is: mostly in the message box.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| dialogs::quick_switch(this, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| settings::open(this, None, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_page(Place::App(Section::You), window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| this.step_channel(-1, window, cx)))
@@ -917,16 +972,17 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
             .on_action(cx.listener(|this, _: &FillScreen, window, cx| this.toggle_full(window, cx)))
             .on_action(cx.listener(|this, _: &LeaveFullScreen, window, cx| {
-                if this.stage_is_full() { this.fill_screen(false, window, cx) } else { cx.propagate() }
+                if this.stage_is_full() {
+                    this.fill_screen(false, window, cx);
+                } else if !this.close_something(window, cx) {
+                    cx.propagate();
+                }
             }))
             .size_full()
-            .flex()
-            .flex_col()
             .bg(p.rail)
             .text_color(p.text)
             .text_size(px(14.))
-            .when(!full, |this| this.child(sidebar::top_bar(self, cx)))
-            .child(body)
+            .child(frame)
             .child(crate::files::notice_files_held());
         #[cfg(feature = "driver")]
         let page = page.on_key_down(crate::files::stand_in_for_a_hand);

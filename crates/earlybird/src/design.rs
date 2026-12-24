@@ -1,0 +1,312 @@
+//! The two designs of the window, which one somebody chose, and what differs between them besides the colours: corners,
+//! heights and letters. Parts take these from here. What a design puts together differently asks `is_skies`.
+
+use earlybird_core::Node;
+use gpui_kit::component::Theme;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::app::Earlybird;
+use crate::skies;
+use crate::theme::{self, Look, palette};
+
+/// The settings that hold what somebody chose.
+const DESIGN: &str = "design";
+const LIGHT: &str = "design/light";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Design {
+    /// Every server has a view with a sky of its own, which fills the window.
+    Skies,
+    /// Plain columns, in the colours of a theme.
+    Simple,
+}
+
+/// What it is for somebody who chose nothing.
+const USUAL: Design = Design::Simple;
+
+/// Whether Skies is dark or bright.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    Night,
+    Day,
+    /// As Windows shows its own apps.
+    Windows,
+}
+
+/// What somebody chose.
+pub fn kept(node: &Node) -> (Design, Light) {
+    let chosen = node.setting(DESIGN);
+    // So that tests can start in either.
+    #[cfg(feature = "driver")]
+    let chosen = chosen.or_else(|| std::env::var("EARLYBIRD_DESIGN").ok());
+    let design = match chosen.as_deref() {
+        Some("skies") => Design::Skies,
+        Some("simple") => Design::Simple,
+        _ => USUAL,
+    };
+    let light = match node.setting(LIGHT).as_deref() {
+        Some("night") => Light::Night,
+        Some("day") => Light::Day,
+        _ => Light::Windows,
+    };
+    (design, light)
+}
+
+/// What a design sets besides the palette. Lengths are in pixels.
+#[derive(Clone, Debug)]
+pub struct Style {
+    pub design: Design,
+    pub night: bool,
+    /// How high the bar across the top of a column is, and how large the words in it are.
+    pub header: f32,
+    pub title: f32,
+    /// Corners of what one clicks, and of boxes around other things.
+    pub corner: f32,
+    pub card: f32,
+    /// Letters: in lists, beneath a name, and above a group.
+    pub text: f32,
+    pub small: f32,
+    pub label: f32,
+    pub said: f32,
+    /// Corners of code in a message.
+    pub code: f32,
+    /// The letters of headings.
+    pub heading: SharedString,
+    /// Behind messages. In Skies some of the view is seen through it.
+    pub sheet: Hsla,
+    /// Words right on the sky, quieter ones, and what lies between them and it.
+    pub ink: Hsla,
+    pub soft: Hsla,
+    pub over_sky: Hsla,
+    /// Around whoever is talking.
+    pub talking: Hsla,
+    /// Behind a number that says how much is new, and the number itself.
+    pub badge: Hsla,
+    pub on_badge: Hsla,
+}
+
+impl Global for Style {}
+
+impl Style {
+    /// Corners of a box in the page: a card in a message, or where one writes.
+    pub fn box_corner(&self) -> f32 {
+        if self.design == Design::Skies { 14. } else { 8. }
+    }
+}
+
+pub fn style(cx: &App) -> Style {
+    cx.global::<Style>().clone()
+}
+
+pub fn is_skies(cx: &App) -> bool {
+    cx.global::<Style>().design == Design::Skies
+}
+
+/// The letters of the system. Those of Skies may only come from here, so that others can take their place.
+const SYSTEM: &str = ".SystemUIFont";
+const HEADINGS: &str = "Segoe UI";
+
+fn simple(look: &Look) -> Style {
+    let p = &look.palette;
+    Style {
+        design: Design::Simple,
+        night: look.dark,
+        header: 48.,
+        title: 16.,
+        corner: 4.,
+        card: 8.,
+        text: 15.,
+        small: 12.,
+        label: 12.,
+        said: 15.,
+        code: 4.,
+        heading: SYSTEM.into(),
+        sheet: p.bg,
+        ink: p.bright,
+        soft: p.muted,
+        over_sky: p.hover,
+        talking: p.online,
+        badge: p.alarm,
+        on_badge: rgb(0xFFFFFF).into(),
+    }
+}
+
+pub fn skies(night: bool) -> Style {
+    let of = |night_tone: u32, day_tone: u32| -> Hsla { rgba(if night { night_tone } else { day_tone }).into() };
+    Style {
+        design: Design::Skies,
+        night,
+        header: 68.,
+        title: 20.,
+        corner: 14.,
+        card: 20.,
+        text: 16.,
+        small: 13.,
+        label: 14.,
+        said: 16.,
+        code: 12.,
+        heading: HEADINGS.into(),
+        sheet: of(0x0B0B1DD6, 0xFFFFFFE6),
+        ink: of(0xFFFFFFFF, 0x1B1C3BFF),
+        soft: of(0xE9E6F5FF, 0x3D3F63FF),
+        over_sky: of(0x0405184D, 0xFFFFFF80),
+        talking: of(0xFFD27AFF, 0xE58A00FF),
+        badge: rgb(0xFFD27A).into(),
+        on_badge: rgb(0x2A1D0B).into(),
+    }
+}
+
+/// Dresses the whole app. `look` is the theme of the simple design.
+pub fn apply(design: Design, night: bool, look: &Look, cx: &mut App) {
+    match design {
+        Design::Simple => {
+            cx.set_global(simple(look));
+            theme::apply(look, cx);
+        }
+        Design::Skies => {
+            cx.set_global(skies(night));
+            theme::apply(&skies::look(night), cx);
+        }
+    }
+    let style = style(cx);
+    Theme::update(cx, |theme| {
+        // Everything the toolkit draws is measured by this: its buttons, boxes and the words in them.
+        theme.font_size = px(if design == Design::Skies { 18. } else { 16. });
+        theme.radius = px(style.corner);
+        theme.radius_lg = px(style.card);
+        if design == Design::Skies {
+            // What is chosen shows as if it were pressed, and there a darker gold would look switched off.
+            theme.colors.button_primary_active = theme.colors.button_primary;
+            // Clear of the bar across the top, which is higher here.
+            theme.notification.margins.top = px(skies::frame::TOP + 8.);
+        }
+    });
+}
+
+/// Whether Windows shows its own apps dark.
+pub fn windows_is_dark(window: &Window) -> bool {
+    matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+impl Earlybird {
+    /// Whether Skies would be dark now.
+    fn is_night(&self, window: &Window) -> bool {
+        match self.light {
+            Light::Night => true,
+            Light::Day => false,
+            Light::Windows => windows_is_dark(window),
+        }
+    }
+
+    /// Dresses the app as chosen.
+    pub fn dress(&self, window: &Window, cx: &mut App) {
+        apply(self.design, self.is_night(window), &self.look, cx);
+    }
+
+    pub fn use_design(&mut self, design: Design, window: &mut Window, cx: &mut Context<Self>) {
+        self.design = design;
+        self.dress(window, cx);
+        let name = if design == Design::Skies { "skies" } else { "simple" };
+        let result = self.client.node().set_setting(DESIGN, name);
+        self.report(result, window, cx);
+        cx.refresh_windows();
+    }
+
+    pub fn use_light(&mut self, light: Light, window: &mut Window, cx: &mut Context<Self>) {
+        self.light = light;
+        self.dress(window, cx);
+        let name = match light {
+            Light::Night => "night",
+            Light::Day => "day",
+            Light::Windows => "windows",
+        };
+        let result = self.client.node().set_setting(LIGHT, name);
+        self.report(result, window, cx);
+        cx.refresh_windows();
+    }
+
+    /// From night to day, or back.
+    pub fn turn_light(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let light = if self.is_night(window) { Light::Day } else { Light::Night };
+        self.use_light(light, window, cx);
+    }
+}
+
+/// Words in the letters of headings.
+pub fn heading(size: f32, cx: &App) -> Div {
+    let style = style(cx);
+    div()
+        .font_family(style.heading)
+        .text_size(px(size))
+        .line_height(px((size * 1.3).round()))
+        .font_weight(if style.design == Design::Skies { FontWeight::BLACK } else { FontWeight::BOLD })
+        .text_color(palette(cx).bright)
+}
+
+/// The words above something. They are written in capitals, which only the plain design shows them in.
+pub fn label(text: SharedString, cx: &App) -> SharedString {
+    if !is_skies(cx) || text.chars().any(char::is_lowercase) {
+        return text;
+    }
+    quietly(&text).into()
+}
+
+/// The same words without the capitals, except those that always have them.
+fn quietly(text: &str) -> String {
+    let words = text.replace(" — ", ", ");
+    let words = words.split(' ').enumerate().map(|(n, word)| match (n, word) {
+        (_, "PC" | "GIF") => word.to_owned(),
+        (0, _) => {
+            let mut letters = word.chars();
+            letters.next().map(String::from).unwrap_or_default() + &letters.as_str().to_lowercase()
+        }
+        _ => word.to_lowercase(),
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// How large small letters are, given what they are in the plain design. In Skies none are smaller than these.
+pub fn letters(plain: f32, cx: &App) -> Pixels {
+    px(if is_skies(cx) { plain.max(13.) } else { plain })
+}
+
+/// How round something is, given what it is in the plain design.
+pub fn corner(plain: f32, cx: &App) -> Pixels {
+    px(match plain {
+        _ if !is_skies(cx) => plain,
+        ..5. => 10.,
+        5. ..7. => 12.,
+        7. ..10. => 14.,
+        _ => 20.,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use earlybird_core::Node;
+
+    use super::{Design, LIGHT, Light, USUAL, kept, quietly};
+
+    #[test]
+    fn quiet_words_keep_the_capitals_they_need() {
+        assert_eq!(quietly("SHARED FROM THIS PC"), "Shared from this PC");
+        assert_eq!(quietly("PLAY GIF PHOTOS"), "Play GIF photos");
+        assert_eq!(quietly("SHEEP — 1"), "Sheep, 1");
+    }
+
+    #[test]
+    fn nothing_kept_means_the_usual_design() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Node::open(dir.path()).unwrap();
+        assert_eq!(kept(&node), (USUAL, Light::Windows));
+        node.set_setting("design", "simple").unwrap();
+        node.set_setting(LIGHT, "day").unwrap();
+        assert_eq!(kept(&node), (Design::Simple, Light::Day));
+        node.set_setting("design", "skies").unwrap();
+        assert_eq!(kept(&node).0, Design::Skies);
+        // Such as one that a later version has.
+        node.set_setting("design", "cubes").unwrap();
+        assert_eq!(kept(&node).0, USUAL);
+    }
+}

@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
+use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::format::moment;
 use crate::profile::small_heading;
@@ -149,6 +150,8 @@ impl NewChannel {
             Ok((place, channel)) => {
                 window.close_dialog(cx);
                 self.app.update(cx, |app, cx| match channel {
+                    // Among the settings one stays there.
+                    _ if app.pages.is_some() => app.refresh(window, cx),
                     Some(channel) => app.open_channel(place, channel, window, cx),
                     None => app.select_server(place, window, cx),
                 });
@@ -218,7 +221,7 @@ impl Render for NewChannel {
                 this.child(
                     part("WHO IT IS FOR", cx)
                         .child(div().flex().flex_wrap().gap_2().child(all).children(chips))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(about)),
+                        .child(div().text_size(letters(12., cx)).text_color(p.muted).child(about)),
                 )
             })
             .children(self.problem.clone().map(|problem| div().text_color(p.danger).child(problem)))
@@ -282,26 +285,28 @@ pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
             );
         },
     )));
-    tools.push(tool("remove-channel", IconName::Trash, "Remove the channel").on_click(cx.listener(
-        move |_, _, window, cx| {
-            dialogs::confirm(
-                "Remove this channel?",
-                "It goes away for everyone, with what was said in it and its threads. This cannot be undone.",
-                "Remove",
-                move |app, window, cx| {
-                    let result = if private {
-                        app.client.arrange(|node| node.close_channel(server))
-                    } else {
-                        app.client.act(server, |node| node.remove_channel(server, channel))
-                    };
-                    app.report(result, window, cx);
-                },
-                window,
-                cx,
-            );
-        },
-    )));
+    tools.push(tool("remove-channel", IconName::Trash, "Remove the channel").on_click(
+        cx.listener(move |_, _, window, cx| confirm_removal(server, (!private).then_some(channel), window, cx)),
+    ));
     tools
+}
+
+/// Asks once more, then removes a channel of a server. Without one, `server` is a private channel itself.
+pub fn confirm_removal(server: ServerId, channel: Option<EventId>, window: &mut Window, cx: &mut Context<Earlybird>) {
+    dialogs::confirm(
+        "Remove this channel?",
+        "It goes away for everyone, with what was said in it and its threads. This cannot be undone.",
+        "Remove",
+        move |app, window, cx| {
+            let result = match channel {
+                Some(channel) => app.client.act(server, |node| node.remove_channel(server, channel)),
+                None => app.client.arrange(|node| node.close_channel(server)),
+            };
+            app.report(result, window, cx);
+        },
+        window,
+        cx,
+    );
 }
 
 /// Starts a thread from a message, or opens the one there is.
@@ -372,7 +377,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                 .flex()
                 .items_center()
                 .gap_3()
-                .rounded(px(6.))
+                .rounded(corner(6., cx))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.hover))
                 .child(Icon::new(IconName::MessagesSquare).size(px(18.)).text_color(p.muted))
@@ -381,7 +386,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(line.name))
-                        .child(div().truncate().text_size(px(12.)).text_color(p.muted).child(line.about)),
+                        .child(div().truncate().text_size(letters(12., cx)).text_color(p.muted).child(line.about)),
                 )
                 .when(line.new > 0, |this| this.child(count_badge(line.new, cx)))
                 .on_click(move |_, window, cx| {

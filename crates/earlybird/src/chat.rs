@@ -14,15 +14,19 @@ use crate::about;
 use crate::app::Earlybird;
 use crate::channels;
 use crate::codes;
+use crate::design::{Design, corner, is_skies, letters, style};
 use crate::dialogs;
 use crate::emoji;
+use crate::events;
 use crate::files;
 use crate::format::{day_label, hex, moment, time};
 use crate::gallery::Clock;
 use crate::model::{self, MessageRow, Row};
+use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
-use crate::sidebar::{HEADER, find, tool};
+use crate::sidebar::{find, tool};
+use crate::skies::{sky::ours, view_here};
 use crate::talks;
 use crate::theme::palette;
 
@@ -32,17 +36,25 @@ const QUICK_REACTIONS: [&str; 5] = ["👍", "❤️", "😂", "🎉", "👀"];
 const INDENT: f32 = 72.;
 const PHOTO: f32 = 40.;
 
+/// The same in Skies, and how wide what is said there gets, and all of the conversation.
+const AWAY: f32 = 78.;
+const EDGE: f32 = 22.;
+const BUBBLE: f32 = 480.;
+const PAGE: f32 = 980.;
+
 /// The bar across the top of the middle column.
 pub fn header(title: impl IntoElement, tools: Option<AnyElement>, cx: &App) -> Div {
-    div()
-        .h(px(HEADER))
+    let style = style(cx);
+    let bar = if style.design == Design::Skies {
+        div().pl(px(26.)).pr(px(14.))
+    } else {
+        div().px_4().border_b_1().border_color(palette(cx).shade)
+    };
+    bar.h(px(style.header))
         .flex_none()
-        .px_4()
         .flex()
         .items_center()
         .gap_4()
-        .border_b_1()
-        .border_color(palette(cx).shade)
         .child(div().flex_1().min_w_0().child(title))
         .children(tools)
 }
@@ -64,40 +76,78 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         let icon = channel.filter(|_| !talk).map_or(IconName::Lock, channels::icon_of);
         (if talk { talks::title(&node, &server) } else { name }, talk, icon)
     };
+    let style = style(cx);
+    let skies = style.design == Design::Skies;
+    // There, a channel is told by its place in the list. Only what is locked or a thread says so.
+    let icon = (!skies || !matches!(icon, IconName::Hash)).then_some(icon);
     let title = div()
         .flex()
         .items_center()
         .gap_2()
-        .child(Icon::new(icon).size(px(if talk { 18. } else { 22. })).text_color(p.muted))
+        .children(icon.map(|icon| Icon::new(icon).size(px(if talk { 18. } else { 22. })).text_color(p.muted)))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(style.title))
+                .font_weight(if skies { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
                 .text_color(p.bright)
                 .child(name),
         );
+    let next = (skies && !talk).then(|| events::next(&app.client.node(), &server)).flatten();
+    let next = next.map(|next| {
+        div()
+            .id("next-event")
+            .aria_label(format!("Next event: {next}"))
+            .test_support()
+            .max_w(px(300.))
+            .h(px(44.))
+            .px_4()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(style.corner))
+            .bg(p.surface)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.elevated))
+            .child(Icon::new(IconName::Calendar).size(px(18.)).text_color(p.bright))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.bright)
+                    .child(next),
+            )
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.open_page(pages::Place::Server(server, pages::Page::Events), window, cx);
+            }))
+    });
     let members = if app.show_members { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
     let tools = div()
         .flex_none()
         .flex()
         .items_center()
         .gap_2()
+        .children(next)
         .children(channels::tools(app, server, cx))
         .children(talks::tools(app, server, cx))
-        .child(
-            tool("toggle-members", IconName::Users, members)
-                .text_color(if app.show_members { p.bright } else { p.muted })
-                .on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))),
-        )
+        // In Skies it is in the bar above, unless there is none.
+        .when(!skies || app.main.is_some(), |this| {
+            this.child(
+                tool("toggle-members", IconName::Users, members)
+                    .text_color(if app.show_members { p.bright } else { p.muted })
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))),
+            )
+        })
         // In a window of its own there is nowhere else to go.
         .when(app.main.is_none(), |this| {
             this.child(
                 tool("pop-out", IconName::PictureInPicture2, "Open in its own window (Ctrl+Shift+O)")
                     .on_click(cx.listener(|app, _, window, cx| app.pop_out(window, cx))),
             )
-            .child(div().w(px(150.)).child(find("Jump to…", cx)))
+            .when(!skies, |this| this.child(div().w(px(150.)).child(find("Jump to…", cx))))
         });
     let drop_here = div()
         .absolute()
@@ -115,7 +165,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 .flex()
                 .items_center()
                 .gap_3()
-                .rounded(px(12.))
+                .rounded(corner(12., cx))
                 .border_2()
                 .border_color(p.accent)
                 .bg(p.surface)
@@ -133,7 +183,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .min_w_0()
         .flex()
         .flex_col()
-        .bg(p.bg)
+        .bg(style.sheet)
         .child(header(title, Some(tools.into_any_element()), cx))
         .child(div().flex_1().min_h_0().child(app.parts.messages()))
         .child(writing(app, server, cx))
@@ -168,7 +218,7 @@ fn writing(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> An
         .flex()
         .items_center()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(px(style(cx).box_corner()))
         .bg(p.surface)
         .text_color(p.muted)
         .child(Icon::new(IconName::CalendarClock).size(px(18.)))
@@ -186,7 +236,7 @@ pub fn messages(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
                 .icon(Icon::new(IconName::ArrowDown))
                 .label("Jump to the newest")
                 .small()
-                .rounded(px(12.))
+                .rounded(corner(12., cx))
                 .on_click(cx.listener(|app, _, window, cx| {
                     app.list.scroll_to_end();
                     app.focus_composer(window, cx);
@@ -212,7 +262,7 @@ fn waiting(server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
         .items_center()
         .justify_center()
         .gap_3()
-        .bg(p.bg)
+        .bg(style(cx).sheet)
         .child(Icon::new(IconName::Hourglass).size_8().text_color(p.muted))
         .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(p.bright).child("Waiting to join"))
         .child(
@@ -264,11 +314,25 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 (_, Some(_)) => IconName::MessagesSquare,
                 _ => IconName::Hash,
             };
+            let skies = is_skies(cx);
             let (title, about) = match (talk, thread) {
                 (Some((title, about)), _) => (title, about.to_owned()),
                 (_, Some(from)) => (channel.to_string(), from),
+                _ if skies => (channel.to_string(), "Nothing has been said before this.".to_owned()),
                 _ => (format!("Welcome to #{channel}"), format!("This is the start of the #{channel} channel.")),
             };
+            if skies {
+                let words = div()
+                    .w_full()
+                    .max_w(px(PAGE))
+                    .mx_auto()
+                    .px(px(EDGE + 4.))
+                    .pt_8()
+                    .pb_4()
+                    .child(crate::design::heading(28., cx).child(title))
+                    .child(div().mt_1().max_w(px(560.)).text_color(p.secondary).child(about));
+                return words.into_any_element();
+            }
             let badge = div()
                 .size(px(68.))
                 .rounded_full()
@@ -295,6 +359,24 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .child(div().text_color(p.secondary).child(about))
                 .into_any_element()
         }
+        Some(Row::Day(day)) if is_skies(cx) => div()
+            .w_full()
+            .pt_5()
+            .pb_1()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .px_4()
+                    .py(px(5.))
+                    .rounded_full()
+                    .bg(p.surface)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.secondary)
+                    .child(day_label(*day)),
+            )
+            .into_any_element(),
         Some(Row::Day(day)) => {
             let line = || div().flex_1().h(px(1.)).bg(p.strong_border);
             div()
@@ -307,7 +389,7 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .child(line())
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(letters(12., cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .child(day_label(*day)),
@@ -316,10 +398,17 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .into_any_element()
         }
         Some(Row::Message(message)) => {
-            let gap = if message.grouped { 0. } else { 16. };
+            let skies = is_skies(cx);
+            let gap = match (skies, message.grouped) {
+                (true, true) => 1.,
+                (true, false) => 9.,
+                (false, true) => 0.,
+                (false, false) => 16.,
+            };
             // The last one keeps clear of the box to write in, for its buttons too.
             let room = if index + 1 == app.rows.len() { 16. } else { 0. };
-            div().w_full().pt(px(gap)).pb(px(room)).child(self::message(app, message, cx)).into_any_element()
+            let message = if skies { bubble(app, message, cx) } else { self::message(app, message, cx) };
+            div().w_full().pt(px(gap)).pb(px(room)).child(message).into_any_element()
         }
     }
 }
@@ -356,7 +445,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
                 .border_l_2()
                 .border_t_2()
                 .border_color(p.strong_border)
-                .rounded_tl(px(6.))
+                .rounded_tl(corner(6., cx))
         });
         block = block.children(line).child(
             div()
@@ -379,7 +468,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             .w(px(INDENT))
             .flex()
             .justify_center()
-            .text_size(px(11.))
+            .text_size(letters(11., cx))
             .line_height(px(22.))
             .text_color(p.muted)
             .child(time(m.ts));
@@ -418,9 +507,137 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
                 .line_height(px(22.))
                 .child(name)
                 .children(badge(m.rank, cx))
-                .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(moment(m.ts))),
+                .child(div().flex_none().text_size(letters(12., cx)).text_color(p.muted).child(moment(m.ts))),
         );
     }
+    let Said { words, cards, has_files, after } = said(app, m, cx);
+    let threads = app.threads_here();
+    block
+        .children(words)
+        .children(cards)
+        .children(after)
+        .when(pointed, |this| this.child(tools(m, !has_files, threads, cx).top(px(-18.)).right_4()))
+        .into_any_element()
+}
+
+/// A message in Skies: what others say on the left, with their photo, and what we say on the right.
+fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyElement {
+    let p = palette(cx);
+    let id = m.id;
+    let at = Pointed::Message(id);
+    let pointed = app.pointed == Some(at) || app.pointed == Some(Pointed::Tools(id));
+    let mine = m.mine;
+    let answers = m.replies.iter().map(|(who, said)| {
+        div()
+            .max_w(px(BUBBLE))
+            .h(px(24.))
+            .px_1()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .text_color(p.secondary)
+            .child(Icon::new(IconName::Reply).size(px(14.)).text_color(p.muted))
+            .children(who.as_ref().map(|who| face(app, who, 18., false, cx)))
+            .children(who.as_ref().map(|who| {
+                div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(who.name.clone())
+            }))
+            .child(div().min_w_0().truncate().child(said.clone()))
+    });
+    let answers: Vec<_> = answers.collect();
+    let Said { words, cards, has_files, after } = said(app, m, cx);
+    // A sticker, or emoji alone, need nothing around them.
+    let bare = pieces(&m.text).iter().all(|piece| match piece {
+        Piece::Text(text) => text.trim().is_empty(),
+        Piece::Custom(_) | Piece::Shared(_) => true,
+    });
+    let around = (!words.is_empty()).then(|| {
+        let around = div().max_w(px(BUBBLE)).children(words);
+        if bare {
+            return around;
+        }
+        let around = around.px(px(17.)).py(px(11.)).rounded(px(20.));
+        if mine {
+            around.rounded_br(px(6.)).bg(ours(view_here(app))).text_color(white())
+        } else {
+            around.rounded_tl(px(6.)).bg(p.surface).text_color(p.text)
+        }
+    });
+    let said_at = |words: String| div().flex_none().text_size(px(14.)).text_color(p.muted).child(words);
+    // When it was said is only told apart from the name where there is none.
+    let nameless = mine || m.grouped;
+    let around = around.map(|around| {
+        let when = (nameless && pointed).then(|| said_at(if m.grouped { time(m.ts) } else { moment(m.ts) }));
+        let line = div().max_w_full().flex().items_center().gap(px(10.));
+        if mine { line.children(when).child(around) } else { line.child(around).children(when) }
+    });
+    let key = m.author.key;
+    let open = move |app: &mut Earlybird, _: &ClickEvent, window: &mut Window, cx: &mut Context<Earlybird>| {
+        profile::show(app, key, app.server, window, cx);
+    };
+    let name = (!nameless).then(|| {
+        let name = div()
+            .id("author")
+            .min_w_0()
+            .truncate()
+            .text_size(px(15.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(p.bright)
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(cx.listener(open))
+            .child(tinted(&m.author.name, m.author.tint, cx));
+        let line = div().px(px(2.)).flex().items_center().gap(px(8.)).line_height(px(20.));
+        line.child(name).children(badge(m.rank, cx)).child(said_at(moment(m.ts)))
+    });
+    let photo = (!nameless).then(|| {
+        div()
+            .id("photo")
+            .aria_label(format!("Profile of {}", m.author.name))
+            .absolute()
+            .left(px(EDGE))
+            .top(px(2. + 28. * m.replies.len() as f32))
+            .cursor_pointer()
+            .test_support()
+            .on_click(cx.listener(open))
+            .child(face(app, &m.author, 44., pointed, cx))
+    });
+    let column = div().flex().flex_col().gap(px(4.));
+    let column = if mine { column.items_end() } else { column.items_start() };
+    let column = column.children(answers).children(name).children(around).children(cards).children(after);
+    let threads = app.threads_here();
+    // Clear of the words, but over the name, which is on the other side.
+    let up = if nameless { -28. } else { -16. };
+    div()
+        .id(SharedString::from(hex(&id)))
+        .aria_label(format!("{}: {}", m.author.name, model::in_words(&m.text)))
+        .test_support()
+        .relative()
+        .w_full()
+        .max_w(px(PAGE))
+        .mx_auto()
+        .pl(px(if mine { EDGE } else { AWAY }))
+        .pr(px(EDGE))
+        .py(px(2.))
+        .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
+        .children(photo)
+        .child(column)
+        .when(pointed, |this| this.child(tools(m, !has_files, threads, cx).top(px(up)).right(px(EDGE))))
+        .into_any_element()
+}
+
+/// What is in a message, for either design to lay out.
+struct Said {
+    words: Vec<AnyElement>,
+    cards: Vec<AnyElement>,
+    /// Whether some of them are for files. There is nothing to edit in those.
+    has_files: bool,
+    /// That it was changed, what people think of it, and the thread it started.
+    after: Vec<AnyElement>,
+}
+
+fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
+    let p = palette(cx);
     let cards = files::cards(app, &m.text, m.author.key, cx);
     // Most cards come without a word.
     let wordless = !cards.is_empty()
@@ -429,69 +646,76 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             Piece::Custom(_) => false,
             Piece::Shared(_) => true,
         });
-    let has_card = !cards.is_empty();
+    let has_files = !cards.is_empty();
+    let style = style(cx);
+    let mut words = Vec::new();
     for (code, text) in model::parts(&m.text).into_iter().filter(|_| !wordless) {
-        block = block.child(if code {
+        words.push(if code {
             div()
                 .my_1()
                 .px_3()
                 .py_2()
-                .rounded(px(4.))
+                .rounded(px(style.code))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
                 .font_family("Consolas")
                 .text_size(px(13.))
                 .child(SharedString::from(text.to_owned()))
+                .into_any_element()
         } else {
-            emoji::text(app, text, cx)
+            emoji::text(app, text, cx).into_any_element()
         });
     }
-    block = block.children(cards).children(codes::cards(&m.text, m.mine, cx));
+    let cards = cards.into_iter().chain(codes::cards(&m.text, m.mine, cx)).collect();
+    let mut after = Vec::new();
     if m.edited {
-        block = block.child(div().text_size(px(11.)).text_color(p.muted).child("(edited)"));
+        let size = if style.design == Design::Skies { style.small } else { 11. };
+        after.push(div().text_size(px(size)).text_color(p.muted).child("(edited)").into_any_element());
     }
     if !m.reactions.is_empty() {
-        block = block.child(reactions(app, m, cx));
+        after.push(reactions(app, m, cx).into_any_element());
     }
     if let Some((thread, name, count)) = &m.thread {
         let (thread, count) = (*thread, if *count == 1 { "1 message".to_owned() } else { format!("{count} messages") });
-        block = block.child(
-            div().flex().child(
-                div()
-                    .id("thread")
-                    .aria_label(format!("Thread {name}, {count}"))
-                    .test_support()
-                    .my_1()
-                    .max_w(px(420.))
-                    .h(px(30.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(px(8.))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(p.strong_border))
-                    .child(Icon::new(IconName::MessagesSquare).size(px(15.)).text_color(p.link))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.bright)
-                            .child(name.clone()),
-                    )
-                    .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(count))
-                    .on_click(cx.listener(move |app, _, window, cx| app.select_channel(thread, window, cx))),
-            ),
+        after.push(
+            div()
+                .flex()
+                .child(
+                    div()
+                        .id("thread")
+                        .aria_label(format!("Thread {name}, {count}"))
+                        .test_support()
+                        .my_1()
+                        .max_w(px(420.))
+                        .h(px(30.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(style.box_corner()))
+                        .bg(p.surface)
+                        .border_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(p.strong_border))
+                        .child(Icon::new(IconName::MessagesSquare).size(px(15.)).text_color(p.link))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.bright)
+                                .child(name.clone()),
+                        )
+                        .child(div().flex_none().text_size(letters(12., cx)).text_color(p.muted).child(count))
+                        .on_click(cx.listener(move |app, _, window, cx| app.select_channel(thread, window, cx))),
+                )
+                .into_any_element(),
         );
     }
-    let threads = app.threads_here();
-    block.when(pointed, |this| this.child(tools(m, !has_card, threads, cx))).into_any_element()
+    Said { words, cards, has_files, after }
 }
 
 fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Div {
@@ -513,7 +737,7 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
             .flex()
             .items_center()
             .gap(px(5.))
-            .rounded(px(8.))
+            .rounded(px(style(cx).box_corner()))
             .border_1()
             .border_color(if *mine { p.accent } else { transparent_black() })
             .bg(if *mine { p.accent.opacity(0.2) } else { p.surface })
@@ -534,19 +758,17 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
 }
 
 /// What can be done with a message, over its top edge while it is pointed at.
-fn tools(m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+fn tools(m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> Stateful<Div> {
     let p = palette(cx);
     let id = m.id;
     let at = Pointed::Tools(id);
     let mut tools = div()
         .id("tools")
         .absolute()
-        .top(px(-18.))
-        .right_4()
         .flex()
         .items_center()
         .p(px(3.))
-        .rounded(px(8.))
+        .rounded(px(style(cx).box_corner()))
         .border_1()
         .border_color(p.strong_border)
         .bg(p.bg)
@@ -626,7 +848,10 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
         let what = if app.replying.len() > 1 { "Replying to several messages, by" } else { "Replying to" };
         (!whom.is_empty()).then(|| (what, Some(whom.join(", "))))
     };
-    let hint = || div().text_size(px(11.)).text_color(p.muted);
+    let style = style(cx);
+    let skies = style.design == Design::Skies;
+    let corner = if skies { 20. } else { 8. };
+    let hint = || div().text_size(px(if skies { style.small } else { 11. })).text_color(p.muted);
     let above = about.map(|(what, whom)| {
         div()
             .h(px(36.))
@@ -635,7 +860,7 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
             .flex()
             .items_center()
             .gap_1()
-            .rounded_t(px(8.))
+            .rounded_t(px(corner))
             .bg(p.surface)
             .text_size(px(13.))
             .text_color(p.secondary)
@@ -659,46 +884,53 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
         let talk = app.server.filter(|id| node.talk(id).is_some());
         (talk.and_then(|id| talks::progress(&node, &id)), talk.is_some())
     };
-    let tips = progress.unwrap_or_else(|| "Shift+Enter: new line · ↑: edit your last".into());
+    // Skies only says what somebody would want to know now.
+    let tips = progress.or_else(|| (!skies).then(|| "Shift+Enter: new line · ↑: edit your last".into()));
     let locked = if talk { "End-to-end encrypted" } else { "Signed · encrypted in transit" };
+    let locked = (talk || !skies).then_some(locked);
     let joined = above.is_some();
     let send = tool("send", IconName::SendHorizontal, "Send")
         .text_color(if app.writing { p.bright } else { p.muted })
         .on_click(cx.listener(|app, _, window, cx| app.submit(window, cx)));
 
-    div()
+    let below = tips.is_some() || locked.is_some();
+    let place = if skies {
+        div().w_full().max_w(px(PAGE + 16.)).mx_auto().px(px(14.)).pb(px(if below { 8. } else { 14. }))
+    } else {
+        div().px_4().pb(px(6.))
+    };
+    place
         .flex_none()
-        .px_4()
-        .pb(px(6.))
         .flex()
         .flex_col()
         .children(above)
         .child(
             div()
-                .min_h(px(44.))
-                .pl_1()
-                .pr(px(6.))
-                .py(px(6.))
+                .min_h(px(if skies { 56. } else { 44. }))
+                .map(|this| if skies { this.p(px(8.)) } else { this.pl_1().pr(px(6.)).py(px(6.)) })
                 .flex()
                 .items_end()
                 .gap_1()
-                .rounded_b(px(8.))
-                .when(!joined, |this| this.rounded_t(px(8.)))
+                .rounded_b(px(corner))
+                .when(!joined, |this| this.rounded_t(px(corner)))
                 .bg(p.field)
                 .capture_action(cx.listener(Earlybird::on_up))
                 .capture_action(cx.listener(Earlybird::on_escape))
                 .child(files::button(cx))
-                .child(Textarea::new(&app.composer).appearance(false).text_size(px(15.)).flex_1())
+                .child(Textarea::new(&app.composer).appearance(false).text_size(px(style.said)).flex_1())
                 .children(emoji::buttons(cx))
                 .child(send),
         )
-        .child(
-            div()
-                .pt_1()
-                .flex()
-                .justify_between()
-                .gap_3()
-                .child(hint().min_w_0().truncate().child(tips))
-                .child(hint().flex_none().child(locked)),
-        )
+        .when(below, |this| {
+            this.child(
+                div()
+                    .pt_1()
+                    .when(skies, |this| this.px(px(18.)))
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(hint().min_w_0().truncate().children(tips))
+                    .children(locked.map(|locked| hint().flex_none().child(locked))),
+            )
+        })
 }

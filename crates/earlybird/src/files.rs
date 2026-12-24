@@ -20,6 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::corner;
 use crate::dialogs;
 use crate::format::hex;
 use crate::model::Who;
@@ -207,7 +208,7 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
         .flex()
         .flex_col()
         .gap_2()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .border_1()
         .border_color(p.border)
         .bg(p.surface)
@@ -591,7 +592,7 @@ impl Render for Offer {
                     .items_center()
                     .gap_3()
                     .p_3()
-                    .rounded(px(8.))
+                    .rounded(corner(8., cx))
                     .bg(p.surface)
                     .child(Icon::new(icon).flex_none().size(px(30.)).text_color(p.accent))
                     .child(
@@ -627,7 +628,7 @@ impl Render for Offer {
                                 .max_h(px(96.))
                                 .px_2()
                                 .py_1()
-                                .rounded(px(6.))
+                                .rounded(corner(6., cx))
                                 .bg(p.rail)
                                 .text_size(px(13.))
                                 .text_color(p.muted)

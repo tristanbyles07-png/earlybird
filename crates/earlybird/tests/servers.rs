@@ -9,12 +9,34 @@ use desk::{Desk, pause, until};
 
 const SIZE: (u32, u32) = (1280, 860);
 
-/// Picks something from the server's menu.
+/// Picks something from the server's menu, or from its settings if it is only there.
 fn menu(desk: &Desk, item: &str) {
     desk.click("Server menu");
-    until("the menu is open", || desk.shows(item));
+    until("the menu is open", || desk.shows("Server settings"));
+    pause(200);
+    if !desk.shows(item) {
+        desk.click("Server settings");
+        until("the settings are open", || desk.shows(item));
+    }
     desk.click(item);
     pause(300);
+}
+
+/// Has the server written to a file.
+fn save(desk: &Desk) {
+    desk.click("Server menu");
+    until("the menu is open", || desk.shows("Server settings"));
+    pause(200);
+    if desk.shows("Save to a file") {
+        return desk.click("Save to a file");
+    }
+    desk.click("Server settings");
+    until("the settings are open", || desk.shows("Save a copy"));
+    desk.click("Save a copy");
+    until("it can be saved", || desk.part("save-copy").is_some());
+    desk.press("save-copy");
+    pause(300);
+    desk.key("escape");
 }
 
 /// Writes in the open channel.
@@ -62,7 +84,7 @@ fn a_server_is_run_together() {
     pause(200);
     ada.picture("role");
     ada.press("save-role");
-    until("the role is there", || ada.shows("Role Night owls"));
+    until("the role is there", || ada.shows("See as Night owls"));
     ada.picture("roles");
     ada.key("escape");
     pause(200);
@@ -151,24 +173,18 @@ fn a_server_is_run_together() {
 
     // Rules, and someone who looks before joining.
     menu(&ada, "About and rules");
-    ada.press("change-about");
-    pause(400);
     ada.click("Where we play on Fridays");
     ada.write("Films and games after dark.");
     ada.click("Be kind.");
     ada.write("No spoilers.");
     ada.press("save-about");
     pause(400);
-    ada.click("Invite people");
-    until("there is an invite", || ada.part("invite-code").is_some());
-    let code = ada.part("invite-code").unwrap().label;
     ada.key("escape");
+    pause(200);
+    let code = ada.invite();
     let cy = Desk::open("servers", "cy", SIZE, &[]);
     cy.go_by("Cy");
-    cy.click("Create or join");
-    until("Cy can choose", || cy.part("add-join").is_some());
-    cy.press("add-join");
-    pause(300);
+    cy.add("add-join");
     cy.write(&code);
     cy.press("look-first");
     until("Cy sees the server", || cy.shows("Looking at Friends") && cy.shows("No spoilers."));
@@ -204,14 +220,105 @@ fn a_server_is_run_together() {
     ada.press("owner");
     pause(300);
     ada.key("enter");
-    until("Bo has a say in roles", || {
-        bo.click("Server menu");
+    menu(&bo, "Roles");
+    until("Bo has a say in roles", || bo.part("new-role").is_some());
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_server_has_all_its_settings_in_one_place() {
+    let ada = Desk::open("settings", "ada", SIZE, &[]);
+    let bo = Desk::open("settings", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+
+    // Somebody who looks after nothing reads what there is to read.
+    menu(&bo, "People");
+    let open = |desk: &Desk, page: &str| {
+        desk.click(page);
+        until("the page is open", || desk.shows(&format!("Server settings: {page}")));
         pause(200);
-        let there = bo.shows("Roles");
-        bo.key("escape");
-        pause(100);
-        there
-    });
+    };
+    for page in ["Roles", "People", "Emoji, stickers and sounds", "Events", "About and rules", "Save a copy", "Leave"] {
+        open(&bo, page);
+        bo.picture(&format!("reads-{}", page.to_lowercase().replace([' ', ','], "-")));
+    }
+    for page in ["Name and view", "Channels", "Message filter"] {
+        assert!(!bo.shows(page), "{page} is not for Bo");
+    }
+    assert!(bo.part("new-role").is_none() && bo.part("save-about").is_none());
+    bo.key("escape");
+    until("Bo is back", || bo.shows("Channel general"));
+    assert!(!bo.shows("Server settings: Leave"));
+
+    // Another name, and another view.
+    menu(&ada, "Name and view");
+    ada.press("server-name");
+    overwrite(&ada, "Night shift");
+    ada.press("save-name");
+    // A new server starts with any of the views.
+    let view = ["Sea after rain", "Hills at dawn"].into_iter().find(|view| ada.shows(view)).unwrap();
+    ada.click(view);
+    until("the view is chosen", || ada.shows(&format!("{view}, chosen")));
+    pause(400);
+    ada.picture("name-and-view");
+    bo.click("Home");
+    until("Bo has the new name", || bo.shows("Server Night shift"));
+    bo.go_to("Night shift");
+
+    // Two roles, given with one click each.
+    open(&ada, "Roles");
+    for name in ["Night owls", "Early birds"] {
+        ada.press("new-role");
+        pause(300);
+        ada.write(name);
+        ada.picture("new-role");
+        ada.press("save-role");
+        until("the role is there", || ada.shows(&format!("See as {name}")));
+    }
+    ada.click("Give Bo Early birds");
+    until("Bo has it", || ada.shows("Take Early birds from Bo"));
+    ada.click("Move Early birds up");
+    pause(300);
+    ada.picture("roles");
+    open(&ada, "People");
+    ada.click("Give Bo Night owls");
+    until("Bo has both", || ada.shows("Take Night owls from Bo") && ada.shows("Take Early birds from Bo"));
+    ada.picture("people");
+    until("Bo stands under the first", || bo.shows("EARLY BIRDS — 1"));
+
+    // Channels are renamed where they are listed.
+    open(&ada, "Channels");
+    ada.click("Name of general");
+    overwrite(&ada, "The Lobby");
+    ada.key("enter");
+    until("Bo sees it", || bo.shows("Channel the-lobby"));
+    ada.press("more-chat");
+    pause(400);
+    ada.write("owls only");
+    ada.click("For Night owls");
+    ada.press("add-channel");
+    until("it is in the list", || ada.shows("Name of owls-only") && bo.shows("Channel owls-only"));
+    ada.picture("channels");
+
+    open(&ada, "Emoji, stickers and sounds");
+    ada.picture("extras");
+    open(&ada, "Message filter");
+    ada.click("No links");
+    ada.press("save-rules");
+    pause(400);
+    ada.picture("filter");
+    // Its last owner stays, until there is another.
+    open(&ada, "Leave");
+    ada.picture("leave");
+    ada.press("pick-owner");
+    until("people are there to pick from", || ada.shows("Server settings: People"));
+    ada.key("escape");
+    until("Ada is back", || ada.shows("Channel the-lobby") && !ada.shows("Server settings: People"));
+    say(&bo, "see www.example.com");
+    pause(400);
+    assert!(!ada.shows("Bo: see www.example.com"), "links are refused");
 }
 
 #[test]
@@ -246,13 +353,14 @@ fn a_role_is_made_for_someone_and_changed() {
     for desk in [&ada, &bo] {
         until("Bo stands under it", || desk.shows("SHEEP — 1") && desk.shows("ONLINE — 1"));
     }
-    // In its own colour.
+    // In its own colour: the heading, or in Skies a line beside its people.
     let heading = ada.select("label:\"SHEEP — 1\"").pop().unwrap();
     let green = |[r, g, b]: [u8; 3]| g > 150 && g - r.min(g) > 80 && g - b.min(g) > 40;
     pause(500); // The pop-up fades away.
-    until("its heading is green", || {
+    until("it stands out in green", || {
         let shot = ada.picture("under-it");
-        (0..200).filter(|across| green(shot.at(&heading, f64::from(*across) / 200., 0.75))).count() > 5
+        let below = [0.75, 1.5];
+        below.iter().any(|down| (0..200).filter(|x| green(shot.at(&heading, f64::from(*x) / 200., *down))).count() > 1)
     });
     tool(&bo, "Ada: baa", "delete");
     bo.key("enter");
@@ -260,7 +368,7 @@ fn a_role_is_made_for_someone_and_changed() {
 
     // Another name, and everything an admin may do.
     menu(&ada, "Roles");
-    ada.click("Change Sheep");
+    ada.click("Role Sheep");
     pause(400);
     overwrite(&ada, "Shepherds");
     ada.click("All of it");
@@ -285,7 +393,7 @@ fn a_server_is_kept_in_a_file() {
     ada.meet(&bo);
     say(&ada, "remember this");
     until("Bo has it", || bo.shows("Ada: remember this"));
-    menu(&ada, "Save to a file");
+    save(&ada);
     let files = || -> Vec<_> { std::fs::read_dir(folder.path()).unwrap().map(|f| f.unwrap().path()).collect() };
     until("two files are written", || files().len() == 2);
     pause(300);
@@ -297,9 +405,7 @@ fn a_server_is_kept_in_a_file() {
     // Someone who was never on it can only start another like it.
     let cy = Desk::open("servers", "starter", SIZE, &place(&end("earlybird")));
     cy.go_by("Cy");
-    cy.click("Create or join");
-    until("Cy can choose", || cy.part("add-saved").is_some());
-    cy.press("add-saved");
+    cy.add("add-saved");
     until("the file is read", || cy.part("start-like").is_some());
     assert!(cy.part("bring-back").is_none());
     cy.picture("file");
@@ -334,7 +440,7 @@ fn a_server_is_brought_back() {
     ada.meet(&bo);
     say(&ada, "before the crash");
     until("Bo has it", || bo.shows("Ada: before the crash"));
-    menu(&ada, "Save to a file");
+    save(&ada);
     let saved = || {
         let mut files = std::fs::read_dir(folder.path()).unwrap().map(|file| file.unwrap().path());
         files.find(|file| file.extension().is_some_and(|end| end == "earlybird"))
@@ -350,9 +456,7 @@ fn a_server_is_brought_back() {
 
     let ada = Desk::open_with(backup, "back", "ada-again", SIZE, &place(&saved().unwrap()));
     until("Ada is home again", || ada.shows("Create a server"));
-    ada.click("Create or join");
-    until("she can choose", || ada.part("add-saved").is_some());
-    ada.press("add-saved");
+    ada.add("add-saved");
     until("it was hers", || ada.part("bring-back").is_some());
     pause(300);
     ada.picture("hers");
@@ -362,14 +466,8 @@ fn a_server_is_brought_back() {
     until("she is told to wait", || ada.part("catching-up").is_some());
     ada.picture("waiting");
     // Over the internet they would find each other. Here, an invite says where Bo is.
-    bo.click("Invite people");
-    until("there is an invite", || bo.part("invite-code").is_some());
-    let code = bo.part("invite-code").unwrap().label;
-    bo.key("escape");
-    ada.click("Create or join");
-    until("she can choose", || ada.part("add-join").is_some());
-    ada.press("add-join");
-    pause(300);
+    let code = bo.invite();
+    ada.add("add-join");
     ada.write(&code);
     ada.key("enter");
     until("she catches up with Bo", || ada.shows("Ada: after the file was made") && ada.part("catching-up").is_none());
@@ -423,6 +521,7 @@ fn a_server_is_kept_in_order() {
     until("Ada is asked", || ada.shows("Call it off"));
     ada.click("Call it off");
     until("Bo is told", || bo.part("closed").is_some());
+    ada.key("escape");
     assert!(bo.shows("Bo: I bring popcorn"));
     bo.picture("called-off");
 
@@ -444,22 +543,16 @@ fn a_server_is_kept_in_order() {
     until("Ada is answered", || ada.shows("Bo: it is off"));
     pause(300);
     ada.picture("answered");
-    ada.click("Server Friends");
-    bo.click("Server Friends");
+    ada.go_to("Friends");
+    bo.go_to("Friends");
     pause(300);
 
     // Someone looks, and does not join.
-    ada.click("Invite people");
-    until("there is an invite", || ada.part("invite-code").is_some());
-    let code = ada.part("invite-code").unwrap().label;
-    ada.key("escape");
+    let code = ada.invite();
     let cy = Desk::open("order", "cy", SIZE, &[]);
     cy.go_by("Cy");
     let try_code = |button: &str| {
-        cy.click("Create or join");
-        until("Cy can choose", || cy.part("add-join").is_some());
-        cy.press("add-join");
-        pause(300);
+        cy.add("add-join");
         cy.write(&code);
         cy.press(button);
     };

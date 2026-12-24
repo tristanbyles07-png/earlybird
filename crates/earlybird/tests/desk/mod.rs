@@ -205,9 +205,9 @@ impl Desk {
         self.tell(&format!("click {} {}", found.left + found.width * across, found.top + found.height / 2.));
     }
 
-    /// Clicks it if it is still there.
+    /// Clicks it if it is still there, or the first of them if there are several.
     pub fn try_click(&self, label: &str) {
-        let _ = self.ask(&format!("click label:{}", Value::from(label)));
+        let _ = self.ask(&format!("click label:{} nth=0", Value::from(label)));
     }
 
     /// What is in the message box.
@@ -353,24 +353,65 @@ impl Desk {
         until(&format!("{name} is home"), || self.shows("Create a server"));
     }
 
-    /// Makes a server and brings `other` to it.
-    pub fn meet(&self, other: &Desk) {
-        self.click("Create or join");
-        until("they can choose", || self.part("add-create").is_some());
-        self.press("add-create");
+    /// Whether it is the design with the skies that is on, and not the plain one.
+    pub fn in_skies(&self) -> bool {
+        self.shows("Find anything")
+    }
+
+    /// Starts a server (`add-create`), joins one (`add-join`) or brings one back (`add-saved`). In the plain design
+    /// that is behind a button beside the servers, and in Skies it is at home.
+    pub fn add(&self, way: &str) {
+        if self.shows("Create or join") {
+            self.click("Create or join");
+        } else {
+            if self.part("add-create").is_none() {
+                self.click("Home");
+            }
+            // One that was saved is opened from where a server is started.
+            if way == "add-saved" {
+                until("a server can be started", || self.part("add-create").is_some());
+                self.press("add-create");
+            }
+        }
+        until("they can choose", || self.part(way).is_some());
+        self.press(way);
         pause(300);
-        self.write("Friends");
-        self.key("enter");
-        until("there is a server", || self.shows("Voice channel Lounge"));
-        pause(500);
+    }
+
+    /// Goes to a server, from wherever they are.
+    pub fn go_to(&self, server: &str) {
+        let server = format!("Server {server}");
+        if !self.shows(&server) {
+            self.click("Home");
+            until("it is there to go to", || self.shows(&server));
+        }
+        // At its top, clear of whoever is in the middle of it.
+        let there = self.select(&format!("label:{}", Value::from(server))).pop().unwrap();
+        self.tell(&format!("click {} {}", there.left + there.width / 2., there.top + (there.height / 2.).min(24.)));
+    }
+
+    /// Makes an invite to the server that is open, and gives its code.
+    pub fn invite(&self) -> String {
+        if !self.shows("Invite people") {
+            self.click("Server menu");
+            until("there is a menu", || self.shows("Invite people"));
+        }
         self.click("Invite people");
         until("there is an invite", || self.part("invite-code").is_some());
         let code = self.part("invite-code").unwrap().label;
         self.key("escape");
-        other.click("Create or join");
-        until("the other can choose", || other.part("add-join").is_some());
-        other.press("add-join");
-        pause(300);
+        code
+    }
+
+    /// Makes a server and brings `other` to it.
+    pub fn meet(&self, other: &Desk) {
+        self.add("add-create");
+        self.write("Friends");
+        self.key("enter");
+        until("there is a server", || self.shows("Voice channel Lounge"));
+        pause(500);
+        let code = self.invite();
+        other.add("add-join");
         other.write(&code);
         other.key("enter");
         until("the other has joined", || other.shows("Voice channel Lounge"));
@@ -380,6 +421,11 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
+        // What it looked like when a test went wrong.
+        if std::thread::panicking() {
+            let _ =
+                self.ask(&format!("screenshot {}", self.pictures.join(format!("{}-failed.png", self.name)).display()));
+        }
         let _ = self.ask("quit");
         let mut process = self.process.borrow_mut();
         let deadline = Instant::now() + Duration::from_secs(8);

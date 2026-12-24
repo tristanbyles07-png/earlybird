@@ -5,8 +5,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
+use crate::skies::{self, Skies};
 use crate::{chat, home, members, sidebar};
 
 type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
@@ -42,6 +44,9 @@ pub struct Parts {
     left: Entity<Part>,
     messages: Entity<Part>,
     members: Entity<Part>,
+    /// The bar with the call we are in. Skies only.
+    call: Entity<Part>,
+    pub skies: Skies,
 }
 
 impl Parts {
@@ -50,9 +55,11 @@ impl Parts {
             rail: Part::new(app, |app, cx| sidebar::rail(app, cx).into_any_element(), cx),
             left: Part::new(
                 app,
-                |app, cx| match app.beside() {
-                    Some(server) => sidebar::channels(app, server, cx),
-                    None => home::people(app, cx),
+                |app, cx| match (app.design, app.beside()) {
+                    (Design::Skies, _) => skies::side::left(app, cx),
+                    (Design::Simple, _) if app.pages.is_some() => sidebar::pages(app, cx),
+                    (Design::Simple, Some(server)) => sidebar::channels(app, server, cx),
+                    (Design::Simple, None) => home::people(app, cx),
                 },
                 cx,
             ),
@@ -60,11 +67,16 @@ impl Parts {
             members: Part::new(
                 app,
                 |app, cx| match app.server {
+                    Some(server) if app.design == Design::Skies || is_skies(cx) => {
+                        skies::people::panel(app, server, cx)
+                    }
                     Some(server) => members::panel(app, server, cx).into_any_element(),
                     None => div().into_any_element(),
                 },
                 cx,
             ),
+            call: Part::new(app, skies::call::bar, cx),
+            skies: Skies::default(),
         }
     }
 
@@ -78,12 +90,17 @@ impl Parts {
         Self::column(&self.rail, sidebar::RAIL)
     }
 
-    pub fn left(&self) -> AnyElement {
-        Self::column(&self.left, sidebar::COLUMN)
+    pub fn left(&self, width: f32) -> AnyElement {
+        Self::column(&self.left, width)
     }
 
-    pub fn members(&self) -> AnyElement {
-        Self::column(&self.members, sidebar::COLUMN)
+    pub fn members(&self, width: f32) -> AnyElement {
+        Self::column(&self.members, width)
+    }
+
+    /// Fills what it is in.
+    pub fn call(&self) -> AnyElement {
+        self.call.clone().cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
     /// Fills what it is in.

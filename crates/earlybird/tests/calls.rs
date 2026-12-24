@@ -134,10 +134,7 @@ fn a_guest_comes_into_the_call_and_is_put_out() {
     ada.picture("invite-a-guest");
     ada.key("escape");
 
-    cy.click("Create or join");
-    until("Cy can choose", || cy.part("add-join").is_some());
-    cy.press("add-join");
-    pause(300);
+    cy.add("add-join");
     cy.write(&code);
     cy.key("enter");
     until("Cy is let in", || cy.shows("Voice connected: Lounge · Friends, as a guest"));

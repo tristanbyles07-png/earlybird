@@ -4,7 +4,7 @@
 
 mod desk;
 
-use desk::{Desk, alike, pause, until};
+use desk::{Desk, Found, Shot, alike, pause, until};
 use tempfile::TempDir;
 
 const SIZE: (u32, u32) = (1200, 780);
@@ -14,6 +14,17 @@ fn open_settings(desk: &Desk, page: &str) {
     until("the settings open", || desk.shows(page));
     desk.click(page);
     until("the page opens", || desk.shows(&format!("Settings: {page}")));
+}
+
+/// Turns to the plain design, the only one with themes.
+fn plainly(desk: &Desk) {
+    if desk.in_skies() {
+        open_settings(desk, "Look");
+        desk.click("Simple");
+        until("it looks simple", || desk.shows("Simple, in use"));
+        desk.key("escape");
+        pause(300);
+    }
 }
 
 #[test]
@@ -29,6 +40,7 @@ fn a_theme_is_made_and_sent_to_a_friend() {
         // Beside the pictures in the middle of the home page.
         desk.picture(name).at(&whole, 0.95, 0.9)
     };
+    plainly(&ada);
     assert!(alike(page(&ada, "dark"), [0x31, 0x33, 0x38]));
 
     open_settings(&ada, "Look");
@@ -88,6 +100,7 @@ fn a_theme_is_made_and_sent_to_a_friend() {
     let from_file = ("EARLYBIRD_TEST_PICTURE", file.display().to_string());
     let bo = Desk::open("looks", "bo", SIZE, &[from_file]);
     bo.go_by("Bo");
+    plainly(&bo);
     open_settings(&bo, "Look");
     bo.click("Open a theme file");
     until("Bo has it", || bo.shows("Change Deep sea"));
@@ -186,7 +199,8 @@ fn a_profile_becomes_a_picture() {
     let file = folder.path().join("Ada on Earlybird.png");
     let ada = Desk::open("card", "ada", SIZE, &[("EARLYBIRD_TEST_SHARE", folder.path().display().to_string())]);
     ada.go_by("Ada");
-    open_settings(&ada, "Profile");
+    open_settings(&ada, "You");
+    until("her code is there", || ada.part("friend-code").is_some());
     ada.picture("settings");
     ada.click("Save as a picture");
     until("there is a file", || file.exists());
@@ -195,4 +209,56 @@ fn a_profile_becomes_a_picture() {
     assert_eq!(card.dimensions(), (680, 600));
     assert_eq!(card.get_pixel(0, 0).0[3], 0, "the corners are round");
     std::fs::copy(&file, ada.pictures.join("card.png")).unwrap();
+}
+
+/// Which view, by what is in the middle of its sky and on the ground below it.
+fn is_dusk(shot: &Shot, place: &Found) -> bool {
+    let [red, _, blue] = shot.at(place, 0.3, 0.4);
+    red > 120 && red > blue + 20
+}
+
+#[test]
+#[ignore = "opens two copies of the app on the desktop"]
+fn a_name_a_status_and_a_view_are_changed_on_one_page() {
+    let ada = Desk::open("you", "ada", SIZE, &[("EARLYBIRD_TEST_GAME", "Chess".to_owned())]);
+    let bo = Desk::open("you", "bo", SIZE, &[]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.key("escape");
+
+    ada.click("Your profile");
+    until("her profile opens", || ada.part("set-status").is_some());
+    pause(300);
+    ada.press("set-status");
+    until("the page opens", || ada.shows("Settings: You"));
+    pause(300);
+    // What is typed goes where it was asked for.
+    ada.write("Down by the sea");
+    ada.press("show-game");
+    ada.click("Rooftops at dusk");
+    until("it is chosen", || ada.shows("Rooftops at dusk, chosen"));
+    pause(300);
+    let card = ada.part("banner-here").unwrap();
+    assert!(is_dusk(&ada.picture("changed"), &card), "the card does not show it");
+    ada.press("save-profile");
+    until("it is saved", || ada.part("save-profile").is_some_and(|save| save.label == "Saved"));
+    until("the picture looks the same", || is_dusk(&ada.picture("saved"), &card));
+    assert!(ada.shows("Rooftops at dusk, chosen"));
+    ada.key("escape");
+    pause(300);
+    ada.write("look at me");
+    ada.key("enter");
+
+    // Not from the list of members: there is a note over it for a while.
+    until("Bo has it", || bo.shows("Ada: look at me"));
+    bo.click("Profile of Ada");
+    until("Bo sees her profile", || bo.part("profile").is_some());
+    until("with what she wrote", || bo.shows("Down by the sea"));
+    until("and what she plays", || bo.shows("Playing Chess"));
+    until("with the view behind her photo", || {
+        // It moves a little while it opens.
+        let top = Found { height: 120., ..bo.part("profile").unwrap() };
+        is_dusk(&bo.picture("ada"), &top)
+    });
 }

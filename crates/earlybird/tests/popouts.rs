@@ -101,7 +101,7 @@ fn a_conversation_has_its_own_window() {
     ada.picture("main-window");
 
     // Without its channel, the window has nothing to show.
-    ada.click("Server Friends");
+    ada.go_to("Friends");
     pause(300);
     ada.click("Add a channel");
     pause(400);

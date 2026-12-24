@@ -9,6 +9,7 @@ mod channels;
 mod chat;
 mod chimes;
 mod codes;
+mod design;
 mod dialogs;
 mod emoji;
 mod events;
@@ -24,14 +25,18 @@ mod looks;
 mod members;
 mod memory;
 mod model;
+mod pages;
 mod part;
 mod pictures;
 mod popout;
 mod profile;
 mod roles;
 mod screen;
+mod server;
 mod settings;
 mod sidebar;
+mod simple;
+mod skies;
 mod sounds;
 mod stage;
 mod status;
@@ -40,6 +45,7 @@ mod theme;
 mod update;
 mod voice;
 mod volume;
+mod you;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -111,7 +117,8 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        theme::apply(&theme::ready_made()[0], cx);
+        // Until the window knows what was chosen.
+        design::apply(design::Design::Simple, true, &theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),

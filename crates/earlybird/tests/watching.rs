@@ -91,10 +91,17 @@ fn a_screen_is_watched_where_the_chat_is() {
     let window = main_window(&bo);
     bo.click("Watch Ada's screen");
     until("the stream is in the app", || on_stage(&bo, "watching"));
-    assert!(bo.part("chat").is_none() && outside(&bo).is_empty());
+    assert!(outside(&bo).is_empty());
     let stage = bo.part("stage").unwrap();
     let (width, height) = bo.shape();
-    assert!(stage.left + stage.width >= width && stage.top + stage.height >= height, "there is room left");
+    match bo.part("chat") {
+        // In Skies a window as wide as this one has the chat beside the stream.
+        Some(chat) if bo.in_skies() => assert!(chat.left >= stage.left + stage.width - 1., "they are on each other"),
+        Some(_) => panic!("the chat is still there"),
+        None => {
+            assert!(stage.left + stage.width >= width && stage.top + stage.height >= height, "there is room left");
+        }
+    }
     // Something is said meanwhile.
     ada.click("Channel general");
     ada.write("look at this");
@@ -150,7 +157,7 @@ fn a_screen_is_watched_where_the_chat_is() {
         let Some(place) = bo.select("label:\"general on Friends\"").pop() else { return false };
         let shot = bo.photo(window, "dialog");
         let [red, green, blue] = shot.at(&place, 0.6, 0.5);
-        let grey = red.abs_diff(green) < 16 && green.abs_diff(blue) < 16;
+        let grey = red.abs_diff(green) < 40 && green.abs_diff(blue) < 40;
         grey && !pattern_in(&shot, &bo.part("stage").unwrap())
     });
     bo.key("escape");

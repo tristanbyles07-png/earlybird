@@ -15,12 +15,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, is_skies};
 use crate::dialogs::{big_code, confirm, focus_later};
 use crate::model::Who;
 use crate::profile::{self, Pointed, face, light, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
-use crate::{chat, home};
+use crate::{chat, home, skies};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -42,6 +43,8 @@ enum Said {
 }
 
 pub struct Page {
+    /// Whether it is this page that is open, of our own places. In the plain design nothing else can be.
+    pub open: bool,
     pub tab: Tab,
     /// The code someone gave us.
     code: Entity<InputState>,
@@ -65,6 +68,7 @@ impl Page {
             })
         });
         Self {
+            open: false,
             tab: Tab::default(),
             code,
             words,
@@ -74,6 +78,11 @@ impl Page {
             making: Task::ready(()),
             _typing: typing,
         }
+    }
+
+    /// Where one writes someone's code, and a few words to them.
+    pub fn boxes(&self) -> [&Entity<InputState>; 2] {
+        [&self.code, &self.words]
     }
 }
 
@@ -92,13 +101,14 @@ impl Earlybird {
             return;
         }
         self.go_home(window, cx);
-        self.friends.tab = tab;
+        (self.friends.open, self.friends.tab) = (true, tab);
         if tab == Tab::Add {
             self.friends.asked = Said::Nothing;
             focus_later(&self.friends.code, window, cx);
-            if !matches!(self.friends.mine, Said::Good(_) | Said::Waiting) {
-                self.show_my_code(false, cx);
-            }
+        }
+        // In Skies everything is on one page.
+        if (tab == Tab::Add || is_skies(cx)) && !matches!(self.friends.mine, Said::Good(_) | Said::Waiting) {
+            self.show_my_code(false, cx);
         }
         cx.notify();
     }
@@ -113,7 +123,14 @@ impl Earlybird {
         self.friends.code.update(cx, |input, cx| input.set_value(code.to_owned(), window, cx));
     }
 
-    fn show_my_code(&mut self, fresh: bool, cx: &mut Context<Self>) {
+    /// Gets our code, unless it is there already.
+    pub fn load_my_code(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.friends.mine, Said::Good(_) | Said::Waiting) {
+            self.show_my_code(false, cx);
+        }
+    }
+
+    pub fn show_my_code(&mut self, fresh: bool, cx: &mut Context<Self>) {
         self.friends.mine = Said::Waiting;
         let made = self.client.friend_code(fresh);
         self.friends.making = cx.spawn(async move |this, cx| {
@@ -189,7 +206,8 @@ impl Earlybird {
     pub fn on_friend_news(&mut self, key: Key, news: FriendNews, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.client.node().friend(&key).map(|friend| friend.look.name.clone());
         let Some(name) = name else { return };
-        if news == FriendNews::Asked && self.server.is_none() && self.friends.tab == Tab::Pending {
+        let all_in_one = self.friends.open && is_skies(cx) && self.pages.is_none();
+        if news == FriendNews::Asked && self.server.is_none() && (all_in_one || self.friends.tab == Tab::Pending) {
             // They are looking at it.
             return;
         }
@@ -236,7 +254,7 @@ fn tab_button(app: &Earlybird, tab: Tab, waiting: usize, cx: &mut Context<Earlyb
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(6.))
+        .rounded(corner(6., cx))
         .cursor_pointer()
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
@@ -273,7 +291,7 @@ fn person(
         .flex()
         .items_center()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .hover(|s| s.bg(p.hover))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .child(photo.relative().child(light(online, 32., p.bg, cx)))
@@ -323,7 +341,7 @@ fn doing(app: &Earlybird, key: &Key) -> String {
     }
 }
 
-fn sorted(friends: Vec<Friend>) -> Vec<(Who, Friend)> {
+pub fn sorted(friends: Vec<Friend>) -> Vec<(Who, Friend)> {
     let mut people: Vec<_> = friends.into_iter().map(|friend| (Who::befriended(&friend), friend)).collect();
     people.sort_by_key(|(who, _)| who.name.to_lowercase());
     people
@@ -367,6 +385,40 @@ fn section(title: &str, count: usize, cx: &App) -> Div {
     div().px_3().pt_4().pb_2().flex().child(heading(format!("{title} — {count}"), cx))
 }
 
+/// What is said about someone who is no friend yet, and what can be done.
+pub fn waiting_for(app: &Earlybird, friend: &Friend, cx: &mut Context<Earlybird>) -> (String, Vec<Button>) {
+    let (key, name) = (friend.key, friend.look.name.clone());
+    let accept = Button::new("accept")
+        .small()
+        .primary()
+        .label("Accept")
+        .accessibility_label(format!("Accept {name}"))
+        .on_click(cx.listener(move |app, _, window, cx| app.answer_friend(key, true, window, cx)));
+    match friend.standing {
+        Standing::Asked { .. } => {
+            let there = app.client.is_online(&key);
+            let below = if there { "Has your request" } else { "Gets your request once you are both online" };
+            let cancel = Button::new("take-back")
+                .small()
+                .label("Cancel")
+                .accessibility_label(format!("Cancel the request to {name}"))
+                .on_click(cx.listener(move |app, _, window, cx| app.end_friendship(key, window, cx)));
+            (below.to_owned(), vec![cancel])
+        }
+        Standing::Asking => {
+            let ignore = Button::new("ignore")
+                .small()
+                .label("Ignore")
+                .accessibility_label(format!("Ignore {name}"))
+                .on_click(cx.listener(move |app, _, window, cx| app.answer_friend(key, false, window, cx)));
+            let words = &friend.words;
+            let below = if words.is_empty() { "Wants to be your friend".into() } else { words.clone() };
+            (below, vec![accept, ignore])
+        }
+        _ => ("They are not told".to_owned(), vec![accept]),
+    }
+}
+
 fn list_of_requests(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let all: Vec<Friend> = app.client.node().friends().filter(|friend| !friend.is_friend()).cloned().collect();
     if all.is_empty() {
@@ -384,42 +436,98 @@ fn list_of_requests(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
     for (title, people) in groups.into_iter().filter(|(_, people)| !people.is_empty()) {
         list = list.child(section(title, people.len(), cx));
         for (who, friend) in people {
-            let (key, name) = (who.key, who.name.clone());
-            let accept = || {
-                Button::new("accept")
-                    .small()
-                    .primary()
-                    .label("Accept")
-                    .accessibility_label(format!("Accept {name}"))
-                    .on_click(cx.listener(move |app, _, window, cx| app.answer_friend(key, true, window, cx)))
-            };
-            let (below, actions) = match friend.standing {
-                Standing::Asked { .. } => {
-                    let there = app.client.is_online(&key);
-                    let below = if there { "Has your request" } else { "Gets your request once you are both online" };
-                    let cancel = Button::new("take-back")
-                        .small()
-                        .label("Cancel")
-                        .accessibility_label(format!("Cancel the request to {name}"))
-                        .on_click(cx.listener(move |app, _, window, cx| app.end_friendship(key, window, cx)));
-                    (below.to_owned(), vec![cancel])
-                }
-                Standing::Asking => {
-                    let ignore = Button::new("ignore")
-                        .small()
-                        .label("Ignore")
-                        .accessibility_label(format!("Ignore {name}"))
-                        .on_click(cx.listener(move |app, _, window, cx| app.answer_friend(key, false, window, cx)));
-                    let below = if friend.words.is_empty() { "Wants to be your friend".into() } else { friend.words };
-                    (below, vec![accept(), ignore])
-                }
-                _ => ("They are not told".to_owned(), vec![accept()]),
-            };
+            let (below, actions) = waiting_for(app, &friend, cx);
             list = list.child(person(app, n, &who, below, actions, cx).test_support());
             n += 1;
         }
     }
     list.into_any_element()
+}
+
+/// What came of asking someone by their code.
+pub fn outcome(app: &Earlybird, cx: &App) -> Option<AnyElement> {
+    let p = palette(cx);
+    let (text, colour) = match &app.friends.asked {
+        Said::Good(text) => (text.clone(), p.online),
+        Said::Bad(text) => (text.clone(), p.danger),
+        Said::Nothing | Said::Waiting => return None,
+    };
+    let said = div().id("asked").aria_label(text.clone()).test_support().text_color(colour).child(text);
+    Some(said.into_any_element())
+}
+
+pub fn ask(app: &Earlybird, label: &'static str, cx: &mut Context<Earlybird>) -> Button {
+    let busy = matches!(app.friends.asked, Said::Waiting);
+    Button::new("ask")
+        .label(if busy { "Looking them up…" } else { label })
+        .disabled(busy)
+        .on_click(cx.listener(|app, _, window, cx| app.ask_by_code(window, cx)))
+}
+
+/// Our own code, or what there is instead. `large`: so that it can be read out from across a table.
+pub fn my_code(app: &Earlybird, large: bool, cx: &App) -> AnyElement {
+    let p = palette(cx);
+    match &app.friends.mine {
+        Said::Good(code) if large => big_code("friend-code", code, cx),
+        Said::Good(code) => div()
+            .id("friend-code")
+            .aria_label(code.clone())
+            .test_support()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(17.))
+            .text_color(p.bright)
+            .child(code.clone())
+            .into_any_element(),
+        Said::Bad(problem) => div().text_color(p.danger).child(problem.clone()).into_any_element(),
+        Said::Nothing | Said::Waiting => {
+            div().py_4().flex().justify_center().child(Spinner::new().color(p.secondary)).into_any_element()
+        }
+    }
+}
+
+pub fn copy_mine(app: &Earlybird) -> Option<Button> {
+    let Said::Good(code) = &app.friends.mine else { return None };
+    let code = code.clone();
+    Some(Button::new("copy-code").icon(Icon::new(IconName::Copy)).label("Copy code").on_click(move |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+        window.push_notification((NotificationType::Success, SharedString::from("Friend code copied")), cx);
+    }))
+}
+
+pub fn renew_mine(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+    let ask = |window: &mut Window, cx: &mut Context<Earlybird>| {
+        confirm(
+            "Make a new friend code?",
+            "The one you have now stops working. Your friends stay your friends.",
+            "Make a new one",
+            |app, _, cx| app.show_my_code(true, cx),
+            window,
+            cx,
+        );
+    };
+    Button::new("new-code")
+        .ghost()
+        .label("Make a new one")
+        .disabled(matches!(app.friends.mine, Said::Waiting))
+        .on_click(cx.listener(move |_, _, window, cx| ask(window, cx)))
+}
+
+/// People on our servers who are no friends, and were not asked either.
+pub fn strangers(app: &Earlybird) -> Vec<Who> {
+    let node = app.client.node();
+    let strangers: BTreeSet<Key> = node.known_members().into_iter().filter(|key| node.friend(key).is_none()).collect();
+    let mut known: Vec<_> = strangers.iter().filter_map(|key| Who::find(&node, None, key)).collect();
+    known.sort_by_key(|who| who.name.to_lowercase());
+    known
+}
+
+pub fn add_known(who: &Who, cx: &mut Context<Earlybird>) -> Button {
+    let key = who.key;
+    Button::new("add")
+        .small()
+        .label("Add friend")
+        .accessibility_label(format!("Add {}", who.name))
+        .on_click(cx.listener(move |app, _, window, cx| app.ask_member(key, window, cx)))
 }
 
 /// Asking someone by their code, giving out ours, and asking people we know from servers.
@@ -428,87 +536,29 @@ fn adding(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let title = |text| div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(text);
     let about = |text| div().text_color(p.secondary).child(text);
     let part = || div().flex().flex_col().gap_3();
-
-    let busy = matches!(app.friends.asked, Said::Waiting);
-    let outcome = match &app.friends.asked {
-        Said::Good(text) => Some((text.clone(), p.online)),
-        Said::Bad(text) => Some((text.clone(), p.danger)),
-        Said::Nothing | Said::Waiting => None,
-    };
     let ask = part()
         .child(title("Add a friend"))
         .child(about("Type the friend code they gave you. You need not be on a server together."))
-        .child(Input::new(&app.friends.code))
-        .child(Input::new(&app.friends.words))
-        .children(outcome.map(|(text, colour)| {
-            div().id("asked").aria_label(text.clone()).test_support().text_color(colour).child(text)
-        }))
-        .child(
-            div().flex().justify_end().child(
-                Button::new("ask")
-                    .primary()
-                    .label(if busy { "Looking them up…" } else { "Send request" })
-                    .disabled(busy)
-                    .on_click(cx.listener(|app, _, window, cx| app.ask_by_code(window, cx))),
-            ),
-        );
-
-    let code = match &app.friends.mine {
-        Said::Good(code) => big_code("friend-code", code, cx),
-        Said::Bad(problem) => div().text_color(p.danger).child(problem.clone()).into_any_element(),
-        Said::Nothing | Said::Waiting => {
-            div().py_4().flex().justify_center().child(Spinner::new().color(p.secondary)).into_any_element()
-        }
-    };
-    let copy = match &app.friends.mine {
-        Said::Good(code) => Some(code.clone()),
-        _ => None,
-    };
-    let copy = copy.map(|code| {
-        Button::new("copy-code").primary().icon(Icon::new(IconName::Copy)).label("Copy code").on_click(
-            move |_, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
-                window.push_notification((NotificationType::Success, SharedString::from("Friend code copied")), cx);
-            },
-        )
-    });
-    let renew = Button::new("new-code")
-        .ghost()
-        .label("Make a new one")
-        .disabled(matches!(app.friends.mine, Said::Waiting))
-        .on_click(cx.listener(|_, _, window, cx| {
-            confirm(
-                "Make a new friend code?",
-                "The one you have now stops working. Your friends stay your friends.",
-                "Make a new one",
-                |app, _, cx| app.show_my_code(true, cx),
-                window,
-                cx,
-            );
-        }));
+        .children(app.friends.boxes().map(Input::new))
+        .children(outcome(app, cx))
+        .child(div().flex().justify_end().child(ask(app, "Send request", cx).primary()));
     let mine = part()
         .child(title("Your friend code"))
         .child(about("Give it to someone and they can ask to be your friend. You decide each time."))
-        .child(code)
-        .child(div().flex().justify_end().gap_2().child(renew).children(copy));
-
-    let known: Vec<Who> = {
-        let node = app.client.node();
-        let strangers: BTreeSet<Key> =
-            node.known_members().into_iter().filter(|key| node.friend(key).is_none()).collect();
-        let mut known: Vec<_> = strangers.iter().filter_map(|key| Who::find(&node, None, key)).collect();
-        known.sort_by_key(|who| who.name.to_lowercase());
-        known
-    };
+        .child(my_code(app, true, cx))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(renew_mine(app, cx))
+                .children(copy_mine(app).map(ButtonVariants::primary)),
+        );
+    let known = strangers(app);
     let known = (!known.is_empty()).then(|| {
         let rows = known.iter().enumerate().map(|(n, who)| {
-            let key = who.key;
-            let add = Button::new("add")
-                .small()
-                .label("Add friend")
-                .accessibility_label(format!("Add {}", who.name))
-                .on_click(cx.listener(move |app, _, window, cx| app.ask_member(key, window, cx)));
-            person(app, n, who, doing(app, &key), vec![add], cx).test_support().into_any_element()
+            let add = add_known(who, cx);
+            person(app, n, who, doing(app, &who.key), vec![add], cx).test_support().into_any_element()
         });
         let rows: Vec<_> = rows.collect();
         div().flex().flex_col().gap_1().child(small_heading("ON YOUR SERVERS", cx)).children(rows)
@@ -531,6 +581,13 @@ fn adding(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .into_any_element()
 }
 
+/// Opens this page where there is something to do, or else where it was left.
+pub fn go(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let kept = if is_skies(cx) { Tab::Online } else { app.friends.tab };
+    let tab = if waiting(&app.client.node()) > 0 { Tab::Pending } else { kept };
+    app.open_friends(tab, window, cx);
+}
+
 /// The row that opens this page, for the column at home.
 pub fn row(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let waiting = waiting(&app.client.node());
@@ -538,14 +595,14 @@ pub fn row(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + u
     crate::sidebar::place("friends", IconName::Users, "Friends".into(), open, waiting > 0, cx)
         .aria_label("Friends")
         .test_support()
-        .on_click(cx.listener(move |app, _, window, cx| {
-            let tab = if waiting > 0 { Tab::Pending } else { app.friends.tab };
-            app.open_friends(tab, window, cx);
-        }))
+        .on_click(cx.listener(|app, _, window, cx| go(app, window, cx)))
         .when(waiting > 0, |this| this.child(count_badge(waiting, cx)))
 }
 
 pub fn view(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
+    if is_skies(cx) {
+        return skies::friends::page(app, cx);
+    }
     let p = palette(cx);
     let (waiting, new_here) = {
         let node = app.client.node();

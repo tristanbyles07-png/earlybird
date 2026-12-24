@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::letters;
 use crate::format::hex;
 use crate::profile::small_heading;
 use crate::stage;
@@ -197,7 +198,7 @@ impl Render for Panel {
                                 .aria_label(text.clone())
                                 .test_support()
                                 .w(px(40.))
-                                .text_size(px(12.))
+                                .text_size(letters(12., cx))
                                 .child(text),
                         );
                 }

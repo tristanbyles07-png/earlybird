@@ -1,7 +1,7 @@
 //! What is planned on a server: seeing it, saying who comes, planning something, and being told when it starts.
 
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
-use earlybird_core::{Channel, ChannelKind, EventId, Gathering, Power, ServerId, now_ms};
+use earlybird_core::{Channel, ChannelKind, EventId, Gathering, Node, Power, ServerId, now_ms};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -12,8 +12,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{heading, is_skies, style};
 use crate::format::{day_label, local, time};
-use crate::profile::small_heading;
+use crate::model::Who;
+use crate::pages::{self, Page, Place, head, note, part};
+use crate::skies::sky::{self, Scenery};
+use crate::skies::wire::{Seat, Wire, wire};
+use crate::skies::{self, GOLD, Kind};
 use crate::theme::palette;
 use crate::{channels, dialogs, roles};
 
@@ -37,7 +42,7 @@ struct Row {
     plan: Gathering,
     by: String,
     place: Option<String>,
-    going: Vec<String>,
+    going: Vec<Who>,
     coming: bool,
     mine: bool,
     /// Whether it has a channel of its own.
@@ -48,6 +53,22 @@ struct Row {
 pub fn ahead(app: &Earlybird, server: &ServerId) -> usize {
     let now = now_ms();
     app.client.node().server(server).map_or(0, |s| s.scheduled.iter().filter(|one| one.plan.ends > now).count())
+}
+
+/// What is on now or comes next, in a few words.
+pub fn next(node: &Node, server: &ServerId) -> Option<String> {
+    let now = now_ms();
+    let planned = node.server(server)?.scheduled.iter().map(|one| &one.plan).filter(|plan| plan.ends > now);
+    let plan = planned.min_by_key(|plan| plan.starts)?;
+    let start = local(plan.starts).date_naive();
+    let starts = match (start - Local::now().date_naive()).num_days() {
+        _ if plan.starts <= now => "now".to_owned(),
+        0 => time(plan.starts),
+        1 => format!("tomorrow, {}", time(plan.starts)),
+        2..=6 => format!("{}, {}", local(plan.starts).format("%A"), time(plan.starts)),
+        _ => format!("{}, {}", local(plan.starts).format("%-d %B"), time(plan.starts)),
+    };
+    Some(format!("{}, {starts}", plan.name))
 }
 
 fn rows(app: &Earlybird, server: &ServerId) -> Vec<Row> {
@@ -65,7 +86,7 @@ fn rows(app: &Earlybird, server: &ServerId) -> Vec<Row> {
             plan: one.plan.clone(),
             by: state.name_of(&one.by),
             place: room.or_else(|| state.channel(&one.plan.channel?)).map(|c| c.name.clone()),
-            going: one.going.iter().filter(|who| state.members.contains_key(*who)).map(|k| state.name_of(k)).collect(),
+            going: one.going.iter().filter(|who| state.members.contains_key(*who)).map(|k| Who::on(state, k)).collect(),
             coming: one.going.contains(&me),
             mine: may || one.by == me,
             room: room.is_some(),
@@ -89,107 +110,160 @@ fn when(plan: &Gathering) -> String {
     }
 }
 
-/// Opens what is planned on a server.
-pub fn open(server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
-    let app = cx.entity();
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let p = palette(cx);
-        let rows = rows(app.read(cx), &server);
-        let none = rows.is_empty().then(|| {
-            div()
-                .py_4()
-                .text_color(p.muted)
-                .child("Nothing is planned. Anyone here can plan something, like a film night.")
-        });
-        let cards = rows.into_iter().enumerate().map(|(n, row)| card(&app, server, n, row, cx)).collect::<Vec<_>>();
-        let plan = {
-            let app = app.clone();
-            Button::new("plan").primary().icon(Icon::new(IconName::Plus)).label("Plan something").on_click(
-                move |_, window, cx| {
-                    window.close_dialog(cx);
-                    app.update(cx, |_, cx| edit(server, None, false, window, cx));
-                },
-            )
-        };
-        let height = px(420.).min(window.viewport_size().height - px(260.));
-        dialog
-            .title("Events")
-            .w(px(520.))
-            .child(
-                div()
-                    .id("events")
-                    .max_h(height)
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .children(none)
-                    .children(cards),
-            )
-            .footer(div().flex().justify_end().child(plan))
-    });
+/// The page with what is planned on a server.
+pub fn page(server: ServerId, cx: &mut Context<Earlybird>) -> AnyView {
+    pages::plain(move |app, cx| planned(app, server, cx), cx)
 }
 
-fn card(app: &Entity<Earlybird>, server: ServerId, n: usize, row: Row, cx: &App) -> AnyElement {
-    let p = palette(cx);
-    let (id, coming) = (row.id, row.coming);
-    let on_now = row.plan.starts <= now_ms();
-    let people = match row.going.len() {
+fn planned(app: &mut Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
+    let mut rows = rows(app, &server).into_iter().enumerate();
+    // What comes next has the view of the server around it.
+    let first = if is_skies(cx) { rows.next().map(|(n, row)| poster(app, server, n, &row, cx)) } else { None };
+    let cards: Vec<_> = first.into_iter().chain(rows.map(|(n, row)| card(server, n, &row, cx))).collect();
+    let none =
+        cards.is_empty().then(|| note("Nothing is planned. Anyone here can plan something, like a film night.", cx));
+    let plan = Button::new("plan").primary().icon(Icon::new(IconName::Plus)).label("Plan something");
+    let plan = plan.on_click(cx.listener(move |_, _, window, cx| edit(server, None, false, window, cx)));
+    let about = "Whoever is coming is told ten minutes before, and when it starts.";
+    div()
+        .max_w(px(980.))
+        .child(head("Events", about, Some(plan.into_any_element()), cx))
+        .children(none)
+        .child(div().flex().flex_col().gap_3().children(cards))
+        .into_any_element()
+}
+
+/// Who comes, in a few words.
+fn who_comes(row: &Row) -> String {
+    let names: Vec<&str> = row.going.iter().map(|who| who.name.as_ref()).collect();
+    match names.len() {
         0 => "Nobody has said they are coming".to_owned(),
-        1..=6 => format!("Coming: {}", row.going.join(", ")),
-        more => format!("Coming: {} and {} more", row.going[..5].join(", "), more - 5),
+        1..=6 => format!("Coming: {}", names.join(", ")),
+        more => format!("Coming: {} and {} more", names[..5].join(", "), more - 5),
+    }
+}
+
+/// Saying whether we come. `button`: how it looks where it is.
+fn answer(server: ServerId, row: &Row, button: Button, cx: &mut Context<Earlybird>) -> Button {
+    let (id, coming) = (row.id, row.coming);
+    button
+        .icon(Icon::new(if coming { IconName::Check } else { IconName::Plus }))
+        .label(if coming { "Coming" } else { "I'm coming" })
+        .accessibility_label(format!("{} {}", if coming { "Not coming to" } else { "Coming to" }, row.plan.name))
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let result = app.client.act(server, |node| node.attend(server, id, !coming));
+            app.report(result, window, cx);
+        }))
+}
+
+/// Changing it and calling it off, for whoever may.
+fn change(server: ServerId, n: usize, row: &Row, words: Hsla, cx: &mut Context<Earlybird>) -> Option<Div> {
+    if !row.mine {
+        return None;
+    }
+    let (id, plan, room) = (row.id, row.plan.clone(), row.room);
+    let tool = |what: &'static str, icon: IconName, label: String| {
+        let icon = Icon::new(icon).text_color(words);
+        Button::new((what, n)).ghost().icon(icon).accessibility_label(label)
     };
-    let place = row.place.map_or(String::new(), |place| format!(" · in {place}"));
-    let answer = {
-        let app = app.clone();
-        Button::new(("going", n))
-            .small()
-            .icon(Icon::new(if coming { IconName::Check } else { IconName::Plus }))
-            .label(if coming { "Coming" } else { "I'm coming" })
-            .accessibility_label(format!("{} {}", if coming { "Not coming to" } else { "Coming to" }, row.plan.name))
-            .selected(coming)
-            .when(coming, |this| this.primary())
-            .on_click(move |_, window, cx| {
-                app.update(cx, |app, cx| {
-                    let result = app.client.act(server, |node| node.attend(server, id, !coming));
+    let edit = tool("change", IconName::Pencil, format!("Change {}", row.plan.name))
+        .tooltip("Change")
+        .on_click(cx.listener(move |_, _, window, cx| edit(server, Some((id, plan.clone())), room, window, cx)));
+    let drop = tool("call-off", IconName::Trash, format!("Call off {}", row.plan.name)).tooltip("Call off").on_click(
+        cx.listener(move |_, _, window, cx| {
+            dialogs::confirm(
+                "Call this off?",
+                "It disappears for everyone, with who said they were coming.",
+                "Call it off",
+                move |app, window, cx| {
+                    let result = app.client.act(server, |node| node.call_off(server, id));
                     app.report(result, window, cx);
-                });
-            })
+                },
+                window,
+                cx,
+            );
+        }),
+    );
+    Some(div().flex().child(edit).child(drop))
+}
+
+/// When it is, and where.
+fn time_and_place(row: &Row) -> String {
+    let now = if row.plan.starts <= now_ms() { "On now: " } else { "" };
+    let place = row.place.as_ref().map_or(String::new(), |place| format!(", in {place}"));
+    format!("{now}{}{place}", when(&row.plan))
+}
+
+/// What comes next, on the view of its server, with everybody who comes on a wire.
+fn poster(app: &Earlybird, server: ServerId, n: usize, row: &Row, cx: &mut Context<Earlybird>) -> AnyElement {
+    let view = skies::view_of(app, &server);
+    let sky = app.parts.skies.show(("event", 0), Scenery::Open(view, sky::LARGE), cx);
+    let hang = Wire {
+        size: 48.,
+        step: 64.,
+        sag: 10.,
+        wide: pages::room(app).min(980.),
+        start: None,
+        names: false,
+        ink: rgb(view.colours().open.near).into(),
+        gold: rgb(GOLD).into(),
     };
-    let change = row.mine.then(|| {
-        let (first, second, plan, room) = (app.clone(), app.clone(), row.plan.clone(), row.room);
-        let edit = Button::new(("change", n))
-            .small()
-            .ghost()
-            .icon(Icon::new(IconName::Pencil))
-            .accessibility_label(format!("Change {}", row.plan.name))
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                first.update(cx, |_, cx| edit(server, Some((id, plan.clone())), room, window, cx));
-            });
-        let drop = Button::new(("call-off", n))
-            .small()
-            .ghost()
-            .icon(Icon::new(IconName::Trash))
-            .accessibility_label(format!("Call off {}", row.plan.name))
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                second.update(cx, |_, cx| {
-                    dialogs::confirm(
-                        "Call this off?",
-                        "It disappears for everyone, with who said they were coming.",
-                        "Call it off",
-                        move |app, window, cx| {
-                            let result = app.client.act(server, |node| node.call_off(server, id));
-                            app.report(result, window, cx);
-                        },
-                        window,
-                        cx,
-                    );
-                });
-            });
-        div().flex().child(edit).child(drop)
+    let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone()) };
+    let wire = wire(app, hang, row.going.iter().map(coming).collect(), 30_000, cx);
+    let kind = if row.coming { Kind::OnCall } else { Kind::Bright };
+    let answer = answer(server, row, skies::button(("going", n), kind, cx), cx);
+    let about = (!row.plan.about.trim().is_empty()).then(|| {
+        div().mt_1().max_w(px(620.)).max_h(px(44.)).overflow_hidden().line_height(px(22.)).child(row.plan.about.clone())
     });
+    div()
+        .id(("event", n))
+        .aria_label(format!("Event {}", row.plan.name))
+        .test_support()
+        .relative()
+        .h(px(320.))
+        .rounded(px(24.))
+        .overflow_hidden()
+        .text_color(white())
+        .child(sky)
+        .child(
+            div()
+                .absolute()
+                .left(px(26.))
+                .right(px(26.))
+                .top(px(20.))
+                .child(heading(30., cx).text_color(white()).truncate().child(row.plan.name.clone()))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(time_and_place(row)))
+                .children(about),
+        )
+        .child(div().absolute().left_0().top(px(142.)).child(wire))
+        .child(
+            div()
+                .absolute()
+                .left(px(26.))
+                .right(px(20.))
+                .bottom(px(18.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_weight(FontWeight::BOLD).child(who_comes(row)))
+                        .child(div().truncate().text_size(px(14.)).child(format!("Planned by {}", row.by))),
+                )
+                .children(change(server, n, row, white(), cx))
+                .child(answer),
+        )
+        .into_any_element()
+}
+
+fn card(server: ServerId, n: usize, row: &Row, cx: &mut Context<Earlybird>) -> AnyElement {
+    let p = palette(cx);
+    let on_now = row.plan.starts <= now_ms();
+    let button = Button::new(("going", n)).small().selected(row.coming).when(row.coming, |this| this.primary());
+    let answer = answer(server, row, button, cx);
+    let about = (!row.plan.about.trim().is_empty()).then(|| div().text_color(p.text).child(row.plan.about.clone()));
     div()
         .id(("event", n))
         .aria_label(format!("Event {}", row.plan.name))
@@ -198,16 +272,16 @@ fn card(app: &Entity<Earlybird>, server: ServerId, n: usize, row: Row, cx: &App)
         .flex()
         .flex_col()
         .gap_2()
-        .rounded(px(8.))
+        .rounded(px(style(cx).card))
         .bg(p.surface)
         .border_1()
         .border_color(if on_now { p.online } else { p.border })
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(style(cx).small + 1.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if on_now { p.online } else { p.secondary })
-                .child(format!("{}{}{place}", if on_now { "On now · " } else { "" }, when(&row.plan))),
+                .child(time_and_place(row)),
         )
         .child(
             div()
@@ -216,9 +290,15 @@ fn card(app: &Entity<Earlybird>, server: ServerId, n: usize, row: Row, cx: &App)
                 .text_color(p.bright)
                 .child(row.plan.name.clone()),
         )
-        .children((!row.plan.about.trim().is_empty()).then(|| div().text_color(p.text).child(row.plan.about.clone())))
-        .child(div().text_size(px(12.)).text_color(p.muted).child(format!("{people} · planned by {}", row.by)))
-        .child(div().flex().items_center().gap_2().child(answer).child(div().flex_1()).children(change))
+        .children(about)
+        .child(note(format!("{}. Planned by {}", who_comes(row), row.by), cx))
+        .child(div().flex().items_center().gap_2().child(answer).child(div().flex_1()).children(change(
+            server,
+            n,
+            row,
+            p.secondary,
+            cx,
+        )))
         .into_any_element()
 }
 
@@ -320,10 +400,7 @@ impl Planner {
         match result {
             Ok(()) => {
                 window.close_dialog(cx);
-                self.app.update(cx, |app, cx| {
-                    app.refresh(window, cx);
-                    open(server, window, cx);
-                });
+                self.app.update(cx, |app, cx| app.refresh(window, cx));
             }
             Err(error) => self.problem = Some(format!("That did not work: {error:#}.").into()),
         }
@@ -341,7 +418,6 @@ impl Render for Planner {
             let named = channels.into_iter().filter(lasting).map(|c| (Some(c.id), c.name));
             std::iter::once((None, "Nowhere set".to_owned())).chain(named).collect()
         };
-        let part = |heading: &'static str, cx: &App| div().flex().flex_col().gap_2().child(small_heading(heading, cx));
         let mut lengths = LENGTHS.map(|(length, label)| (length, label.to_owned())).to_vec();
         if !lengths.iter().any(|(length, _)| *length == self.lasts) {
             lengths.push((self.lasts, format!("{} minutes", self.lasts / MINUTE)));
@@ -397,7 +473,7 @@ impl Render for Planner {
                         let places = div().id("places").max_h(px(90.)).overflow_y_scroll().flex().flex_wrap().gap_2();
                         this.child(places.children(places_in).children(own))
                     })
-                    .children(where_about.map(|about| div().text_size(px(12.)).text_color(p.muted).child(about))),
+                    .children(where_about.map(|about| note(about, cx))),
             )
             .child(part("ABOUT IT", cx).child(Textarea::new(&self.about)))
             .children(self.problem.clone().map(|problem| {
@@ -445,7 +521,7 @@ impl Earlybird {
         for (server, message) in found {
             let app = cx.entity();
             let note = Notification::info(message).autohide(false).on_click(move |_, window, cx| {
-                app.update(cx, |_, cx| open(server, window, cx));
+                app.update(cx, |app, cx| app.open_page(Place::Server(server, Page::Events), window, cx));
             });
             window.push_notification(note, cx);
         }

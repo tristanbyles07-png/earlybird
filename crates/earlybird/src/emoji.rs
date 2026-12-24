@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, letters, style};
 use crate::gallery::{Clock, Spot, draw};
 use crate::theme::palette;
 
@@ -117,7 +118,7 @@ pub fn show(app: &Earlybird, custom: &Custom, size: f32, cx: &mut Context<Earlyb
     let spot = if size > Spot::Emoji.width() { Spot::Sticker } else { Spot::Emoji };
     let picture = app.picture(custom.file, spot, cx).and_then(|picture| draw(&picture, true, |image| image, cx));
     let missing = picture.is_none();
-    div().flex_none().size(px(size)).children(picture).when(missing, |this| this.rounded(px(4.)).bg(p.surface))
+    div().flex_none().size(px(size)).children(picture).when(missing, |this| this.rounded(corner(4., cx)).bg(p.surface))
 }
 
 /// One in a message: pointing at it gives its name, pressing it the choice to keep it.
@@ -135,8 +136,9 @@ fn pressable(app: &Earlybird, id: ElementId, custom: Custom, size: f32, cx: &mut
 
 /// The words of a message, with any emoji among them.
 pub fn text(app: &Earlybird, text: &str, cx: &mut Context<Earlybird>) -> Div {
-    let line_height = 22.;
-    let block = div().text_size(px(15.)).line_height(px(line_height));
+    let size = style(cx).said;
+    let line_height = (size * 1.45).round();
+    let block = div().text_size(px(size)).line_height(px(line_height));
     let found = pieces(text);
     if found.iter().all(|piece| matches!(piece, Piece::Text(_))) {
         return block.child(SharedString::from(text.to_owned()));
@@ -269,9 +271,9 @@ impl Picker {
         });
     }
 
-    fn group(&self, title: SharedString, tiles: Vec<AnyElement>) -> Option<Div> {
+    fn group(&self, title: SharedString, tiles: Vec<AnyElement>, cx: &App) -> Option<Div> {
         (!tiles.is_empty()).then(|| {
-            let heading = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(title);
+            let heading = div().text_size(letters(12., cx)).font_weight(FontWeight::SEMIBOLD).child(title);
             div().flex().flex_col().gap_1().child(heading).child(div().flex().flex_wrap().gap(px(4.)).children(tiles))
         })
     }
@@ -286,7 +288,7 @@ impl Picker {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(corner(6., cx))
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -322,7 +324,7 @@ impl Render for Picker {
                         .into_any_element(),
                 );
             }
-            groups.extend(self.group(title.into(), tiles).map(|group| group.id(("group", n))));
+            groups.extend(self.group(title.into(), tiles, cx).map(|group| group.id(("group", n))));
         }
         if !self.stickers {
             let fits = |words: &str| words.split(' ').any(|word| word.starts_with(&query));
@@ -336,7 +338,7 @@ impl Render for Picker {
                         .into_any_element(),
                 );
             }
-            groups.extend(self.group("COMMON".into(), tiles).map(|group| group.id("common")));
+            groups.extend(self.group("COMMON".into(), tiles, cx).map(|group| group.id("common")));
         }
         let nothing = groups.is_empty().then(|| {
             div().text_color(p.secondary).child(if !query.is_empty() {

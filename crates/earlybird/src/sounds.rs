@@ -14,9 +14,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, letters};
 use crate::files;
 use crate::profile::pick_file;
-use crate::settings::{self, Section};
+use crate::settings;
 use crate::theme::palette;
 
 /// The setting for the pack in use, by its id. Nothing stands for Earlybird's own sounds.
@@ -171,10 +172,7 @@ pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
                 div()
                     .flex()
                     .child(tool("edit-sounds", IconName::Pencil, format!("Change {name}")).on_click(
-                        move |_, window, cx| {
-                            window.close_dialog(cx);
-                            first.update(cx, |_, cx| edit(Some(edited.clone()), window, cx));
-                        },
+                        move |_, window, cx| first.update(cx, |_, cx| edit(Some(edited.clone()), window, cx)),
                     ))
                     .child(tool("send-sounds", IconName::Save, format!("Save a file of {name}")).on_click(
                         move |_, window, cx| {
@@ -189,7 +187,7 @@ pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
                     ))
             });
         div()
-            .rounded(px(4.))
+            .rounded(corner(4., cx))
             .bg(if on { p.active } else { p.surface })
             .pr_1()
             .flex()
@@ -206,12 +204,10 @@ pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
             .on_click(move |_, _, cx| app.update(cx, |app, _| app.play_chime(chime)))
     });
     let (maker, opener) = (app.clone(), app.clone());
-    let make = Button::new("make-sounds").icon(Icon::new(IconName::Music)).label("Make your own").on_click(
-        move |_, window, cx| {
-            window.close_dialog(cx);
-            maker.update(cx, |_, cx| edit(None, window, cx));
-        },
-    );
+    let make = Button::new("make-sounds")
+        .icon(Icon::new(IconName::Music))
+        .label("Make your own")
+        .on_click(move |_, window, cx| maker.update(cx, |_, cx| edit(None, window, cx)));
     let open = Button::new("open-sounds")
         .label("Open a sound pack")
         .on_click(move |_, window, cx| opener.update(cx, |app, cx| app.open_sounds(window, cx)));
@@ -282,14 +278,7 @@ impl Editor {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (id, pack) = (self.id.clone(), self.pack.clone());
         match self.app.update(cx, |app, cx| app.keep_sounds(id, pack, window, cx)) {
-            Ok(()) => {
-                window.close_dialog(cx);
-                let app = self.app.clone();
-                // Once this pop-up has gone.
-                window.defer(cx, move |window, cx| {
-                    app.update(cx, |app, cx| settings::open(app, Some(Section::Sounds), window, cx));
-                });
-            }
+            Ok(()) => window.close_dialog(cx),
             Err(error) => self.problem = Some(format!("Not yet: {error:#}.").into()),
         }
         cx.notify();
@@ -340,7 +329,7 @@ impl Render for Editor {
                         .flex_1()
                         .min_w_0()
                         .child(div().text_color(p.bright).child(what))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(now)),
+                        .child(div().text_size(letters(12., cx)).text_color(p.muted).child(now)),
                 )
                 .children(back)
                 .child(pick)
@@ -355,7 +344,7 @@ impl Render for Editor {
             .gap_4()
             .child(Input::new(&self.name))
             .child(div().flex().flex_col().children(rows))
-            .child(div().text_size(px(12.)).text_color(p.muted).child(
+            .child(div().text_size(letters(12., cx)).text_color(p.muted).child(
                 "MP3, WAV, M4A or FLAC. The first 5 seconds are kept, and made about as loud as any other sound.",
             ))
             .children(problem)
