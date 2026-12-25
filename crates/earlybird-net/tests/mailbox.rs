@@ -330,6 +330,26 @@ fn only_friends_of_the_owner_leave_things() {
 }
 
 #[test]
+fn someone_new_is_let_in_while_they_are_here() {
+    let mut post = Post::new();
+    let (a, ada) = people::person("Ada");
+    post.owner = Some(key(&ada));
+    drop(ada);
+    let ada = post.open(a.path());
+    let b = TempDir::new().unwrap();
+    let bo = post.open(b.path());
+    bo.set_display_name("Bo").unwrap();
+    // He asks before anyone here knows him, and hears that there is nothing for him.
+    std::thread::sleep(Duration::from_secs(1));
+    let ours = friends(&[&ada, &bo]);
+    let bo_key = key(&bo);
+    wait("Bo to look again", || post.count(&format!("seen WHERE person = '{}'", hex(&bo_key))) == 1);
+    part(bo, &ada);
+    say(&ada, ours, "see you tomorrow");
+    wait("it to be left for him", || post.count(&format!("people WHERE person = '{}'", hex(&bo_key))) >= 1);
+}
+
+#[test]
 fn nothing_is_left_for_someone_who_never_looks() {
     let post = Post::new();
     let (_a, ada) = post.person("Ada");
@@ -569,39 +589,62 @@ fn someone_who_leaves_halfway_gets_the_rest() {
     assert!(std::fs::read(here(&bo, &what).unwrap()).unwrap() == film);
 }
 
-/// The same with the Worker, running on this computer. Start it first, see `docs/mailbox.md`.
-#[test]
-#[ignore = "needs the Worker to run on this computer"]
-fn it_works_at_cloudflare_too() {
-    let files = TempDir::new().unwrap();
-    let dirs = [TempDir::new().unwrap(), TempDir::new().unwrap()];
-    let open = |dir: &TempDir| {
-        let address = std::env::var("EARLYBIRD_TEST_WORKER").unwrap_or("http://127.0.0.1:8787".into());
-        let mailbox = Mailbox::Online(address);
-        Client::start_with(dir.path(), Reach::ThisComputer, mailbox).unwrap()
-    };
-    let [ada, bo] = [0, 1].map(|n| open(&dirs[n]));
+/// Copies that use the Worker, running on this computer or online. Start it first, see `docs/mailbox.md`.
+fn at_cloudflare(dir: &std::path::Path) -> Client {
+    let address = std::env::var("EARLYBIRD_TEST_WORKER").unwrap_or("http://127.0.0.1:8787".into());
+    Client::start_with(dir, Reach::ThisComputer, Mailbox::Online(address)).unwrap()
+}
+
+/// Where Ada keeps her things. She has to be the owner, or nothing is taken from her: given a folder, she is the same person
+/// each time.
+fn owner(temporary: &TempDir) -> std::path::PathBuf {
+    std::env::var_os("EARLYBIRD_TEST_OWNER").map_or(temporary.path().into(), std::path::PathBuf::from)
+}
+
+/// Ada and Bo know each other, and Bo has left.
+fn bo_has_left(hers: &std::path::Path, his: &std::path::Path) -> (Client, ServerId, Key) {
+    let [ada, bo] = [hers, his].map(at_cloudflare);
+    println!("Ada is {}", data_encoding::HEXLOWER.encode(&key(&ada)[..16]));
     ada.set_display_name("Ada").unwrap();
     bo.set_display_name("Bo").unwrap();
     let server = friends(&[&ada, &bo]);
     let bo_key = key(&bo);
     std::thread::sleep(Duration::from_secs(4));
+    wait("Bo to be let in", || bo.has_mailbox());
     part(bo, &ada);
+    (ada, server, bo_key)
+}
+
+#[test]
+#[ignore = "needs the Worker to run"]
+fn messages_wait_at_cloudflare() {
+    let dirs = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    let (ada, server, bo_key) = bo_has_left(&owner(&dirs[0]), dirs[1].path());
     let talk = ada.arrange(|node| node.open_talk(bo_key)).unwrap();
     write(&ada, talk, "meet me at the lighthouse");
     say(&ada, server, "hello all");
+    wait("all of it to be left", || ada.node().delivery(&talk).mailed == [bo_key] && !ada.is_leaving(&server));
+    drop(ada);
+    let bo = at_cloudflare(dirs[1].path());
+    wait("the messages", || said(&bo, talk) == ["meet me at the lighthouse"] && texts(&bo, server) == ["hello all"]);
+}
+
+#[test]
+#[ignore = "needs the Worker to run, with R2"]
+fn files_wait_at_cloudflare() {
+    let files = TempDir::new().unwrap();
+    let dirs = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    let hers = owner(&dirs[0]);
+    let (ada, server, bo_key) = bo_has_left(&hers, dirs[1].path());
     let film = data(17 * MB + 5, 1);
     std::fs::write(files.path().join("film.bin"), &film).unwrap();
     let what = share(&ada, server, &files.path().join("film.bin"));
-    wait("all of it to be left", || {
-        waits_for(&ada, &what, &[bo_key]) && ada.node().delivery(&talk).mailed == [bo_key] && !ada.is_leaving(&server)
-    });
+    wait("all of it to be left", || waits_for(&ada, &what, &[bo_key]) && !ada.is_leaving(&server));
     drop(ada);
-    let bo = open(&dirs[1]);
-    wait("the messages", || said(&bo, talk) == ["meet me at the lighthouse"] && texts(&bo, server).len() == 2);
+    let bo = at_cloudflare(dirs[1].path());
     wait("the file", || here(&bo, &what).is_some());
     assert!(std::fs::read(here(&bo, &what).unwrap()).unwrap() == film);
     drop(bo);
-    let ada = open(&dirs[0]);
+    let ada = at_cloudflare(&hers);
     wait("the news", || ada.away_with(&what.id).is_none() && !ada.is_handing_out());
 }

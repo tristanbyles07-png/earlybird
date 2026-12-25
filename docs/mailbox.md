@@ -47,6 +47,10 @@ cargo test -p earlybird-net worker -- --ignored
 cargo test -p earlybird-net --test mailbox cloudflare -- --ignored
 ```
 
+To check the one online the same way, its owner has to be someone made up for the test. Run it once with
+`EARLYBIRD_TEST_WORKER` set to its address, `EARLYBIRD_TEST_OWNER` to a new folder and `--nocapture`: it says who Ada is, and
+fails. Make her the owner (step 5 below), run it again, and then put the real owner back.
+
 ## Putting it online
 
 Once, by whoever publishes Earlybird, with an account of their own at Cloudflare. In `crates/earlybird-mailbox/worker`:

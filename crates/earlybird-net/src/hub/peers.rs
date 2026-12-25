@@ -174,6 +174,8 @@ impl Hub {
         };
         peers.insert(key, peer);
         lock(&self.shared.online).insert(key);
+        // They may look there by now.
+        lock(&self.shared.mail).never.remove(&key);
         self.mind_mail();
         self.changed();
         Some(serial)

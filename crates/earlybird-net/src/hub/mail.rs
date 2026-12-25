@@ -21,6 +21,10 @@ pub(super) const TOGETHER: Duration = Duration::from_secs(3);
 const COLLECT_EVERY: Duration = Duration::from_secs(5 * 60);
 /// For those who may not leave anything: hardly anyone leaves something for them.
 const COLLECT_SELDOM: Duration = Duration::from_secs(60 * 60);
+/// Unless they have just met someone, who may be letting them in: then they look after so long, and so long after that.
+const LET_IN: [Duration; 3] = [Duration::from_secs(10), Duration::from_secs(60), COLLECT_EVERY];
+/// How often to look whether we met someone. That asks nobody.
+const NEWS_EVERY: Duration = Duration::from_secs(5);
 pub(super) const TRY_AGAIN: Duration = Duration::from_secs(5);
 /// How long quitting waits for the mailbox.
 const LAST: Duration = Duration::from_secs(5);
@@ -140,10 +144,12 @@ impl Hub {
         let Some(mail) = &self.post.mail else { return };
         lock(&self.shared.mail).standing = Standing::Unheard;
         let mut collect_at = Instant::now();
+        let (mut known, mut looked) = (BTreeSet::new(), LET_IN.len());
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(collect_at) => {}
                 () = self.post.wake.notified() => tokio::time::sleep(TOGETHER).await,
+                () = self.meet_someone(&known) => {}
             }
             let mut round = self.post.round.lock().await;
             if self.post.stopping.load(Ordering::Relaxed) {
@@ -161,9 +167,16 @@ impl Hub {
                     self.count_unleft();
                     self.wake_files();
                     round.failures = 0;
-                    if due {
-                        let shut = lock(&self.shared.mail).standing == Standing::Shut;
-                        collect_at = Instant::now() + if shut { COLLECT_SELDOM } else { COLLECT_EVERY };
+                    let people = lock(&self.shared.node).people();
+                    let met = !people.is_subset(&known);
+                    known = people;
+                    if lock(&self.shared.mail).standing != Standing::Shut {
+                        if due {
+                            collect_at = Instant::now() + COLLECT_EVERY;
+                        }
+                    } else if due || met {
+                        looked = if met { 0 } else { looked + 1 };
+                        collect_at = Instant::now() + LET_IN.get(looked).copied().unwrap_or(COLLECT_SELDOM);
                     }
                 }
                 Err(error) => {
@@ -173,6 +186,16 @@ impl Hub {
                 }
             }
             self.changed();
+        }
+    }
+
+    /// Waits until we know someone who is not among `known`.
+    async fn meet_someone(&self, known: &BTreeSet<Key>) {
+        loop {
+            tokio::time::sleep(NEWS_EVERY).await;
+            if !lock(&self.shared.node).people().is_subset(known) {
+                return;
+            }
         }
     }
 
