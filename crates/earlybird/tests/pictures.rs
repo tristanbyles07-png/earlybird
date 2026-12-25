@@ -330,6 +330,8 @@ fn pictures_for_the_readme() {
     ada.click("Join Lounge");
     until("in the call", || ada.shows(calling));
     ada.go_to("Friends");
+    ada.click("Voice channel Lounge");
+    until("she is on the page of the call", || ada.part("lounge").is_some());
     ada.press("share");
     until("the film can be chosen", || ada.shows("Film night"));
     ada.click("Film night");
@@ -343,6 +345,8 @@ fn pictures_for_the_readme() {
     ada.tell("move 400 20");
     pause(2500);
     ada.picture("call");
+    ada.click("Channel general");
+    ada.tell("move 400 20");
     ada.press("light");
     pause(1500);
     ada.picture("day");
