@@ -17,8 +17,8 @@ crons = ["17 * * * *"]
 [[d1_databases]]
 binding = "TABLES"
 database_name = "earlybird-mailbox"
-# Which one is only known once it has been made.
-database_id = "00000000-0000-0000-0000-000000000000"
+# The one of whoever publishes Earlybird. It opens nothing without their account. For your own, put yours here.
+database_id = "c23bb39e-0cb7-4c94-a214-ba12b9109fda"
 
 [[r2_buckets]]
 binding = "PIECES"

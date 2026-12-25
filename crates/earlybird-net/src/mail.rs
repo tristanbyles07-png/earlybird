@@ -17,8 +17,8 @@ use sha2::{Digest, Sha256};
 
 use crate::Reach;
 
-/// Where ours is. There is none yet.
-const ADDRESS: Option<&str> = None;
+/// Where ours is. How it got there is in `docs/mailbox.md`.
+const ADDRESS: Option<&str> = Some("https://earlybird-mailbox.earlybird-chat.workers.dev");
 /// The folder of the one to use when nothing outside this computer may be contacted.
 const TEST_MAILBOX: &str = "EARLYBIRD_TEST_MAILBOX";
 /// No answer is longer than a list of parcels, and no piece than this.
