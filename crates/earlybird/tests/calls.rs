@@ -307,3 +307,39 @@ fn a_guest_comes_into_the_call_and_is_put_out() {
     pause(300);
     cy.picture("put-out");
 }
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_key_is_held_to_talk() {
+    let [ada, bo] = ["ada", "bo"].map(|name| Desk::open("key-to-talk", name, SIZE, &[]));
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.key("escape");
+    pause(300);
+    go_in(&ada);
+    go_in(&bo);
+    // Longer than anyone still shows as speaking once they have stopped.
+    let quiet = |what: &str| {
+        pause(900);
+        assert!((0..20).all(|_| bo.shows("Ada in voice")), "{what}");
+        println!("ok   {what}");
+    };
+    let heard = |what: &str| until(what, || bo.shows("Ada in voice, speaking"));
+    heard("Bo hears Ada");
+    open_voice_settings(&ada);
+    ada.click("You are heard: While you hold a key");
+    until("there is a key", || ada.part("key-to-talk").is_some());
+    quiet("Bo hears nothing while it is not held");
+    ada.picture("settings");
+    ada.press("key-to-talk");
+    until("it waits for a key", || ada.shows("Key to talk: Press a key…"));
+    // Holds the right Ctrl key, as far as tests are concerned.
+    ada.key("f7");
+    until("that is the one", || ada.part("key-to-talk").is_some() && !ada.shows("Key to talk: Press a key…"));
+    heard("Bo hears Ada while it is held");
+    ada.key("f7");
+    quiet("Bo hears nothing once Ada lets go");
+    ada.click("You are heard: When you speak");
+    heard("talking is enough again");
+}

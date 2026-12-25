@@ -136,7 +136,8 @@ screens by themselves.
 
 A new server has a voice channel called Lounge. Owners and admins add more
 with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
-Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
+Ctrl+Shift+D deafens. Your voice is sent when Earlybird hears you talk, or, if you
+like that better, while you hold a key.
 Pick your microphone and headphones in Settings, under Voice and screen.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
@@ -156,6 +157,10 @@ Pick your microphone and headphones in Settings, under Voice and screen.
   move the handle just past the thin line, which marks the loudest key. If they
   miss some of your words, move it to the left. The handle has a place of its own
   for each microphone, and on *Automatic* it moves by itself.
+- Rather open the microphone yourself? In Settings, under **Voice and screen**, choose *While
+  you hold a key*, and which key. A button on the side of your mouse works too. It works
+  whichever program is in front, except one that runs as administrator: Windows does not
+  tell Earlybird about keys then. Earlybird only ever asks Windows about that one key.
 - Once you speak, all of it is sent until you stop, so the gauge does not take a
   keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than

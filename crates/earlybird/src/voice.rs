@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use earlybird_core::{EventId, Key, Node, ServerId};
+use earlybird_voice::keys::{self, KeyCode};
 use earlybird_voice::{
     Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
 };
@@ -30,6 +31,9 @@ pub const INPUT: &str = "voice/input";
 pub const OUTPUT: &str = "voice/output";
 /// The one holding what to do about noise around the microphone, and what it says for each choice.
 const NOISE: &str = "voice/noise";
+/// The one saying that a key has to be held to talk, and the one with its number.
+const BY_KEY: &str = "voice/by key";
+const KEY: &str = "voice/key";
 /// The one holding what is too quiet to be sent from each microphone.
 pub const CUTS: &str = "voice/cuts";
 const NOISES: [(Noise, &str); 3] = [(Noise::Off, "off"), (Noise::Standard, "standard"), (Noise::Strong, "strong")];
@@ -70,6 +74,12 @@ pub fn microphone_id(node: &Node) -> Option<String> {
 pub fn noise(node: &Node) -> Noise {
     let saved = node.setting(NOISE);
     NOISES.into_iter().find(|(_, name)| saved.as_deref() == Some(name)).map_or_else(Noise::default, |(noise, _)| noise)
+}
+
+/// Whether one has to hold a key to be heard, and which one that is, or would be.
+pub fn key(node: &Node) -> (bool, KeyCode) {
+    let chosen = node.setting(KEY).and_then(|key| key.parse().ok()).filter(|key| keys::can_be_held(*key));
+    (node.setting(BY_KEY).as_deref() == Some("yes"), chosen.unwrap_or(keys::RIGHT_CTRL))
 }
 
 /// Every microphone there is, or all one can listen with. A build that tests can drive makes them up as well.
@@ -160,6 +170,8 @@ impl Earlybird {
         let screen = ScreenLinks { heard: self.client.share_heard(), said: self.client.share_said() };
         let session = Session::start(audio, muted, deafened, noise, heard, self.client.voice_said(), screen)?;
         session.set_cuts(cuts(&node));
+        let (by_key, key) = key(&node);
+        session.set_key(by_key.then_some(key));
         Ok(session)
     }
 
@@ -243,6 +255,18 @@ impl Earlybird {
         let name = NOISES.into_iter().find(|(one, _)| *one == noise).map_or("", |(_, name)| name);
         let saved = self.client.node().set_setting(NOISE, name);
         self.sessions().for_each(|session| session.set_noise(noise));
+        self.report(saved, window, cx);
+    }
+
+    /// Remembers whether a key has to be held to be heard, and which one. A test hears us without.
+    pub fn choose_key(&mut self, by_key: bool, key: KeyCode, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.client.node();
+        let saved = node.set_setting(BY_KEY, if by_key { "yes" } else { "" });
+        let saved = saved.and_then(|()| node.set_setting(KEY, &key.to_string()));
+        drop(node);
+        if let Some(call) = &self.call {
+            call.session.set_key(by_key.then_some(key));
+        }
         self.report(saved, window, cx);
     }
 
@@ -445,12 +469,19 @@ impl Earlybird {
     }
 }
 
+/// What the button says that mutes us. Whoever holds a key to talk may have forgotten which.
+pub fn mute_hint(app: &Earlybird) -> String {
+    let (by_key, key) = key(&app.client.node());
+    let first = if by_key { format!("Hold {} to talk. ", keys::name(key)) } else { String::new() };
+    first + "Mute (Ctrl+Shift+M)"
+}
+
 /// Turns our microphone off, or on again.
 pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
     let button = if app.muted || app.deafened {
         tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(palette(cx).danger)
     } else {
-        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)")
+        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)").tooltip(mute_hint(app))
     };
     button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
 }

@@ -17,4 +17,4 @@ sonora-fft = "0.3.0"
 flate2 = "1.1.11"
 # libopus, the reference Opus codec, translated to Rust (no C toolchain).
 unsafe-libopus = "0.2.0"
-windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }

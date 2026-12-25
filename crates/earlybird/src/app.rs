@@ -1138,7 +1138,7 @@ impl Render for Earlybird {
         #[cfg(feature = "driver")]
         let page = page
             .on_key_down(crate::files::stand_in_for_a_hand)
-            .on_key_down(cx.listener(crate::shown::stand_in_for_a_copy));
+            .on_key_down(cx.listener(crate::shown::stand_in_for_hands));
         page
     }
 }

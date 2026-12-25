@@ -7,6 +7,7 @@ mod codec;
 mod devices;
 mod engine;
 mod jitter;
+pub mod keys;
 mod noise;
 mod pack;
 mod priority;

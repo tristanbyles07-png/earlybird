@@ -13,7 +13,7 @@ use super::{GOLD, Kind, button, view_of};
 use crate::app::Earlybird;
 use crate::screen::Place;
 use crate::settings::Section;
-use crate::voice::occupants;
+use crate::voice::{mute_hint, occupants};
 use crate::{dialogs, extras, pages};
 
 /// How high the bar is, and how much room is around it.
@@ -97,7 +97,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let mute = if muted {
         act("mute", IconName::MicOff, "Unmute", "Unmute (Ctrl+Shift+M)", true, worded)
     } else {
-        act("mute", IconName::Mic, "Mute", "Mute (Ctrl+Shift+M)", false, worded)
+        act("mute", IconName::Mic, "Mute", "Mute (Ctrl+Shift+M)", false, worded).tooltip(mute_hint(app))
     };
     let deafen = if deafened {
         act("deafen", IconName::HeadphoneOff, "Hear again", "Undeafen (Ctrl+Shift+D)", true, worded)

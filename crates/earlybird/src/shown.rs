@@ -6,6 +6,8 @@ use anyhow::{Context as _, Result, ensure};
 use chrono::Local;
 use earlybird_core::{Key, Shared};
 use earlybird_net::DownloadState;
+#[cfg(feature = "driver")]
+use earlybird_voice::keys;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, WindowExt};
@@ -285,14 +287,14 @@ pub fn pasted(app: &mut Earlybird, copied: &ClipboardItem, window: &mut Window, 
     true
 }
 
-/// Tests leave what this PC has copied alone. F8 pastes the picture they share instead.
+/// Tests leave what this PC has copied alone, and its keyboard. F8 pastes the picture they share instead, and F7 holds the
+/// right Ctrl key or lets go of it.
 #[cfg(feature = "driver")]
-pub fn stand_in_for_a_copy(
-    app: &mut Earlybird,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut Context<Earlybird>,
-) {
+pub fn stand_in_for_hands(app: &mut Earlybird, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Earlybird>) {
+    if event.keystroke.key == "f7" {
+        let held = keys::pretended().is_none().then_some(keys::RIGHT_CTRL);
+        keys::pretend(held);
+    }
     let picture = std::env::var_os("EARLYBIRD_TEST_SHARE").filter(|_| event.keystroke.key == "f8");
     if let Some(data) = picture.and_then(|path| std::fs::read(path).ok()) {
         let copied = ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, data));

@@ -1,8 +1,10 @@
 //! The settings of the app, each on a page of its own.
 
+use std::time::Duration;
+
 use earlybird_core::Key;
 use earlybird_net::Reach;
-use earlybird_voice::{DeviceInfo, Noise};
+use earlybird_voice::{DeviceInfo, Noise, keys};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -82,6 +84,8 @@ struct VoiceParts {
     /// What the microphone and the speakers in use are called.
     names: [SharedString; 2],
     gauge: Entity<Gauge>,
+    /// Waits for the key that is to be held to talk.
+    picking: Option<Task<()>>,
 }
 
 /// Microphones first, and then speakers.
@@ -112,7 +116,7 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
     let voice = (section == Section::Voice).then(|| {
         let chosen = |key| app.client.node().setting(key).unwrap_or_default();
         let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
-        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx) }
+        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx), picking: None }
     });
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
@@ -235,7 +239,7 @@ impl Settings {
     }
 
     fn voice(&self, cx: &mut Context<Self>) -> Div {
-        let Some(VoiceParts { names, gauge }) = &self.voice else { return div() };
+        let Some(VoiceParts { names, gauge, .. }) = &self.voice else { return div() };
         let wide = px((pages::room(self.app.read(cx)).min(WIDEST) - BETWEEN) / 2.);
         let lists = [0, 1].map(|which| {
             let list = Self::device_list(which, names[which].clone(), wide, cx);
@@ -246,6 +250,7 @@ impl Settings {
             .flex_col()
             .gap_6()
             .child(div().flex().gap(px(BETWEEN)).children(lists))
+            .child(self.when_heard(cx))
             .child(self.noise(cx))
             .child(gauge.clone())
             .child(note(
@@ -290,6 +295,78 @@ impl Settings {
             voice.names[which] = name.into();
             voice.gauge.update(cx, |gauge, cx| gauge.follow_choice(window, cx));
         }
+    }
+
+    /// Whether talking is enough to be heard, or a key has to be held.
+    fn when_heard(&self, cx: &mut Context<Self>) -> Div {
+        let (by_key, key) = voice::key(&self.app.read(cx).client.node());
+        let choices = [(false, "When you speak"), (true, "While you hold a key")].map(|(this_one, label)| {
+            choice(("heard", usize::from(this_one)), label, this_one == by_key, cx)
+                .accessibility_label(format!("You are heard: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.stop_picking();
+                    this.act(|app, window, cx| app.choose_key(this_one, key, window, cx), window, cx);
+                }))
+        });
+        let picking = self.voice.as_ref().is_some_and(|voice| voice.picking.is_some());
+        let name = if picking { "Press a key…".to_owned() } else { keys::name(key) };
+        let chosen = by_key.then(|| {
+            Button::new("key-to-talk")
+                .accessibility_label(format!("Key to talk: {name}"))
+                .label(name)
+                .selected(picking)
+                .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx)))
+        });
+        let about = if by_key {
+            "It works whichever program is in front, so choose one you do not type with, such as the right Ctrl key or a \
+             button on the side of your mouse. In the test below you are heard without it."
+        } else {
+            "The microphone opens by itself when you talk."
+        };
+        part("YOU ARE HEARD", cx)
+            .child(div().flex().items_center().gap_2().children(choices).children(chosen))
+            .child(note(about, cx))
+    }
+
+    fn stop_picking(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.picking = None;
+        }
+    }
+
+    /// Takes the next key that is pressed while this window is in front. Esc, or a second click, keeps the one before.
+    fn pick_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(voice) = &mut self.voice else { return };
+        if voice.picking.take().is_some() {
+            return cx.notify();
+        }
+        let held = || if cfg!(feature = "driver") { keys::pretended().into_iter().collect() } else { keys::held() };
+        voice.picking = Some(cx.spawn_in(window, async move |this, cx| {
+            // The one that pressed this button may still be down.
+            let mut before = held();
+            loop {
+                cx.background_executor().timer(Duration::from_millis(15)).await;
+                let now = held();
+                before.retain(|key| now.contains(key));
+                let new = now.into_iter().find(|key| !before.contains(key));
+                let done = this.update_in(cx, |this, window, cx| {
+                    let away = !cfg!(feature = "driver") && (!window.is_window_active() || keys::is_escape_down());
+                    if new.is_none() && !away {
+                        return false;
+                    }
+                    if let Some(key) = new.filter(|_| !away) {
+                        this.act(|app, window, cx| app.choose_key(true, key, window, cx), window, cx);
+                    }
+                    cx.notify();
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.stop_picking());
+        }));
+        cx.notify();
     }
 
     fn noise(&self, cx: &mut Context<Self>) -> Div {

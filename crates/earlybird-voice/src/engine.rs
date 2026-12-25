@@ -20,6 +20,8 @@ use crate::{BLOCK, FRAME, MAX_PACKET, PeerId, SAMPLE_RATE};
 const GATE_LEVEL: f32 = 0.0056;
 /// ...and stays open this many frames after it drops (300 ms).
 const GATE_HOLD: u32 = 15;
+/// Whoever holds a key to talk lets go of it on their last word, so that is still sent (200 ms).
+const KEY_HOLD: u32 = 10;
 /// Frames from before it opened that are sent too, so first syllables are not clipped. A listener waits for this many
 /// and one more before playing, so they cost no delay.
 const LEAD_IN: usize = 2;
@@ -202,6 +204,8 @@ pub struct Engine {
     mixed: VecDeque<f32>,
     muted: bool,
     deafened: bool,
+    /// Whether the key is held that one holds to talk, if there is one.
+    key: Option<bool>,
 }
 
 pub(crate) fn level(samples: &[f32]) -> f32 {
@@ -339,6 +343,7 @@ impl Engine {
             mixed: VecDeque::new(),
             muted: false,
             deafened: false,
+            key: None,
         };
         engine.set_capture_rate(capture_rate)?;
         Ok(engine)
@@ -398,6 +403,11 @@ impl Engine {
             self.held.clear();
             self.open_for = 0;
         }
+    }
+
+    /// With a key to hold, what the microphone hears is sent while it is held, and never otherwise.
+    pub fn set_key(&mut self, held: Option<bool>) {
+        self.key = held;
     }
 
     pub fn set_deafened(&mut self, deafened: bool) {
@@ -473,7 +483,12 @@ impl Engine {
         // from a loss.
         let number = self.number;
         self.number = self.number.wrapping_add(1);
-        self.open_for = if self.is_speech(&frame, before) { GATE_HOLD } else { self.open_for.saturating_sub(1) };
+        let speech = self.is_speech(&frame, before);
+        self.open_for = match self.key {
+            None if speech => GATE_HOLD,
+            Some(true) => KEY_HOLD,
+            _ => self.open_for.saturating_sub(1),
+        };
         let open = self.open_for > 0 && !self.muted;
         self.sending = open;
         if open {
@@ -481,6 +496,9 @@ impl Engine {
             while let Some((number, frame)) = self.held.pop_front() {
                 packets.push(self.encode(number, &frame[..])?);
             }
+        } else if self.key.is_some() {
+            // Nothing from before the key was pressed.
+            self.held.clear();
         } else if !self.muted {
             if self.held.len() == LEAD_IN {
                 self.held.pop_front();
