@@ -8,6 +8,7 @@ use earlybird_voice::{DeviceInfo, Noise, keys};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Selectable};
@@ -15,14 +16,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
+use crate::birds::maker::{DOT, ringed, rings, row_of};
 use crate::design::{Design, Light, corner, letters, quietly};
 use crate::format::{day_label, hex, local};
 use crate::notices::Messages;
 use crate::pages::{self, boxed, head, note, part};
+use crate::skies::ours::{self, Ours};
+use crate::skies::view::View;
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, mood, notices, sounds, tray, voice};
+use crate::{chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -78,6 +82,8 @@ pub struct Settings {
     voice: Option<VoiceParts>,
     /// Whether Windows holds our notifications back.
     held_back: bool,
+    /// Mixes a colour for our own messages.
+    mixer: Option<(Entity<ColorPickerState>, Subscription)>,
     /// Draws how far an update is.
     _updates: Subscription,
 }
@@ -114,7 +120,7 @@ fn in_use(chosen: &str, found: &[DeviceInfo]) -> String {
 /// The page itself.
 pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
     let (entity, me) = (cx.entity(), app.client.node().me());
-    let updates = app.updates.clone();
+    let (updates, ours) = (app.updates.clone(), app.ours);
     let voice = (section == Section::Voice).then(|| {
         let chosen = |key| app.client.node().setting(key).unwrap_or_default();
         let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
@@ -123,9 +129,22 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
         let held_back = section == Section::Away && notices::are_held_back();
-        Settings { app: entity, me, open: section, voice, held_back, _updates: updates }
+        let mixer = (section == Section::Look).then(|| mixer(ours, window, cx));
+        Settings { app: entity, me, open: section, voice, held_back, mixer, _updates: updates }
     });
     settings.into()
+}
+
+fn mixer(ours: Ours, window: &mut Window, cx: &mut Context<Settings>) -> (Entity<ColorPickerState>, Subscription) {
+    let Ours::Plain(now) = ours else { return mixer(Ours::Plain(ours::PLAIN[0].1), window, cx) };
+    let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(rgb(now)));
+    let changes = cx.subscribe_in(&state, window, |this, _, event, window, cx| {
+        let ColorPickerEvent::Change(colour) = event;
+        if let Some(colour) = *colour {
+            this.act(|app, window, cx| app.use_ours(Ours::mixed(colour), window, cx), window, cx);
+        }
+    });
+    (state, changes)
 }
 
 /// The ring beside things to choose from, filled for the one chosen.
@@ -216,7 +235,8 @@ impl Settings {
                         },
                     ))
                 });
-                part("LIGHT", cx).child(div().flex().gap_2().children(lights))
+                let light = part("LIGHT", cx).child(div().flex().gap_2().children(lights));
+                div().flex().flex_col().gap_6().child(light).child(self.own_messages(cx))
             }
             Design::Simple => part("THEME", cx).child(looks::chooser(&self.app, cx)),
         };
@@ -238,6 +258,75 @@ impl Settings {
                     .child(div().flex().gap_2().children(motions))
                     .child(note("In lists and messages. On a profile they always play.", cx)),
             )
+    }
+
+    /// What lies behind the messages we send, with one to see it on.
+    fn own_messages(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette(cx);
+        let (chosen, here) = {
+            let app = self.app.read(cx);
+            (app.ours, app.server.map_or(View::City, |id| skies::view_of(app, &id)))
+        };
+        let cell = |ours: Ours, cx: &mut Context<Self>| {
+            let icon = Icon::new(IconName::Mountain).size(px(20.)).text_color(white());
+            let inside = div()
+                .size(px(DOT))
+                .rounded_full()
+                .bg(ours.behind(here))
+                // Some are as dark as the page, or as bright.
+                .border_1()
+                .border_color(p.muted.opacity(0.45))
+                .flex()
+                .items_center()
+                .justify_center()
+                .children((ours == Ours::Here).then_some(icon));
+            let label = format!("Your messages: {}", ours.name());
+            ringed(SharedString::from(label.clone()), label, ours == chosen, DOT / 2., cx)
+                .test_support()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.use_ours(ours, window, cx), window, cx);
+                    // So that mixing goes on from there.
+                    if let (Ours::Plain(colour), Some((mixer, _))) = (ours, &this.mixer) {
+                        mixer.update(cx, |mixer, cx| mixer.set_value(rgb(colour), window, cx));
+                    }
+                }))
+                .child(inside)
+        };
+        let blends: Vec<_> =
+            std::iter::once(Ours::Here).chain(View::ALL.map(Ours::Blend)).map(|ours| cell(ours, cx)).collect();
+        let plain: Vec<_> = ours::PLAIN.iter().map(|(_, colour)| cell(Ours::Plain(*colour), cx)).collect();
+        let is_plain = matches!(chosen, Ours::Plain(_));
+        let named = |on: bool| on.then(|| chosen.name());
+        let mix = self.mixer.as_ref().map(|(mixer, _)| {
+            let opened = mixer.clone();
+            let open = Button::new("mix").label("Mix your own").on_click(move |_, _, cx| {
+                opened.update(cx, |mixer, cx| mixer.set_open(true, cx));
+            });
+            let picker = ColorPicker::new(mixer).accessibility_label("The colour you mix");
+            div().flex().items_center().gap_3().child(picker).child(open)
+        });
+        let said = div()
+            .max_w(px(420.))
+            .px(px(17.))
+            .py(px(11.))
+            .rounded(px(20.))
+            .rounded_br(px(6.))
+            .bg(chosen.behind(here))
+            .text_color(chosen.ink())
+            .child("This is how the messages you send look");
+        let shown = boxed(cx).p(px(16.)).flex().justify_end().child(said);
+        part("YOUR MESSAGES", cx)
+            .child(shown)
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(row_of("Two colours", named(!is_plain), cx).child(rings(blends)))
+                    .child(row_of("One colour", named(is_plain), cx).child(rings(plain)).children(mix)),
+            )
+            .child(note("Only you see this. Your friends choose for themselves.", cx))
     }
 
     fn voice(&self, cx: &mut Context<Self>) -> Div {

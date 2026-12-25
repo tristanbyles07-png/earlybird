@@ -184,6 +184,27 @@ fn page(desk: &Desk, kind: &str, page: &str) {
     desk.picture(&page.to_lowercase().replace([' ', ','], "-"));
 }
 
+/// Chooses what lies behind the messages one sends, on the page that is open.
+fn own_messages(ada: &Desk) {
+    let behind = |name: &str| format!("Your messages: {name}");
+    assert!(ada.shows(&behind("As the view behind them, chosen")));
+    ada.tell("move id:page");
+    ada.tell("scroll 760 450 0 -2000");
+    pause(300);
+    ada.click(&behind("Sea after rain"));
+    until("two other colours", || ada.shows(&behind("Sea after rain, chosen")));
+    ada.click(&behind("Gold"));
+    until("one colour", || ada.shows(&behind("Gold, chosen")));
+    pause(300);
+    ada.picture("own-colour-by-day");
+    ada.press("mix");
+    until("one can mix a colour", || ada.shows("HSLA"));
+    pause(300);
+    ada.picture("own-colour-mixed");
+    ada.key("escape");
+    until("the picker closes", || !ada.shows("HSLA"));
+}
+
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn a_look_at_the_settings() {
@@ -309,6 +330,9 @@ fn a_look_at_the_settings() {
     ada.click(if in_skies { "Light: Day" } else { "Light" });
     pause(400);
     ada.picture("look-by-day");
+    if in_skies {
+        own_messages(&ada);
+    }
     page(&ada, "Settings", "You");
     // Over to the other design and back, with the page still open.
     let (own, other) = if in_skies { ("Skies", "Simple") } else { ("Simple", "Skies") };
@@ -328,6 +352,15 @@ fn a_look_at_the_settings() {
     ada.click("Friends");
     pause(500);
     ada.picture("friends");
+    if in_skies {
+        // Her own words are on the colour she chose, also when she comes back.
+        let ada = Desk::open_with(ada.close(), "skies-settings", "ada-again", SIZE, &[]);
+        until("she is back", || ada.shows("Server Night owls") || ada.shows("Night owls"));
+        ada.go_to("Night owls");
+        until("her words are there", || ada.shows("Ada: Who is awake?"));
+        pause(400);
+        ada.picture("own-colour");
+    }
 }
 
 #[test]

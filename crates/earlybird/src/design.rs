@@ -77,8 +77,11 @@ pub struct Style {
     pub code: f32,
     /// The letters of headings.
     pub heading: SharedString,
-    /// Behind messages. In Skies some of the view is seen through it.
+    /// Behind messages. In Skies hardly any of the view is seen through it.
     pub sheet: Hsla,
+    /// Behind a channel in the list, and one pointed at.
+    pub row: Hsla,
+    pub row_pointed: Hsla,
     /// Words right on the sky, quieter ones, and what lies between them and it.
     pub ink: Hsla,
     pub soft: Hsla,
@@ -127,6 +130,8 @@ fn simple(look: &Look) -> Style {
         code: 4.,
         heading: SYSTEM.into(),
         sheet: p.bg,
+        row: p.sidebar,
+        row_pointed: p.hover,
         ink: p.bright,
         soft: p.muted,
         over_sky: p.hover,
@@ -151,7 +156,9 @@ pub fn skies(night: bool) -> Style {
         said: 16.,
         code: 12.,
         heading: HEADINGS.into(),
-        sheet: of(0x0B0B1DD6, 0xFFFFFFE6),
+        sheet: of(0x0B0B1DF7, 0xFFFFFFF7),
+        row: of(0x1C1B38E0, 0xFFFFFFB8),
+        row_pointed: of(0x2A2950E8, 0xFFFFFFDB),
         ink: of(0xFFFFFFFF, 0x1B1C3BFF),
         soft: of(0xE9E6F5FF, 0x3D3F63FF),
         over_sky: of(0x0405184D, 0xFFFFFF80),

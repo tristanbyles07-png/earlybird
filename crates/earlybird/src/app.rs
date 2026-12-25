@@ -34,6 +34,7 @@ use crate::replies::Answers;
 use crate::roles::Sight;
 use crate::settings::Section;
 use crate::skies::moves::Moves;
+use crate::skies::ours::Ours;
 use crate::skies::rail::Rail;
 use crate::sounds::Kept;
 use crate::stage::{self, Stage};
@@ -98,6 +99,9 @@ pub struct Earlybird {
     pub looks: Vec<Look>,
     /// Whether photos that are GIFs play all the time, or only when pointed at.
     pub always_move: bool,
+    /// What lies behind our own messages in Skies, and what writes it down.
+    pub ours: Ours,
+    pub keeping_ours: Option<Task<()>>,
     /// What the pointer is on.
     pub pointed: Option<Pointed>,
     /// Whether there is anything in the message box.
@@ -271,6 +275,7 @@ impl Earlybird {
         let (look, looks) = looks::kept(&client.node());
         // They play unless someone chose otherwise: a GIF that stays still looks broken to whoever picked it.
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() != Some("off");
+        let ours = Ours::kept(&client.node());
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
@@ -335,6 +340,8 @@ impl Earlybird {
             look,
             looks,
             always_move,
+            ours,
+            keeping_ours: None,
             pointed: None,
             writing: false,
             tagging: None,

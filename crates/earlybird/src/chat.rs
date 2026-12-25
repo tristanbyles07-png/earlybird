@@ -28,7 +28,7 @@ use crate::roles::tinted;
 use crate::search;
 use crate::shown;
 use crate::sidebar::{COLUMN, RAIL, find, tool};
-use crate::skies::{sky::ours, view_here};
+use crate::skies::view_here;
 use crate::tagging;
 use crate::talks;
 use crate::theme::palette;
@@ -583,7 +583,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         }
         let around = around.px(px(17.)).py(px(11.)).rounded(px(20.));
         if mine {
-            around.rounded_br(px(6.)).bg(ours(view_here(app))).text_color(white())
+            around.rounded_br(px(6.)).bg(app.ours.behind(view_here(app))).text_color(app.ours.ink())
         } else {
             let around = around.rounded_tl(px(6.)).bg(p.surface).text_color(p.text);
             around.when(m.tags_us, |this| this.border_2().border_color(p.gold))
@@ -692,7 +692,8 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
                 .child(SharedString::from(text.to_owned()))
                 .into_any_element()
         } else {
-            emoji::text(app, text, m.mine && style.design == Design::Skies, cx).into_any_element()
+            emoji::text(app, text, (m.mine && style.design == Design::Skies).then(|| app.ours.ink()), cx)
+                .into_any_element()
         });
     }
     let cards = cards.into_iter().chain(codes::cards(&m.text, m.mine, cx)).collect();

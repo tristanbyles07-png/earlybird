@@ -14,6 +14,8 @@
   screen, share yours and leave, so that your chats stay free of it. Everywhere else, the top of the window says which one
   you are in. If you like to chat beside a stream, there is a button for that
 - In Skies, your servers slide out of the crow with a click, with how much is new in each. A double-click goes home
+- In Skies, choose what your own messages look like: the two colours of the view as before, those of another view, or one
+  colour, which you can mix yourself. In Settings, under Look. Only you see it
 - While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
   window. It pauses while another window is in front, and you can minimize it to save the work
 - Pictures you share are seen in the conversation, as soon as they have arrived, and large with a click. GIFs play. Videos
@@ -40,6 +42,7 @@
 - Someone with a very slow connection no longer makes Earlybird use more and more memory
 - In Skies, a screen you watch has round corners, like the rest of the app
 - In Skies, every channel is a bubble of its own, clear of the conversation beside it
+- In Skies, conversations and channels are hardly see-through any more, so that the view behind them does not get in the way
 - Scroll bars are slim and round, in the colours of the app
 
 ### Fixed
