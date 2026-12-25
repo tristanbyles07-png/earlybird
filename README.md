@@ -96,7 +96,7 @@ together.</sub>
 | **Servers and channels** | Replies, reactions, threads, tags, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a locked mailbox |
 | **Files and folders** | [Any size](docs/images/files.png), dragged into the chat and sent straight from your PC. Up to 100 MB also waits, locked, for friends who are away. A download that stops goes on where it was |
-| **Voice** | [Click a channel to join](docs/images/call.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
+| **Voice** | [Click a channel to join](docs/images/lounge.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
 | **Screen sharing** | [A screen or one window](docs/images/go-live.png), with its sound, at up to 1440p and 60 frames a second. It uses your graphics card, and adapts when a connection cannot keep up |
 | **All at once** | Files make room for calls and streams on the same connection. On five made-up home connections, streams kept 59 to 60 pictures a second meanwhile. [Measurements](docs/development.md#measured) |
 | **Roles** | [A name, a colour or two](docs/images/role.png), what its people may do, and a place of its own in the member list |

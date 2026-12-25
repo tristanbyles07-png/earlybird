@@ -379,22 +379,20 @@ fn pictures_for_the_readme() {
     until("it is away", || ada.part("own-stream").is_none());
     ada.tell("move 400 20");
     pause(2500);
-    ada.picture("call");
     ada.click("Channel general");
     ada.tell("move 400 20");
     ada.press("light");
     pause(1500);
     ada.picture("day");
     ada.press("light");
-    // As Windows shows it, because the graphics card draws the stream into the window by itself.
-    let stage = bo.part("stage").unwrap();
-    for part in [0.4, 0.45] {
-        bo.tell(&format!("move {} {}", stage.left + stage.width * part, stage.top + stage.height * part));
-    }
-    until("there are controls", || bo.shows("Full screen (F11)"));
+    // As Windows shows it, because the graphics card draws the stream into the window by itself. The pointer is
+    // elsewhere, so nothing is over the film.
+    bo.tell("move 400 20");
+    pause(4000);
     bo.photo(bo.window("Earlybird"), "watching");
 
     // The other design, with the same server open.
+    ada.click("Stop sharing (Ctrl+Shift+S)");
     ada.key("ctrl-,");
     until("the settings are open", || ada.shows("Look"));
     ada.click("Look");
