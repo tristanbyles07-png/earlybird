@@ -48,7 +48,7 @@ fn everything_is_still_there() {
     ada.press("message");
     until("Ada is where she can write to Bo", || ada.shows("Conversation Bo"));
     say(&ada, "just between us");
-    bo.click("Home");
+    bo.go_home();
     until("Bo is told", || bo.shows("Conversation Ada"));
     bo.click("Conversation Ada");
     until("Bo reads it", || bo.shows("Ada: just between us"));
@@ -72,7 +72,7 @@ fn everything_is_still_there() {
     bo.key("ctrl-a");
     say(&bo, "yes");
     until("Ada hears back", || {
-        ada.click("Home");
+        ada.go_home();
         ada.shows("Conversation Bo")
     });
     assert_eq!(bo.half_written(), "");

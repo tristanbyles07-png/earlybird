@@ -166,6 +166,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         names: false,
         ink: rgb(view.colours().open.near).into(),
         gold: rgb(GOLD).into(),
+        plates: false,
     };
     let wire = wire(app, hang, here.into_iter().map(Seat::here).collect(), 20_000, cx);
 

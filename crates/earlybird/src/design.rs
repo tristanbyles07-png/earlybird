@@ -2,6 +2,7 @@
 //! heights and letters. Parts take these from here. What a design puts together differently asks `is_skies`.
 
 use earlybird_core::Node;
+use gpui_kit::base::{ScrollbarStyles, ScrollbarThumbStyle, ScrollbarTrackStyle};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Theme, WindowExt};
 use gpui_kit::prelude::*;
@@ -185,6 +186,43 @@ pub fn apply(design: Design, night: bool, look: &Look, cx: &mut App) {
             theme.notification.margins.top = px(skies::frame::TOP + 8.);
         }
     });
+    scroll_bars(design, night, cx);
+}
+
+/// How wide a scroll bar is, and how far from the edge.
+const BAR: f32 = 6.;
+const BAR_EDGE: f32 = 4.;
+
+/// Scroll bars are slim and round, with nothing behind them. In Skies the one that is held is of the same gold as
+/// everything else that is on.
+fn scroll_bars(design: Design, night: bool, cx: &mut App) {
+    let p = palette(cx);
+    let (still, pointed, held) = match (design, night) {
+        (Design::Skies, true) => (rgba(0xFFFFFF57).into(), rgba(0xFFFFFF94).into(), rgb(skies::GOLD).into()),
+        (Design::Skies, false) => (rgba(0x1D18366B).into(), rgba(0x1D1836A8).into(), rgb(0xE08A2C).into()),
+        (Design::Simple, _) => (p.muted.opacity(0.45), p.muted.opacity(0.75), p.accent),
+    };
+    Theme::update(cx, |theme| {
+        theme.colors.scrollbar = transparent_black();
+        theme.colors.scrollbar_thumb = still;
+        theme.colors.scrollbar_thumb_hover = pointed;
+    });
+    // The toolkit has no colour for the one that is held, nor a width. It forgets these with every update of the theme.
+    let thumb = move |colour: Hsla| {
+        move |style: ScrollbarThumbStyle| {
+            style.bg(colour).width(px(BAR)).inset(px(BAR_EDGE)).radius(px(BAR / 2.)).min_length(px(48.))
+        }
+    };
+    let nothing = |style: ScrollbarTrackStyle| style.bg(transparent_black()).border_color(transparent_black());
+    let styles = ScrollbarStyles::default()
+        .track(nothing)
+        .track_hover(nothing)
+        .track_active(nothing)
+        .thumb(thumb(still))
+        .thumb_hover(thumb(pointed))
+        .thumb_active(thumb(held));
+    let theme = cx.global_mut::<gpui_kit::base::Theme>();
+    theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
 }
 
 /// Whether Windows shows its own apps dark.

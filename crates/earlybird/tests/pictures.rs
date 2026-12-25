@@ -324,7 +324,7 @@ fn pictures_for_the_readme() {
     ada.picture("menu");
     ada.key("escape");
     pause(300);
-    ada.click("Home");
+    ada.go_home();
     pause(1000);
     ada.picture("home");
     ada.click("Join Lounge");

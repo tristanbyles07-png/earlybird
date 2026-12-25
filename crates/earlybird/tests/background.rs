@@ -102,6 +102,7 @@ fn it_goes_on_without_a_window() {
     // Bo calls.
     bo.click("Voice channel Lounge");
     until("Ada hears of the call", || ada.said("notice: Bo is in Lounge | There is a call on Friends."));
+    bo.click("Channel general");
 
     // A click on it leads there.
     click_notice(&ada);

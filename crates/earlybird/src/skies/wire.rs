@@ -11,14 +11,18 @@ use super::moves;
 use crate::app::Earlybird;
 use crate::birds::Shown;
 use crate::birds::drawing::{BOX, WIRE};
+use crate::design::style;
 use crate::model::Who;
 use crate::profile;
 use crate::voice::Person;
 
 /// The ring around whoever is talking.
 const RING: f32 = 3.;
-/// How much room the names below a wire take.
+/// How much room the names below a wire take, and that with what everybody does as well.
 const NAMES: f32 = 22.;
+/// How much room is between two faces.
+const FACES: f32 = 8.;
+pub const PLATE: f32 = 64.;
 
 /// How a wire hangs. All of it in pixels.
 #[derive(Clone, Copy)]
@@ -35,12 +39,16 @@ pub struct Wire {
     pub ink: Hsla,
     /// Around whoever is talking.
     pub gold: Hsla,
+    /// Whether what everybody does is below their name, on something dark. See `with_plates`.
+    pub plates: bool,
 }
 
 /// One place on a wire.
 pub struct Seat {
     pub who: Who,
     pub label: String,
+    /// What they do, in a word or two.
+    pub doing: &'static str,
     pub talking: bool,
     pub signs: Vec<IconName>,
     /// If they have only just come: which arrival this is.
@@ -56,6 +64,7 @@ impl Seat {
         ];
         Self {
             label: person.label(),
+            doing: person.doing(),
             talking: person.speaking,
             signs: signs.into_iter().filter(|(on, _)| *on).map(|(_, sign)| sign).collect(),
             landed: person.landed,
@@ -64,7 +73,8 @@ impl Seat {
     }
 
     pub fn here(who: Who) -> Self {
-        Self { label: format!("{} is here", who.name), talking: false, signs: Vec::new(), landed: None, who }
+        let label = format!("{} is here", who.name);
+        Self { label, doing: "Here", talking: false, signs: Vec::new(), landed: None, who }
     }
 }
 
@@ -84,7 +94,17 @@ impl Wire {
     }
 
     pub fn high(&self) -> f32 {
-        self.ends() + self.sag + 4. + if self.names { NAMES } else { 0. }
+        let below = match (self.names, self.plates) {
+            (false, _) => 0.,
+            (true, false) => NAMES,
+            (true, true) => PLATE + 8.,
+        };
+        self.ends() + self.sag + 4. + below
+    }
+
+    /// The same wire, with what everybody does below their name.
+    pub fn with_plates(self) -> Self {
+        Self { plates: true, ..self }
     }
 
     /// Where the middle of each seat is, for this many people. If they do not all fit, there are fewer seats, and the
@@ -150,43 +170,17 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
             wire = wire.child(outer.child(more.font_weight(FontWeight::BOLD).child(format!("+{}", left_out + 1))));
             break;
         }
-        let (key, name) = (one.who.key, one.who.name.clone());
-        let tip = name.clone();
-        let mut signs = div().absolute().bottom(px(size * 0.1)).right(px(-3.)).flex().gap(px(1.));
-        for sign in one.signs {
-            let mark = (size * 0.4).clamp(16., 20.);
-            signs = signs.child(
-                div()
-                    .size(px(mark))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(0x17172F))
-                    .child(Icon::new(sign).size(px(mark * 0.62)).text_color(white())),
-            );
-        }
+        let (name, doing) = (one.who.name.clone(), one.doing);
+        let signs = signs(&one.signs, size).bottom(px(size * 0.1)).right(px(-3.));
         let landed = one.landed;
         let around = size * 0.84 + 2. * RING;
         let ring = div().absolute().left(px((size - around) / 2.)).top(px(size * 0.52 - around / 2.)).size(px(around));
         let ring = one.talking.then(|| ring.rounded_full().border(px(RING)).border_color(gold).bg(gold.opacity(0.3)));
         let shown = Shown { size, whole: true, moving: one.talking, ink: hang.ink };
         let outer = outer.child(
-            div()
-                .size_full()
-                .relative()
-                .id(("voice-person", from + n))
-                .aria_label(one.label)
+            someone(&one, from + n, cx)
                 .test_support()
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.9))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    // What it hangs in may be something to click as well.
-                    cx.stop_propagation();
-                    let server = app.client.voice().map(|spot| spot.server).or(app.server);
-                    profile::show(app, key, server, window, cx);
-                }))
+                .size_full()
                 // A photo that moves does so while they speak.
                 .children(ring)
                 .child(app.bird(&one.who, shown, cx))
@@ -196,7 +190,25 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
             Some(number) => moves::landing(outer, number, top),
             None => outer.into_any_element(),
         });
-        if named {
+        if hang.plates {
+            // Below the feet, wherever the wire hangs there.
+            let wide = (step - 8.).clamp(size, 170.);
+            let line = |text: SharedString, size: f32| div().w_full().truncate().text_size(px(size)).child(text);
+            let plate = div()
+                .absolute()
+                .left(px(x - wide / 2.))
+                .top(px(y + size * 0.09 + 6.))
+                .w(px(wide))
+                .px(px(8.))
+                .py(px(6.))
+                .rounded(px(16.))
+                .bg(rgba(0x120C269E))
+                .text_center()
+                .text_color(hang.ink)
+                .child(line(name, 15.).line_height(px(20.)).font_weight(FontWeight::BOLD))
+                .child(line(doing.into(), 13.).line_height(px(17.)));
+            wire = wire.child(plate);
+        } else if named {
             wire = wire.child(
                 div()
                     .absolute()
@@ -215,6 +227,78 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
         }
     }
     wire
+}
+
+/// Somebody to click on, for all there is to know and to set about them.
+fn someone(one: &Seat, number: usize, cx: &mut Context<Earlybird>) -> Stateful<Div> {
+    let (key, tip) = (one.who.key, one.who.name.clone());
+    div()
+        .relative()
+        .id(("voice-person", number))
+        .aria_label(one.label.clone())
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(cx.listener(move |app, _, window, cx| {
+            // What they are in may be something to click as well.
+            cx.stop_propagation();
+            let server = app.client.voice().map(|spot| spot.server).or(app.server);
+            profile::show(app, key, server, window, cx);
+        }))
+}
+
+/// Small pictures of what somebody has on or off, for beside a bird this large.
+fn signs(signs: &[IconName], size: f32) -> Div {
+    let mark = (size * 0.4).clamp(16., 20.);
+    div().absolute().flex().gap(px(1.)).children(signs.iter().map(|sign| {
+        div()
+            .size(px(mark))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(0x17172F))
+            .child(Icon::new(*sign).size(px(mark * 0.62)).text_color(white()))
+    }))
+}
+
+/// Only their faces, one after another, in `wide` pixels. The last one is for the number of those who do not fit.
+pub fn faces(
+    app: &Earlybird,
+    size: f32,
+    wide: f32,
+    ink: Hsla,
+    people: Vec<Seat>,
+    from: usize,
+    cx: &mut Context<Earlybird>,
+) -> Div {
+    let gold = style(cx).talking;
+    let most = ((wide + FACES) / (size + FACES)).max(1.) as usize;
+    let fit = if people.len() > most { most - 1 } else { people.len() };
+    let left_out = people.len() - fit;
+    let mut row = div().flex().items_center().gap(px(FACES));
+    for (n, one) in people.into_iter().take(fit).enumerate() {
+        let ring =
+            one.talking.then(|| div().absolute().inset(px(-RING)).rounded_full().border(px(RING)).border_color(gold));
+        row = row.child(
+            someone(&one, from + n, cx)
+                .test_support()
+                .flex_none()
+                .size(px(size))
+                .children(ring)
+                .child(profile::face(app, &one.who, size, one.talking, cx))
+                .child(signs(&one.signs, size).bottom(px(-3.)).right(px(-4.))),
+        );
+    }
+    let more = (left_out > 0).then(|| {
+        let more = div().flex_none().size(px(size)).rounded_full().flex().items_center().justify_center();
+        more.bg(ink.opacity(0.16))
+            .text_color(ink)
+            .text_size(px(13.))
+            .font_weight(FontWeight::BOLD)
+            .child(format!("+{left_out}"))
+    });
+    row.children(more)
 }
 
 /// Names as one says them: "Bo and Cleo", "Bo, Cleo and 2 more".
@@ -237,7 +321,8 @@ mod tests {
     #[test]
     fn everybody_fits_on_the_wire() {
         for (wide, start) in [(240., Some(0.)), (440., Some(14.)), (260., None), (408., None)] {
-            let wire = Wire { size: 42., step: 52., sag: 7., wide, start, names: true, ink: white(), gold: white() };
+            let (ink, gold) = (white(), white());
+            let wire = Wire { size: 42., step: 52., sag: 7., wide, start, names: true, ink, gold, plates: false };
             for people in [0, 1, 2, 5, 30, 300] {
                 let seats = wire.seats(people);
                 assert!(seats.len() <= people && (people > 5 || seats.len() == people), "{people} on {wide}");

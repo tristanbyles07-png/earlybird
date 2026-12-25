@@ -433,7 +433,7 @@ impl Desk {
             self.click("Create or join");
         } else {
             if self.part("add-create").is_none() {
-                self.click("Home");
+                self.go_home();
             }
             // One that was saved is opened from where a server is started.
             if way == "add-saved" {
@@ -446,11 +446,20 @@ impl Desk {
         pause(300);
     }
 
+    /// Goes home, from wherever they are. In Skies a click on the crow has the servers slide out, and two go home.
+    pub fn go_home(&self) {
+        if self.in_skies() {
+            self.tell("click id:home count=2");
+        } else {
+            self.click("Home");
+        }
+    }
+
     /// Goes to a server, from wherever they are.
     pub fn go_to(&self, server: &str) {
         let server = format!("Server {server}");
         if !self.shows(&server) {
-            self.click("Home");
+            self.go_home();
             until("it is there to go to", || self.shows(&server));
         }
         // At its top, clear of whoever is in the middle of it.

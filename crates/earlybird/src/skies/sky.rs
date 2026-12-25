@@ -166,6 +166,14 @@ pub const STAND: Crop = Crop {
     ground: 84.,
     sun: (0.74, Most(180., 0.45), 64.),
 };
+/// Behind everybody in a voice channel.
+pub const WIRE: Crop = Crop {
+    land: Most(210., 0.36),
+    sky: [0.36, 0.74],
+    tall: Most(210., 0.38),
+    ground: 96.,
+    sun: (0.78, Most(230., 0.42), 88.),
+};
 /// The whole window, before there is anything else in it.
 pub const FIRST: Crop = Crop {
     land: Most(f32::MAX, 0.24),

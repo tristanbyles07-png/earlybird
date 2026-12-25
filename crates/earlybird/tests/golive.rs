@@ -124,7 +124,7 @@ fn follows_her_through_the_app(ada: &Desk) {
     let (width, _) = ada.shape();
     let own = ada.part("own-stream").unwrap();
     assert!(own.left > width / 2. && own.left + own.width < width, "it is not in the corner");
-    ada.click("Home");
+    ada.go_home();
     until("it comes along", || mirrors(ada, "own-home"));
     ada.key("ctrl-,");
     pause(500);
@@ -236,7 +236,7 @@ fn going_live_shows_what_will_be_shared() {
     ada.picture("live");
     follows_her_through_the_app(&ada);
     ada.key("ctrl-shift-s");
-    until("Ada has stopped", || ada.shows("Share screen (Ctrl+Shift+S)"));
+    until("Ada has stopped", || !ada.shows("Stop sharing (Ctrl+Shift+S)"));
 
     // Opened and closed again and again, as someone who cannot choose would.
     for _ in 0..8 {

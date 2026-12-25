@@ -28,7 +28,7 @@ fn a_server_is_answered_from_home() {
     ada.write("recipes");
     ada.key("enter");
     until("Bo has the channel", || bo.shows("Channel recipes"));
-    ada.click("Home");
+    ada.go_home();
     bo.click("Channel general");
     say(&bo, "who brings popcorn");
     until("it is at home", || ada.shows("Last on Friends: Bo in general: who brings popcorn"));
@@ -55,6 +55,7 @@ fn a_server_is_answered_from_home() {
     // While somebody is in voice, with the button this time, and at every size.
     bo.click("Voice channel Lounge");
     until("Bo is in the call", || bo.shows("Voice connected: Lounge · Friends"));
+    bo.click("Channel general");
     pause(700);
     ada.picture("in-voice");
     assert!(ada.shows("Last on Friends: Bo in general: thanks"));
@@ -75,7 +76,7 @@ fn a_server_is_answered_from_home() {
         ada.key("enter");
         until("there is another server", || ada.shows("Voice channel Lounge"));
         pause(300);
-        ada.click("Home");
+        ada.go_home();
     }
     let said = "Last on Friends: You in general: see you there";
     until("all are at home", || ada.shows(said) && ada.shows("Server Films"));
@@ -91,6 +92,7 @@ fn a_server_is_answered_from_home() {
     ada.write("I bring lemon");
     bo.click("Voice channel Lounge");
     until("Bo is in the call again", || bo.shows("Voice connected: Lounge · Friends"));
+    bo.click("Channel general");
     pause(700);
     ada.picture("many-writing");
     ada.write("ade");

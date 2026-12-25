@@ -73,6 +73,11 @@ fn fills_the_screen(window: HWND) -> bool {
     known.as_bool() && place(window) == about.rcMonitor
 }
 
+/// Whether there is what the stream was in the place of: everybody in the call in Skies, and the chat in Simple.
+fn has_the_rest(desk: &Desk) -> bool {
+    desk.part(if desk.in_skies() { "lounge" } else { "chat" }).is_some()
+}
+
 /// Ada is live with the test pattern, and Bo is in the call with her.
 fn live(name: &str) -> (Desk, Desk) {
     let ada = Desk::open("watching", &format!("{name}-ada"), SIZE, &[]);
@@ -103,18 +108,22 @@ fn a_screen_is_watched_where_the_chat_is() {
     assert!(outside(&bo).is_empty());
     let stage = bo.part("stage").unwrap();
     let (width, height) = bo.shape();
-    match bo.part("chat") {
-        // In Skies a window as wide as this one has the chat beside the stream.
-        Some(chat) if bo.in_skies() => assert!(chat.left >= stage.left + stage.width - 1., "they are on each other"),
-        Some(_) => panic!("the chat is still there"),
-        None => {
-            assert!(stage.left + stage.width >= width && stage.top + stage.height >= height, "there is room left");
-        }
-    }
+    assert!(bo.part("chat").is_none(), "the chat is still there");
     if bo.in_skies() {
-        let [left, right] = [0., 1.].map(|side| is_round(&bo, side, 1., "corners"));
+        assert!(
+            stage.left + stage.width >= width - 20. && stage.top + stage.height < height - 90.,
+            "no room for the call"
+        );
+        // In a window as wide as this one, the chat can be beside it.
+        bo.click("Show the chat beside it");
+        until("the chat is beside it", || bo.part("chat").is_some());
+        until("the stream makes room", || on_stage(&bo, "beside-chat"));
+        let (chat, stage) = (bo.part("chat").unwrap(), bo.part("stage").unwrap());
+        assert!(chat.left >= stage.left + stage.width, "they are on each other");
         // At the bottom, as a notice may lie over the top.
-        assert!(left && !right, "only the side away from the chat is round: {left} {right}");
+        assert!([0., 1.].iter().all(|side| is_round(&bo, *side, 1., "corners")), "both sides are round");
+    } else {
+        assert!(stage.left + stage.width >= width && stage.top + stage.height >= height, "there is room left");
     }
     // Something is said meanwhile.
     ada.click("Channel general");
@@ -217,6 +226,8 @@ fn a_screen_is_watched_where_the_chat_is() {
     assert!(bo.shows("Watching Ada's screen"), "the stream can no longer be heard");
 
     println!("and back");
+    // The dialog takes a moment to fade, and until then a click only closes it.
+    pause(500);
     bo.click("Show the screen you watch");
     until("the button brings it back", || on_stage(&bo, "shown"));
     bo.click("Channel general");
@@ -226,12 +237,13 @@ fn a_screen_is_watched_where_the_chat_is() {
     bo.resize((900, 560));
     until("it fits a small window", || on_stage(&bo, "small"));
     if bo.in_skies() {
-        // There is no chat beside it now.
+        // The chat makes way for it now.
+        assert!(bo.part("chat").is_none());
         let corners = [(0., 0.), (1., 0.), (0., 1.), (1., 1.)];
         until("it is round everywhere", || corners.iter().all(|(x, y)| is_round(&bo, *x, *y, "small-corners")));
     }
     point_at_stage(&bo);
-    until("with its controls", || bo.shows("Stop watching"));
+    until("with its controls", || bo.shows("Full screen (F11)"));
     bo.photo(window, "small-controls");
     bo.resize(SIZE);
     until("and the usual one", || on_stage(&bo, "usual"));
@@ -240,7 +252,7 @@ fn a_screen_is_watched_where_the_chat_is() {
     bo.key("f11");
     until("it is full at the end", || fills_the_screen(window));
     ada.key("ctrl-shift-s");
-    until("the window is as it was", || place(window) == before && bo.part("chat").is_some());
+    until("the window is as it was", || place(window) == before && has_the_rest(&bo));
     assert!(!bo.shows("Watching Ada's screen"));
     bo.photo(window, "over");
 }
@@ -257,7 +269,7 @@ fn a_screen_can_be_watched_in_a_window_of_its_own() {
     point_at_stage(&bo);
     until("the controls are there", || bo.shows("Open in its own window (Ctrl+Shift+O)"));
     bo.click("Open in its own window (Ctrl+Shift+O)");
-    until("the chat is back", || bo.part("chat").is_some() && !fills_the_screen(window));
+    until("the rest is back", || has_the_rest(&bo) && !fills_the_screen(window));
     until("the stream has a window", || {
         outside(&bo).first().is_some_and(|window| {
             let shot = bo.photo(*window, "outside");
@@ -284,7 +296,7 @@ fn a_screen_can_be_watched_in_a_window_of_its_own() {
     assert!(unsafe { IsZoomed(window) }.as_bool());
 
     bo.key("ctrl-shift-o");
-    until("the keys work too", || bo.part("chat").is_some() && outside(&bo).len() == 1);
+    until("the keys work too", || has_the_rest(&bo) && outside(&bo).len() == 1);
     bo.click("Show the screen you watch");
     until("so does the button", || on_stage(&bo, "button") && outside(&bo).is_empty());
     bo.key("ctrl-shift-o");

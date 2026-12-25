@@ -34,6 +34,7 @@ use crate::replies::Answers;
 use crate::roles::Sight;
 use crate::settings::Section;
 use crate::skies::moves::Moves;
+use crate::skies::rail::Rail;
 use crate::sounds::Kept;
 use crate::stage::{self, Stage};
 use crate::tagging::Tagging;
@@ -84,6 +85,10 @@ pub struct Earlybird {
     pub room: Size<Pixels>,
     /// Whether what the server's name opens is open. Skies only.
     pub menu_open: bool,
+    /// The servers beside the crow. Skies only.
+    pub rail: Rail,
+    /// Whether the page of the voice channel we are in is open, if there is one: see `at_lounge`.
+    pub lounge: bool,
     /// What is shown in place of the conversation, if anything is.
     pub pages: Option<Open>,
     /// Pages one has left with something on them that is not saved yet.
@@ -298,6 +303,7 @@ impl Earlybird {
         ];
         let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
+        let stage = Stage::of(&client.node());
         Self {
             client,
             data_dir,
@@ -322,6 +328,8 @@ impl Earlybird {
             light,
             room: window.viewport_size(),
             menu_open: false,
+            rail: Rail::default(),
+            lounge: false,
             pages: None,
             drafts: Vec::new(),
             look,
@@ -336,7 +344,7 @@ impl Earlybird {
             remembering: Task::ready(()),
             call: None,
             sound_check: None,
-            stage: Stage::default(),
+            stage,
             muted: false,
             deafened: false,
             chimes: Chimes::default(),
@@ -612,7 +620,8 @@ impl Earlybird {
 
     /// The channel whose messages are on screen.
     pub fn reading(&self) -> Option<EventId> {
-        self.channel.filter(|_| self.pages.is_none() && (!self.on_stage() || self.chat_beside()))
+        let elsewhere = self.on_stage() || self.at_lounge();
+        self.channel.filter(|_| self.pages.is_none() && (!elsewhere || self.chat_beside()))
     }
 
     /// Whether there is room for columns on both sides of a conversation, and for one beside a screen.
@@ -620,10 +629,16 @@ impl Earlybird {
         self.room.width >= px(skies::ROOMY)
     }
 
-    /// Whether the conversation is beside the screen we watch, instead of making way for it.
+    /// Whether the voice channel we are in has the window, with whoever is there and the screen we watch. In Simple there
+    /// is only that screen.
+    pub fn at_lounge(&self) -> bool {
+        let open = self.call.is_some() && self.pages.is_none() && (self.lounge || self.on_stage());
+        open && self.design == Design::Skies && self.main.is_none()
+    }
+
+    /// Whether the conversation is beside that, instead of making way for it.
     pub fn chat_beside(&self) -> bool {
-        let shown = self.on_stage() && !self.stage_is_full() && !self.stage.bigger;
-        shown && self.design == Design::Skies && self.is_roomy() && self.server.is_some()
+        self.at_lounge() && self.stage.chat && !self.stage_is_full() && self.is_roomy() && self.server.is_some()
     }
 
     /// Whether the people on this server are listed.
@@ -670,6 +685,7 @@ impl Earlybird {
         self.moves.stop();
         self.leave_page(None, window, cx);
         (self.friends.open, self.menu_open) = (false, false);
+        self.rail.close();
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -681,14 +697,13 @@ impl Earlybird {
         }
         let from_home = self.at_panels();
         self.leave_page(None, window, cx);
-        let before = self.beside();
         let to = {
             let node = self.client.node();
             if node.talk(&server).is_some() { talks::home_of(&node, &server) } else { Some(server) }
         };
-        if !self.chat_beside() || before != to {
-            self.clear_stage();
-        }
+        // What somebody shows is for the page of their voice channel, and nowhere else.
+        self.clear_stage();
+        self.rail.close();
         (self.friends.open, self.menu_open, self.members_over) = (false, false, false);
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
@@ -720,9 +735,7 @@ impl Earlybird {
             return;
         }
         self.leave_page(None, window, cx);
-        if !self.chat_beside() {
-            self.clear_stage();
-        }
+        self.clear_stage();
         self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -875,7 +888,7 @@ impl Earlybird {
 
     /// Closes what lies over the rest of the window. False if nothing did.
     fn close_something(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let menu = std::mem::take(&mut self.menu_open);
+        let menu = std::mem::take(&mut self.menu_open) || self.rail.slide(false);
         let over = !menu && !self.is_roomy() && std::mem::take(&mut self.members_over);
         if menu || over {
             cx.notify();

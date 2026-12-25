@@ -201,6 +201,7 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         names: false,
         ink: rgb(colours.open.near).into(),
         gold: rgb(GOLD).into(),
+        plates: false,
     };
     let seats = there.into_iter().map(Seat::in_voice).collect();
     let wire = wire(app, hang, seats, 1000 * (n + 1), cx);

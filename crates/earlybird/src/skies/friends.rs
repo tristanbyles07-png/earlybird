@@ -92,7 +92,9 @@ fn requests(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec
     ];
     for turn in turns {
         let these = all.iter().filter(|friend| turn(&friend.standing)).cloned().collect();
-        for (who, friend) in friends::sorted(&app.client.node(), these) {
+        // Not in the line below: that would hold the node for as long as the rows are made, and each asks it for more.
+        let sorted = friends::sorted(&app.client.node(), these);
+        for (who, friend) in sorted {
             let title = match friend.standing {
                 Standing::Asking => format!("{} asks to be your friend", who.name),
                 Standing::Ignored => format!("You ignore {}", who.name),
@@ -117,7 +119,7 @@ fn people(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec<A
         let key = who.key;
         let doing = match app.client.is_online(&key) {
             true => app.doing(&key).unwrap_or_else(|| "Here now".into()),
-            false => "Away".into(),
+            false => "Offline".into(),
         };
         let write = Button::new("write")
             .size(px(FACE))
@@ -144,7 +146,7 @@ fn known(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let strangers = friends::strangers(app);
     let rows = strangers.into_iter().map(|who| {
         let add = tall(friends::add_known(&who, cx));
-        let on = if app.client.is_online(&who.key) { "Here now" } else { "Away" };
+        let on = if app.client.is_online(&who.key) { "Here now" } else { "Offline" };
         row(app, &who, who.name.to_string(), on.into(), vec![add], cx).test_support().into_any_element()
     });
     rows.collect()
