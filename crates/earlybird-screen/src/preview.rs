@@ -84,7 +84,7 @@ impl Painter {
         let mut pixels = gpu.read(small, |data, pitch| {
             let mut pixels = Vec::with_capacity(row_bytes * *height as usize);
             for row in 0..*height as usize {
-                pixels.extend_from_slice(unsafe { std::slice::from_raw_parts(data.add(row * pitch), row_bytes) });
+                pixels.extend_from_slice(&data[row * pitch..][..row_bytes]);
             }
             pixels
         })?;

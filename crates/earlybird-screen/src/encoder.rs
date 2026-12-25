@@ -335,8 +335,7 @@ impl Encoder {
             memory_sample(length, |out| {
                 // Brightness rows, then the colour rows (half as many), which follow them in the texture.
                 for (row, line) in out.chunks_exact_mut(width).enumerate() {
-                    let source = unsafe { std::slice::from_raw_parts(data.add(row * pitch), width) };
-                    line.copy_from_slice(source);
+                    line.copy_from_slice(&data[row * pitch..][..width]);
                 }
             })
         })?
@@ -371,6 +370,7 @@ fn hardware_encoders() -> Result<Vec<IMFActivate>> {
         if list.is_null() {
             return Ok(Vec::new());
         }
+        // SAFETY: Windows made a list of `count`, ours to empty and free.
         let found = std::slice::from_raw_parts_mut(list, count as usize).iter_mut().filter_map(Option::take).collect();
         CoTaskMemFree(Some(list.cast()));
         Ok(found)

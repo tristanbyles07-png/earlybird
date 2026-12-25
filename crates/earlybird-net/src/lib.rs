@@ -1,5 +1,6 @@
 //! Peer-to-peer syncing. Copies connect straight to each other with iroh, which
 //! identifies both ends by their keys and encrypts what passes between them.
+#![forbid(unsafe_code)]
 
 mod book;
 mod client;

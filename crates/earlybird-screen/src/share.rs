@@ -475,6 +475,13 @@ impl Input {
 
 /// Puts pixels into a texture of exactly their size.
 fn upload(gpu: &Gpu, texture: &ID3D11Texture2D, pixels: &[u8], width: u32) {
+    let mut description = D3D11_TEXTURE2D_DESC::default();
+    unsafe { texture.GetDesc(&mut description) };
+    let whole = description.Width as usize * description.Height as usize * 4;
+    if width != description.Width || pixels.len() < whole {
+        return; // Windows would read past the end.
+    }
+    // SAFETY: there are as many pixels as the texture takes, as just checked.
     unsafe { gpu.context.UpdateSubresource(texture, 0, None, pixels.as_ptr().cast(), width * 4, 0) };
 }
 

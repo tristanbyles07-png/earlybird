@@ -77,10 +77,7 @@ fn decode(gpu: &Gpu, frames: &[VideoFrame]) -> ((u32, u32), Vec<u8>) {
     converter.draw(gpu, picture.texture, 0, picture.visible, &shown).unwrap();
     let pixels = gpu
         .read(&shown, |data, pitch| {
-            (0..height as usize)
-                .flat_map(|row| unsafe { std::slice::from_raw_parts(data.add(row * pitch), width as usize * 4) })
-                .copied()
-                .collect()
+            (0..height as usize).flat_map(|row| &data[row * pitch..][..width as usize * 4]).copied().collect()
         })
         .unwrap();
     ((width, height), pixels)

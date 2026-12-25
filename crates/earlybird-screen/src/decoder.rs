@@ -25,6 +25,14 @@ impl Picture<'_> {
     }
 }
 
+/// The part of a picture that its sender says is to be seen, or all of it if they name one that is not there.
+fn within((left, top): (i32, i32), (width, height): (i32, i32), coded: (u32, u32)) -> RECT {
+    let whole = RECT { left: 0, top: 0, right: coded.0 as i32, bottom: coded.1 as i32 };
+    let (right, bottom) = (left.saturating_add(width), top.saturating_add(height));
+    let fits = left >= 0 && top >= 0 && right <= whole.right && bottom <= whole.bottom && width > 0 && height > 0;
+    if fits { RECT { left, top, right, bottom } } else { whole }
+}
+
 pub struct Decoder {
     transform: IMFTransform,
     /// The stored size of pictures (rounded up to whole blocks) and the visible part.
@@ -70,12 +78,13 @@ impl Decoder {
             self.coded = ((size >> 32) as u32, size as u32);
             self.visible = RECT { left: 0, top: 0, right: self.coded.0 as i32, bottom: self.coded.1 as i32 };
             let mut area = MFVideoArea::default();
+            // SAFETY: it is made of whole numbers only, so any bytes will do, and `area` is not used until they are written.
             let bytes =
                 unsafe { std::slice::from_raw_parts_mut((&raw mut area).cast::<u8>(), size_of::<MFVideoArea>()) };
             if unsafe { kind.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None) }.is_ok() {
                 let left = i32::from(area.OffsetX.value);
                 let top = i32::from(area.OffsetY.value);
-                self.visible = RECT { left, top, right: left + area.Area.cx, bottom: top + area.Area.cy };
+                self.visible = within((left, top), (area.Area.cx, area.Area.cy), self.coded);
             }
             return Ok(());
         }
@@ -85,7 +94,7 @@ impl Decoder {
     /// Feeds one encoded picture. True if a new picture is ready.
     pub fn decode(&mut self, gpu: &Gpu, data: &[u8], time_us: u64) -> Result<bool> {
         let sample = memory_sample(data.len(), |out| out.copy_from_slice(data))?;
-        unsafe { sample.SetSampleTime(time_us as i64 * 10)? };
+        unsafe { sample.SetSampleTime((time_us as i64).wrapping_mul(10))? };
         let mut fresh = false;
         for _ in 0..4 {
             match unsafe { self.transform.ProcessInput(0, &sample, 0) } {
@@ -153,6 +162,7 @@ impl Decoder {
             let own = self.own_texture(gpu, width, height)?;
             crate::mf::sample_bytes(sample, |bytes| {
                 if bytes.len() >= width as usize * height as usize * 3 / 2 {
+                    // SAFETY: there are as many bytes as the texture takes, as just checked.
                     unsafe { gpu.context.UpdateSubresource(&own, 0, None, bytes.as_ptr().cast(), width, 0) };
                 }
             })?;
@@ -175,5 +185,25 @@ impl Decoder {
 
     pub fn picture(&self) -> Option<Picture<'_>> {
         self.picture.as_ref().map(|texture| Picture { texture, visible: self.visible })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_there_is_shown() {
+        let part = |at, size| {
+            let RECT { left, top, right, bottom } = within(at, size, (1920, 1088));
+            (left, top, right, bottom)
+        };
+        let whole = (0, 0, 1920, 1088);
+        assert_eq!(part((0, 0), (1920, 1080)), (0, 0, 1920, 1080));
+        assert_eq!(part((8, 4), (100, 50)), (8, 4, 108, 54));
+        assert_eq!(part((0, 0), (1921, 1080)), whole);
+        assert_eq!(part((-1, 0), (100, 100)), whole);
+        assert_eq!(part((1900, 0), (i32::MAX, 100)), whole);
+        assert_eq!(part((0, 0), (0, -5)), whole);
     }
 }

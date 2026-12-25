@@ -141,13 +141,8 @@ mod tests {
         }
         let corners = Corners { left: 40, right: 0 };
         Cutter::new(&gpu, corners, size).unwrap().unwrap().cut(&picture).unwrap();
-        let rows = gpu
-            .read(&picture, |pixels, pitch| {
-                // SAFETY: that many rows of that length are there while this runs.
-                let all = unsafe { std::slice::from_raw_parts(pixels, pitch * size.1 as usize) };
-                all.chunks(pitch).map(<[u8]>::to_vec).collect::<Vec<_>>()
-            })
-            .unwrap();
+        let rows =
+            gpu.read(&picture, |pixels, pitch| pixels.chunks(pitch).map(<[u8]>::to_vec).collect::<Vec<_>>()).unwrap();
         let at = |x: usize, y: usize| <[u8; 4]>::try_from(&rows[y][x * 4..x * 4 + 4]).unwrap();
         for (x, y) in [(0, 0), (8, 8), (0, 99), (8, 91)] {
             assert_eq!(at(x, y), [0; 4], "{x} {y} is still there");
