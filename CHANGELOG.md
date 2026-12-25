@@ -1,10 +1,12 @@
 # Changes
 
-## Not released yet
+## 0.3.0 - 2026-12-25
+
+Works together with 0.2.1, 0.2.0 and 0.1.1.
 
 ### New
 
-- Everybody is a bird. Make your own in Settings, under You: eight kinds, the colours of every part, eyes, beaks, feathers,
+- Everybody is a bird. Make your own in Settings, under Your bird: eight kinds, the colours of every part, eyes, beaks, feathers,
   feet, hats, glasses and more. All start as the same one. If you would rather show a photo, choose "Your picture" there.
   Friends on older versions see your photo, or your letters as before
 - Say whether you can be reached: online, away or do not disturb. Away lasts for as long as you choose, or begins by itself
@@ -44,6 +46,7 @@
 - In Skies, every channel is a bubble of its own, clear of the conversation beside it
 - In Skies, conversations and channels are hardly see-through any more, so that the view behind them does not get in the way
 - Scroll bars are slim and round, in the colours of the app
+- In Skies, a small sign beside a bird shows that it is talking, instead of a golden circle behind it
 
 ### Fixed
 

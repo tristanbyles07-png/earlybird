@@ -3,6 +3,7 @@
 How to do things, and what to expect. For who can see what, read [Privacy and security](privacy.md).
 
 - [Finding your way](#finding-your-way)
+- [Your bird](#your-bird)
 - [Two looks](#two-looks)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
@@ -23,12 +24,14 @@ strip down the left side instead, and the rest is much the same.
 what was said last, with a box to answer it from there. If something newer is said
 while you write, your answer still goes to what you began to answer. In Simple, this is
 on the page with your friends. The last panel has your private conversations and
-friends. The crow at the top left always brings you back here. Drag a panel to put your
-servers in another order, which is yours alone.
+friends. Drag a panel to put your servers in another order, which is yours alone.
+
+The **crow** at the top left has your servers: a click slides them out, with how much is
+new in each. A double-click brings you Home.
 
 Click a server and it fills the window: voice and chat channels on the left, the
-conversation in the middle, people on the right. Whoever is in a voice channel sits
-on its wire. In a small window the people fold away behind the button at the top.
+conversation in the middle, people on the right. Below the name of a voice channel you
+see who is in it. In a small window the people fold away behind the button at the top.
 
 Click the **server's name** for its menu: invite friends, see what is planned, add a
 channel, or go straight to another server. **Server settings** has the rest, each
@@ -43,10 +46,28 @@ What was said where you are comes first. It only looks on your PC.
 To keep a message at hand, point at it and click the **pin**. Everyone in the channel
 finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
 
-While you are in a call, a bar at the bottom has all of it at hand, wherever you go.
+A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
+the call's buttons below. Anywhere else, the top of the window says which one you are in,
+with the microphone and **Leave**. A click there goes back. In Simple, a bar at the bottom
+has the call, wherever you go.
 
 Leave a page with changes you have not saved, and they are kept until you are back or
 close Earlybird. A dot marks the page.
+
+## Your bird
+
+Everybody is a bird, and all start as the same crow. In Settings, **Your bird** changes the
+kind, the colours, eyes, beak, feathers, feet, hats, glasses and more. *Surprise me* picks for
+you. Nobody sees it until you save. To show a photo instead, choose *Your picture*. In chats
+one sees only the head, and on a wire all of it. Friends on older versions see your photo, or
+your letters.
+
+Click yourself to say whether you can be reached:
+
+- **Online**, the usual one.
+- **Away** makes your bird sleep, for as long as you choose. It can also begin by itself once
+  you have said and done nothing for a while. You still get notifications.
+- **Do not disturb** makes it cover its eyes. You get no notifications until you change it.
 
 ## Two looks
 
@@ -59,6 +80,9 @@ which one you use. You can change at any time, also during a call.
   switches, or it follows Windows.
 - **Simple** has plain colours and small lists, with your servers down the side.
   Only here you can choose a theme, make your own, and send it to friends.
+
+In Settings, **Look** also has the colour of your own messages in Skies: as the view behind
+them, as another view, or one plain colour. Only you see it.
 
 The little that moves answers something: a server you open, or a friend who joins a call.
 If *Animation effects* are off in Windows, nothing does.
@@ -191,8 +215,8 @@ button beside your name.
 The picture opens in Earlybird, where the chat is. Move the pointer over it for
 its volume, full screen, a window of its own, and to stop. A double-click or F11
 fills your screen, and Esc goes back. Open any channel to read or write while the
-stream goes on: you still hear it, and **Show** in the call bar, or a click on
-the voice channel, brings the picture back. Closing its own window also does.
+stream goes on: you still hear it, and a click on the voice channel brings the
+picture back. In Skies, a button there puts the chat beside the stream. Closing its own window also does.
 
 While you share, a small preview shows what others see, wherever you go in the
 app. Drag it to where you like it in the window. It pauses while another window is
