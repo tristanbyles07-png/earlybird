@@ -11,13 +11,13 @@ use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::model::Who;
 use crate::profile::{face, light, small_heading};
 use crate::roles::Sight;
-use crate::sidebar::{count_badge, tool};
+use crate::sidebar::{count_badge, tag_badge, tool};
 use crate::theme::palette;
 
 /// The server a group is shown with, if we are on it.
@@ -126,6 +126,7 @@ pub struct Line {
     pub with: Option<Who>,
     pub people: usize,
     pub new: usize,
+    pub tagged: bool,
 }
 
 /// The conversations shown with a server, or with none.
@@ -144,6 +145,7 @@ pub fn lines(app: &Earlybird, beside: Option<ServerId>) -> Vec<Line> {
         with: other(&node, &id),
         people: node.talk(&id).map_or(0, |talk| talk.people().len()),
         new: unread(&node, &id, &id),
+        tagged: tagged(&node, &id, &id),
     };
     node.talks().into_iter().filter(shown).map(line).collect()
 }
@@ -154,7 +156,7 @@ pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybir
 
 fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
     let p = palette(cx);
-    let Line { id, name, with, people, new } = line;
+    let Line { id, name, with, people, new, tagged } = line;
     let open = app.server == Some(id) && !app.on_stage();
     let round = |icon: IconName| {
         let round = div().flex_none().size(px(32.)).rounded_full().flex().items_center().justify_center();
@@ -192,6 +194,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
         .child(picture)
         .child(div().flex_1().min_w_0().child(div().truncate().line_height(px(18.)).child(name)).children(below))
+        .when(tagged, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count_badge(new, cx)))
         .into_any_element()
 }

@@ -12,13 +12,13 @@ use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::format::moment;
 use crate::profile::small_heading;
 use crate::roles;
-use crate::sidebar::{count_badge, tool};
+use crate::sidebar::{count_badge, tag_badge, tool};
 use crate::theme::palette;
 
 /// Channel names are written like this everywhere.
@@ -344,6 +344,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
         name: String,
         about: String,
         new: usize,
+        tagged: bool,
         latest: u64,
     }
     let app = cx.entity();
@@ -360,7 +361,8 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                 let count = if said.len() == 1 { "1 message".into() } else { format!("{} messages", said.len()) };
                 let about = format!("in #{place} · {count} · {}", moment(latest));
                 let new = unread(&node, &server, &thread.id);
-                Line { id: thread.id, name: thread.name.clone(), about, new, latest }
+                let tagged = tagged(&node, &server, &thread.id);
+                Line { id: thread.id, name: thread.name.clone(), about, new, tagged, latest }
             };
             let threads = |s: &ServerState| s.channels_of(ChannelKind::Thread).map(|t| line(s, t)).collect();
             state.map_or_else(Vec::new, threads)
@@ -388,6 +390,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(line.name))
                         .child(div().truncate().text_size(letters(12., cx)).text_color(p.muted).child(line.about)),
                 )
+                .when(line.tagged, |this| this.child(tag_badge(cx)))
                 .when(line.new > 0, |this| this.child(count_badge(line.new, cx)))
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);

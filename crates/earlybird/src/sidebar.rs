@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, tagged, unread};
 use crate::design::{is_skies, label, style};
 use crate::format::{colour, initials};
 use crate::model::Who;
@@ -96,8 +96,17 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 pub fn count_badge(count: usize, cx: &App) -> Div {
+    badge(if count > 99 { "99+".to_owned() } else { count.to_string() }, cx)
+}
+
+/// Says that something unread names us.
+pub fn tag_badge(cx: &App) -> impl IntoElement + use<> {
+    badge("@".to_owned(), cx).id("tagged").aria_label("You were tagged").test_support()
+}
+
+fn badge(words: String, cx: &App) -> Div {
     if is_skies(cx) {
-        return crate::skies::count(count, cx);
+        return crate::skies::badge(words, cx);
     }
     let p = palette(cx);
     div()
@@ -114,7 +123,7 @@ pub fn count_badge(count: usize, cx: &App) -> Div {
         .text_size(px(11.))
         .line_height(px(16.))
         .font_weight(FontWeight::BOLD)
-        .child(if count > 99 { "99+".to_owned() } else { count.to_string() })
+        .child(words)
 }
 
 /// The mark at the edge of a list that says something in it is open or unread.
@@ -489,11 +498,12 @@ struct Line {
     icon: IconName,
     name: String,
     new: usize,
+    tagged: bool,
     thread: bool,
 }
 
 fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> Div {
-    let Line { server, id, icon, name, new, thread } = line;
+    let Line { server, id, icon, name, new, tagged, thread } = line;
     let open = app.reading() == Some(id);
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let row = div().relative().px_2().when(thread, |this| this.pl_6());
@@ -505,6 +515,7 @@ fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Early
                 // A group or private channel shown here may be what is open.
                 app.open_channel(server, id, window, cx);
             }))
+            .when(tagged, |this| this.child(tag_badge(cx)))
             .when(new > 0, |this| this.child(count_badge(new, cx))),
     )
 }
@@ -534,6 +545,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         icon: channels::icon_of(c),
         name: c.name.clone(),
         new: unread(&node, &server, &c.id),
+        tagged: tagged(&node, &server, &c.id),
         thread: c.from.is_some(),
     });
     let private = talks::channels_beside(&node, &server, app.sight).into_iter().map(|id| Line {
@@ -542,6 +554,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         icon: IconName::Lock,
         name: talks::title(&node, &id),
         new: unread(&node, &id, &id),
+        tagged: tagged(&node, &id, &id),
         thread: false,
     });
     let rows: Vec<Line> = public.chain(private).collect();

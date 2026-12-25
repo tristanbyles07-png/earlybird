@@ -144,6 +144,10 @@ fn link_on(words: Hsla, id: &'static str, name: &'static str) -> Button {
 
 /// A number that says how much is new.
 pub fn count(new: usize, cx: &App) -> Div {
+    badge(if new > 99 { "99+".to_owned() } else { new.to_string() }, cx)
+}
+
+pub fn badge(words: String, cx: &App) -> Div {
     let style = style(cx);
     div()
         .flex_none()
@@ -159,7 +163,7 @@ pub fn count(new: usize, cx: &App) -> Div {
         .text_size(px(13.))
         .line_height(px(24.))
         .font_weight(FontWeight::BOLD)
-        .child(if new > 99 { "99+".to_owned() } else { new.to_string() })
+        .child(words)
 }
 
 /// The quieter line below a name.

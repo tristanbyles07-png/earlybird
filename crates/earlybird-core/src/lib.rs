@@ -17,6 +17,7 @@ mod role;
 pub mod share;
 mod state;
 mod store;
+mod tag;
 mod talk;
 mod ticket;
 
@@ -35,6 +36,7 @@ pub use picture::{MAX_PICTURE_BYTES, PictureId, Pictures, picture_id};
 pub use role::{Power, Role, RoleInfo};
 pub use share::{Gathered, ShareId, Shared};
 pub use state::{Channel, ChannelKind, MAX_REPLIES, Member, Message, Rank, Scheduled, ServerState};
+pub use tag::{Tag, tags_in};
 pub use talk::{MAX_PEOPLE, Talk, TalkId};
 pub use ticket::{FriendCard, Ticket, TicketKind, TicketProof, codes_in};
 

@@ -99,6 +99,11 @@ impl Earlybird {
         })
     }
 
+    /// The conversation that this window shows, if it is one with only that.
+    pub fn shown_beside(&self, window: AnyWindowHandle) -> Option<(ServerId, EventId)> {
+        self.outside.iter().find(|outside| outside.window == window).map(|outside| outside.place)
+    }
+
     /// The same, but leaves the windows as they are.
     pub fn tell_main(
         &self,

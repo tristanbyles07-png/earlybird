@@ -33,6 +33,7 @@ means built and tested.
 - [x] Seeing a server as a role
 - [x] Saying why someone was kicked or banned
 - [x] Replying to several messages at once
+- [x] Tagging people with `@`, and `@everyone`
 - [x] A rules screen
 - [x] More than one owner
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use earlybird_core::{
-    Backup, ChannelKind, EventId, Key, MAX_REPLIES, Node, ServerId, ShareId, files_shared_in, now_ms,
+    Backup, ChannelKind, EventId, Key, MAX_REPLIES, Message, Node, ServerId, ShareId, files_shared_in, now_ms,
 };
 use earlybird_net::{Client, Reach, Update};
 use earlybird_voice::SoundCheck;
@@ -32,6 +32,7 @@ use crate::settings::Section;
 use crate::skies::moves::Moves;
 use crate::sounds::Kept;
 use crate::stage::{self, Stage};
+use crate::tagging::Tagging;
 use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
@@ -39,7 +40,7 @@ use crate::{
     FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
     ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, dialogs, emoji, friends, looks, simple, skies, sounds, talks, theme};
+use crate::{channels, dialogs, emoji, friends, looks, simple, skies, sounds, tags, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -89,6 +90,10 @@ pub struct Earlybird {
     pub pointed: Option<Pointed>,
     /// Whether there is anything in the message box.
     pub writing: bool,
+    /// The list of people to name, while an `@` is being written.
+    pub tagging: Option<Tagging>,
+    /// The `@` for which that was closed.
+    pub tag_closed: Option<usize>,
     /// At home by choice. Otherwise the first server opens by itself.
     pub at_home: bool,
     /// Where this window is, once that is known.
@@ -147,11 +152,22 @@ fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
     stored(format!("read/{}", hex(channel))).max(stored(format!("joined/{}", hex(server))))
 }
 
-pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
+/// What others have said there since, the newest first.
+pub fn unread_there<'a>(node: &'a Node, server: &ServerId, channel: &EventId) -> impl Iterator<Item = &'a Message> {
     let after = read_up_to(node, server, channel);
     let me = node.me();
-    node.server(server)
-        .map_or(0, |s| s.messages(channel).iter().rev().take_while(|m| m.ts > after).filter(|m| m.author != me).count())
+    let all = node.server(server).map_or(&[][..], |state| state.messages(channel));
+    all.iter().rev().take_while(move |m| m.ts > after).filter(move |m| m.author != me)
+}
+
+pub fn unread(node: &Node, server: &ServerId, channel: &EventId) -> usize {
+    unread_there(node, server, channel).count()
+}
+
+/// Whether one of those names us, or everyone.
+pub fn tagged(node: &Node, server: &ServerId, channel: &EventId) -> bool {
+    let me = node.me();
+    unread_there(node, server, channel).any(|message| tags::is_for(&message.text, &me))
 }
 
 impl Earlybird {
@@ -233,6 +249,7 @@ impl Earlybird {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
                     this.remember_soon(window, cx);
+                    this.look_for_tag(cx);
                     let writing = !composer.read(cx).value().trim().is_empty();
                     if this.writing != writing {
                         this.writing = writing;
@@ -285,6 +302,8 @@ impl Earlybird {
             always_move,
             pointed: None,
             writing: false,
+            tagging: None,
+            tag_closed: None,
             at_home: false,
             window_at: None,
             remembering: Task::ready(()),
@@ -488,7 +507,7 @@ impl Earlybird {
             app.always_move = always_move;
             app.refresh(window, cx);
         });
-        self.notice_news(cx);
+        self.notice_news(window, cx);
         cx.notify();
     }
 
@@ -580,8 +599,9 @@ impl Earlybird {
         !focused.is_rendered(window) || (self.reading().is_some() && focused == self.focus)
     }
 
-    pub fn set_composer(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
+        (self.tagging, self.tag_closed) = (None, None);
         self.composer.update(cx, |s, cx| s.set_value(text, window, cx));
     }
 
@@ -692,6 +712,8 @@ impl Earlybird {
         if text.is_empty() {
             return;
         }
+        // Tags first: a name may have what looks like an emoji in it.
+        let text = tags::encode(&text, &tags::people(&self.client.node(), &server));
         let text = emoji::encode(&text, &self.typed_emoji());
         let (editing, replying) = (self.editing, self.replying.clone());
         let result = self.client.act(server, |node| match editing {
@@ -733,7 +755,8 @@ impl Earlybird {
     pub fn start_edit(&mut self, id: EventId, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.server.and_then(|s| Some(self.client.node().server(&s)?.message(&id)?.text.clone()));
         if let Some(text) = text {
-            let text = emoji::decode(&text, &self.typed_emoji());
+            let people = self.server.map_or_else(Vec::new, |server| tags::people(&self.client.node(), &server));
+            let text = emoji::decode(&text, &self.typed_emoji(), &people);
             self.keep_half_written(cx);
             self.editing = Some(id);
             self.replying.clear();
@@ -776,6 +799,9 @@ impl Earlybird {
 
     /// Up in an empty box edits your newest message.
     pub fn on_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step_tag(-1, cx) {
+            return cx.stop_propagation();
+        }
         if !self.composer.read(cx).value().is_empty() {
             return;
         }
@@ -791,7 +817,7 @@ impl Earlybird {
     }
 
     pub fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_something(window, cx) || self.cancel(window, cx) {
+        if self.close_tags(cx) || self.close_something(window, cx) || self.cancel(window, cx) {
             cx.stop_propagation();
         }
     }
