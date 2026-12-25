@@ -29,6 +29,8 @@ use crate::talks;
 use crate::theme::palette;
 
 const WIDTH: f32 = 440.;
+/// What the icon and the name have at least, before the buttons go below them.
+const NAME: f32 = 200.;
 
 /// As Windows counts them.
 pub fn size(bytes: u64) -> String {
@@ -234,6 +236,8 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
         format!("{}{when}", describe(what))
     };
     let icon = if what.folder { IconName::Folder } else { IconName::File };
+    let buttons =
+        (!buttons.is_empty()).then(|| div().flex_none().ml_auto().flex().items_center().gap_1().children(buttons));
     div()
         .id(SharedString::from(hex(&id[..8])))
         .role(Role::Article)
@@ -251,26 +255,40 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
         .border_color(p.border)
         .bg(p.surface)
         .child(
+            // Where there is little room, as beside a stream, the buttons would leave the name a few letters.
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_3()
-                .child(Icon::new(icon).flex_none().size(px(30.)).text_color(p.accent))
+                .gap_x_3()
+                .gap_y_2()
                 .child(
                     div()
                         .flex_1()
+                        .flex_basis(px(NAME))
                         .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(Icon::new(icon).flex_none().size(px(30.)).text_color(p.accent))
                         .child(
                             div()
-                                .truncate()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.bright)
-                                .child(what.name.clone()),
-                        )
-                        .child(div().text_size(px(13.)).text_color(p.secondary).child(about)),
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .id("file-name")
+                                        .test_support()
+                                        .truncate()
+                                        .text_size(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.bright)
+                                        .child(what.name.clone()),
+                                )
+                                .child(div().text_size(px(13.)).text_color(p.secondary).child(about)),
+                        ),
                 )
-                .child(div().flex_none().flex().items_center().gap_1().children(buttons)),
+                .children(buttons),
         )
         .children(bar.map(|(part, colour)| {
             div()
