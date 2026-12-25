@@ -1,6 +1,6 @@
 # 2. Friends hold private messages for whoever is offline
 
-Status: chosen
+Status: chosen. [11](0011-a-mailbox-for-those-who-are-away.md) adds a mailbox to this.
 
 ## What for
 

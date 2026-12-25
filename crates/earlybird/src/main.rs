@@ -9,6 +9,7 @@ mod channels;
 mod chat;
 mod chimes;
 mod codes;
+mod design;
 mod dialogs;
 mod emoji;
 mod events;
@@ -24,21 +25,33 @@ mod looks;
 mod members;
 mod memory;
 mod model;
+mod notices;
+mod order;
+mod pages;
 mod part;
 mod pictures;
 mod popout;
 mod profile;
 mod roles;
 mod screen;
+mod server;
 mod settings;
 mod sidebar;
+mod simple;
+mod skies;
+mod soundcheck;
 mod sounds;
+mod stage;
 mod status;
+mod tagging;
+mod tags;
 mod talks;
 mod theme;
+mod tray;
 mod update;
 mod voice;
 mod volume;
+mod you;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -49,6 +62,14 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    THREAD_SET_INFORMATION, TerminateProcess,
+};
 
 actions!(
     earlybird,
@@ -61,7 +82,9 @@ actions!(
         ToggleMute,
         ToggleDeafen,
         ToggleShare,
-        PopOut
+        PopOut,
+        FillScreen,
+        LeaveFullScreen
     ]
 );
 
@@ -101,6 +124,11 @@ fn main() {
     if asked(install::TAKE_OVER) {
         install::take_over(&dir);
     }
+    // Windows starts it like this when someone signs in.
+    let hidden = asked(install::HIDDEN);
+    if hidden && tray::runs(&dir) || !asked(install::TAKE_OVER) && tray::wake(&dir) {
+        return;
+    }
     let reach = match std::env::var_os("EARLYBIRD_LOCAL_ONLY") {
         Some(_) => Reach::ThisComputer,
         None => Reach::Internet,
@@ -108,7 +136,8 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
-        theme::apply(&theme::ready_made()[0], cx);
+        // Until the window knows what was chosen.
+        design::apply(design::Design::Simple, true, &theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
@@ -120,6 +149,8 @@ fn main() {
             KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
             KeyBinding::new("ctrl-shift-s", ToggleShare, None),
             KeyBinding::new("ctrl-shift-o", PopOut, None),
+            KeyBinding::new("f11", FillScreen, None),
+            KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
         ]);
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));
@@ -132,7 +163,11 @@ fn main() {
         .detach();
         let (display_id, window_bounds) =
             memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
+        let ready = |client: &Client| client.node().display_name().is_some() && tray::stays(&client.node());
+        let hidden = hidden && client.as_ref().is_ok_and(ready);
         let options = WindowOptions {
+            show: !hidden,
+            focus: !hidden,
             display_id,
             window_bounds: Some(window_bounds),
             window_min_size: Some(memory::SMALLEST),
@@ -142,7 +177,7 @@ fn main() {
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
                 main_window.set(Some(window.window_handle().window_id()));
-                cx.new(|cx| app::Earlybird::new(client, dir, reach, window, cx))
+                cx.new(|cx| app::Earlybird::new(client, dir, reach, hidden, window, cx))
             })
             .detach_and_log_err(cx),
             Err(error) => {
@@ -150,6 +185,39 @@ fn main() {
                     .detach_and_log_err(cx)
             }
         }
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
+    end();
+}
+
+/// Ends the program at once. By now everything is kept and friends know we left. Returning from `main` would also let
+/// the graphics driver tidy up, and NVIDIA's keeps the program running for up to 17 seconds to do that.
+fn end() {
+    hurry();
+    // SAFETY: a plain call on this process. Windows takes back all it has, and nothing of ours runs after it.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+}
+
+/// Has all our threads go first. Each has to run once more to end, and some that are not ours only run when nothing else
+/// wants to. On a busy PC, they kept the program for more than ten seconds.
+fn hurry() {
+    // SAFETY: plain calls. The entry says how large it is, and all that is opened here is closed.
+    unsafe {
+        let Ok(threads) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else { return };
+        let ours = GetCurrentProcessId();
+        let mut thread = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut next = Thread32First(threads, &mut thread);
+        while next.is_ok() {
+            if thread.th32OwnerProcessID == ours
+                && let Ok(opened) = OpenThread(THREAD_SET_INFORMATION, false, thread.th32ThreadID)
+            {
+                let _ = SetThreadPriority(opened, THREAD_PRIORITY_HIGHEST);
+                let _ = CloseHandle(opened);
+            }
+            next = Thread32Next(threads, &mut thread);
+        }
+        let _ = CloseHandle(threads);
+    }
 }

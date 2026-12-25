@@ -84,6 +84,7 @@ impl Node {
                     Piece::Text(text) => text.to_owned(),
                     Piece::Custom(custom) => format!(":{}:", custom.name),
                     Piece::Shared(shared) => format!("[{}]", shared.name),
+                    Piece::Tag(tag) => format!("@{}", state.name_tagged(&tag)),
                 };
                 let said: String = pieces(&message.text).into_iter().map(word).collect();
                 let (who, said) = (state.name_of(&message.author), said.replace('\n', "\n    "));
@@ -156,6 +157,9 @@ impl Node {
             act(self, Action::SetAbout { about: old.about.clone(), rules: old.rules.clone() })?;
         }
         act(self, Action::SetAutoMod(old.automod.clone()))?;
+        if let Some(view) = old.view {
+            act(self, Action::SetView { view })?;
+        }
         let files: BTreeMap<_, _> = archive.pictures.iter().map(|data| (crate::picture_id(data), data)).collect();
         for asset in &old.assets {
             if let Some(data) = files.get(&asset.file) {

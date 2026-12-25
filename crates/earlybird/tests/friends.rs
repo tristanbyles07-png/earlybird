@@ -8,6 +8,16 @@ use desk::{Desk, pause, until};
 
 const SIZE: (u32, u32) = (1280, 800);
 
+/// Turns to one of the lists. In Skies they are all on one page.
+fn turn_to(desk: &Desk, list: &str) {
+    if !desk.in_skies() {
+        desk.click(list);
+    } else if desk.part("ask").is_none() {
+        desk.click("Friends");
+        until("the page of friends opens", || desk.part("ask").is_some());
+    }
+}
+
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn two_people_become_friends() {
@@ -38,11 +48,11 @@ fn two_people_become_friends() {
     ada.key("enter");
     until("Ada's request is sent", || ada.part("asked").is_some_and(|said| said.label.contains("Bo")));
     ada.picture("asked");
-    ada.click("Pending");
+    turn_to(&ada, "Pending");
     until("Ada waits", || ada.shows("Cancel the request to Bo"));
     ada.picture("waiting");
 
-    until("Bo is asked", || bo.shows("Conversation Ada") || bo.part("tab-pending").is_some());
+    until("Bo is asked", || bo.shows("Accept Ada") || bo.part("tab-pending").is_some());
     bo.click("Friends");
     until("Bo can answer", || bo.shows("Accept Ada") && bo.shows("Ignore Ada"));
     pause(600);
@@ -51,9 +61,9 @@ fn two_people_become_friends() {
     until("Bo can still change their mind", || !bo.shows("Ignore Ada") && bo.shows("Accept Ada"));
     bo.click("Accept Ada");
     until("nobody waits any more", || !bo.shows("Accept Ada"));
-    bo.click("Online");
+    turn_to(&bo, "Online");
     until("Bo has a friend", || bo.shows("Friend Ada"));
-    ada.click("Online");
+    turn_to(&ada, "Online");
     until("Ada has a friend", || ada.shows("Friend Bo"));
     pause(600);
     ada.picture("friends");
@@ -84,7 +94,7 @@ fn two_people_become_friends() {
     bo.key("enter");
     until("Ada has a button", || ada.shows("Add friend"));
     ada.click("Add friend");
-    until("the code is filled in", || ada.part("tab-add").is_some());
+    until("the code is filled in", || ada.part("friend-code").is_some());
     pause(300);
     ada.picture("filled");
     ada.click("Notes to self");
@@ -98,15 +108,15 @@ fn two_people_become_friends() {
     bo.resize((900, 560));
     bo.click("Friends");
     pause(300);
-    bo.click("Add friend");
+    turn_to(&bo, "Add friend");
     pause(400);
     bo.picture("small");
-    let button = bo.part("tab-add").unwrap();
-    assert!(button.left + button.width <= 900., "the tabs do not fit");
+    let button = bo.part(if bo.in_skies() { "ask" } else { "tab-add" }).unwrap();
+    assert!(button.left + button.width <= 900., "it does not fit");
     bo.resize(SIZE);
 
     ada.click("Home");
-    ada.click("All");
+    turn_to(&ada, "All");
     until("Ada finds Bo's profile", || ada.shows("Profile of Bo"));
     ada.click("Profile of Bo");
     until("they can be removed", || ada.shows("Remove friend"));
@@ -115,13 +125,13 @@ fn two_people_become_friends() {
     until("Ada is asked first", || ada.shows("Remove"));
     ada.key("enter");
     until("Ada has no friends", || !ada.shows("Friend Bo"));
-    bo.click("All");
+    turn_to(&bo, "All");
     until("nor has Bo", || !bo.shows("Friend Ada"));
 
     // People on the same server need no code.
     ada.meet(&bo);
     ada.click("Home");
-    ada.click("Add friend");
+    turn_to(&ada, "Add friend");
     until("Ada is offered Bo", || ada.shows("Add Bo"));
     pause(300);
     ada.picture("known");
@@ -131,6 +141,6 @@ fn two_people_become_friends() {
     bo.click("Friends");
     until("Bo is asked again", || bo.shows("Accept Ada"));
     bo.click("Accept Ada");
-    ada.click("Online");
+    turn_to(&ada, "Online");
     until("friends once more", || ada.shows("Friend Bo"));
 }

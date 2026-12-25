@@ -8,6 +8,7 @@ use gpui_kit::SharedString;
 
 use crate::format::local;
 use crate::roles::{self, Sight, Tint};
+use crate::tags;
 
 /// Messages from one person closer together than this share one header.
 const GROUP_MS: u64 = 5 * 60 * 1000;
@@ -71,6 +72,8 @@ pub struct MessageRow {
     pub rank: Option<Rank>,
     pub ts: u64,
     pub text: SharedString,
+    /// Whether it names us, or everyone.
+    pub tags_us: bool,
     pub edited: bool,
     /// Who is being answered and the start of what they said. Nobody, if that message is gone.
     pub replies: Vec<(Option<Who>, SharedString)>,
@@ -83,20 +86,21 @@ pub struct MessageRow {
     pub can_delete: bool,
 }
 
-/// A message in words alone, with the names of the emoji and stickers in it.
-pub fn in_words(text: &str) -> String {
+/// A message in words alone, with the names of the emoji and stickers in it, and of whoever it tags.
+pub fn in_words(state: &ServerState, text: &str) -> String {
     let word = |piece: Piece| match piece {
         Piece::Text(text) => text.to_owned(),
         Piece::Custom(custom) if custom.kind == AssetKind::Sticker => format!("[{}]", custom.name),
         Piece::Custom(custom) => format!(":{}:", custom.name),
         Piece::Shared(shared) if shared.folder => format!("[folder {}]", shared.name),
         Piece::Shared(shared) => format!("[file {}]", shared.name),
+        Piece::Tag(tag) => format!("@{}", state.name_tagged(&tag)),
     };
     pieces(text).into_iter().map(word).collect()
 }
 
-pub fn preview(text: &str) -> String {
-    let text = &in_words(text);
+pub fn preview(state: &ServerState, text: &str) -> String {
+    let text = &in_words(state, text);
     let line = text.lines().next().unwrap_or_default();
     let short: String = line.chars().take(90).collect();
     if short.len() < line.len() || text.lines().count() > 1 { format!("{short}…") } else { short }
@@ -121,7 +125,7 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
             rows.push(Row::Day(day));
         }
         let reply = |id: &EventId| match state.message(id) {
-            Some(m) => (Some(Who::on(state, &m.author)), preview(&m.text).into()),
+            Some(m) => (Some(Who::on(state, &m.author)), preview(state, &m.text).into()),
             None => (None, "Deleted message".into()),
         };
         let replies: Vec<_> = message.replies.iter().map(reply).collect();
@@ -137,6 +141,7 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
             rank: state.rank_of(&message.author),
             ts: message.ts,
             text: message.text.clone().into(),
+            tags_us: message.author != *me && tags::is_for(&message.text, me),
             edited: message.edited,
             replies,
             thread: thread.map(|t| (t.id, t.name.clone().into(), state.messages(&t.id).len())),

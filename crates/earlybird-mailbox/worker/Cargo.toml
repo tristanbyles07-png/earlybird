@@ -1,0 +1,25 @@
+# What runs at Cloudflare. A workspace of its own: it is built for WebAssembly, and Earlybird has nothing to do with the
+# libraries it uses. See docs/mailbox.md.
+[workspace]
+
+[package]
+name = "earlybird-mailbox-worker"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1.0.105"
+data-encoding = "2.11.1"
+earlybird-mailbox = { path = "..", default-features = false }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+worker = { version = "0.9.0", features = ["d1"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

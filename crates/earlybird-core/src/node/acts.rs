@@ -138,6 +138,15 @@ impl Node {
         self.append(server, Action::SetAbout { about: about.to_owned(), rules: rules.to_owned() })
     }
 
+    pub fn rename_server(&mut self, server: ServerId, name: &str) -> Result<SignedEvent> {
+        self.append(server, Action::RenameServer { name: name.to_owned() })
+    }
+
+    /// Chooses the view a server has. What the numbers stand for is up to the window.
+    pub fn set_view(&mut self, server: ServerId, view: u8) -> Result<SignedEvent> {
+        self.append(server, Action::SetView { view })
+    }
+
     pub fn unban(&mut self, server: ServerId, member: Key) -> Result<SignedEvent> {
         self.append(server, Action::Unban { member })
     }

@@ -132,8 +132,8 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::Engine;
     use crate::synth::voice;
+    use crate::{Engine, Noise};
 
     const ALL: [Chime; 3] = [Chime::Join, Chime::Leave, Chime::Live];
 
@@ -206,11 +206,12 @@ mod tests {
 
     /// The numbers of the packets sent in an 8 s call where `chime` plays every 2 s. `echo` is how much of the speakers
     /// the microphone hears, 40 ms later, and `loudness` how loud we talk, or 0.
-    fn sent(chime: Option<Chime>, echo: f32, friend_talks: bool, loudness: f32) -> Vec<u32> {
+    fn sent(noise: Noise, chime: Option<Chime>, echo: f32, friend_talks: bool, loudness: f32) -> Vec<u32> {
         /// 10 ms of stereo.
         const STEP: usize = 960;
         let mut friend = Engine::new(SAMPLE_RATE).unwrap();
         let mut engine = Engine::new(SAMPLE_RATE).unwrap();
+        engine.set_noise(noise).unwrap();
         let chime = chime.map(|chime| chime.samples(1.0));
         let (mut said, mut packets): (Vec<crate::Spoken>, Vec<crate::Spoken>) = (Vec::new(), Vec::new());
         let mut air = VecDeque::from(vec![0.0f32; STEP * 4]);
@@ -238,21 +239,25 @@ mod tests {
 
     /// On speakers, the microphone hears the chime too. That is not someone talking. While a friend talks, a moment of
     /// their echo can get through, as it can without any chime (17 packets here).
-    /// Known gap: at full volume with the microphone nearly against the speakers (0.8), one can still open it for a moment.
+    /// Known gap: with strong noise cancelling, at full volume and with the microphone nearly against the speakers (0.8),
+    /// the first one in a call can still open it for a moment (18 packets).
     #[test]
     fn the_others_do_not_hear_them_through_our_speakers() {
-        for chime in ALL {
+        for (noise, chime) in [Noise::Standard, Noise::Strong].iter().flat_map(|noise| ALL.map(|chime| (*noise, chime)))
+        {
             for echo in [0.1, 0.3, 0.8] {
                 for friend_talks in [false, true] {
-                    let packets = sent(Some(chime), echo, friend_talks, 0.0).len();
-                    let most = if echo > 0.5 {
-                        40
-                    } else if friend_talks {
-                        25
-                    } else {
-                        0
+                    let packets = sent(noise, Some(chime), echo, friend_talks, 0.0).len();
+                    let most = match friend_talks {
+                        true => 25,
+                        false if noise == Noise::Strong && echo > 0.5 => 25,
+                        false => 0,
                     };
-                    assert!(packets <= most, "{chime:?} at {echo}, friend talking: {friend_talks}: {packets}");
+                    println!("{noise:?}, {chime:?} at {echo}, friend talking: {friend_talks}: {packets}");
+                    assert!(
+                        packets <= most,
+                        "{noise:?}, {chime:?} at {echo}, friend talking {friend_talks}: {packets}"
+                    );
                 }
             }
         }
@@ -261,14 +266,35 @@ mod tests {
     /// Nor may keeping them out cost what we say meanwhile, on headphones or speakers.
     #[test]
     fn what_we_say_during_one_is_sent() {
-        for chime in ALL {
+        for noise in [Noise::Standard, Noise::Strong] {
             for echo in [0.0, 0.3] {
-                let (with, without) = (sent(Some(chime), echo, false, 1.0), sent(None, echo, false, 1.0));
-                let missing = without.iter().filter(|number| !with.contains(number)).count();
-                println!("{chime:?} at {echo}: {missing} of {} packets missing", without.len());
-                assert!(without.len() > 350 && missing * 50 < without.len(), "{chime:?} at {echo}: {missing} missing");
+                let without = sent(noise, None, echo, false, 1.0);
+                for chime in ALL {
+                    let with = sent(noise, Some(chime), echo, false, 1.0);
+                    let missing = without.iter().filter(|number| !with.contains(number)).count();
+                    println!("{noise:?}, {chime:?} at {echo}: {missing} of {} packets missing", without.len());
+                    assert!(without.len() > 350 && missing * 50 < without.len(), "{chime:?} at {echo}: {missing}");
+                }
             }
         }
+    }
+
+    /// The first words after one are heard like any others, however dull the microphone makes them.
+    #[test]
+    fn one_that_is_over_changes_nothing() {
+        let mut engine = Engine::new(SAMPLE_RATE).unwrap();
+        engine.set_noise(Noise::Off).unwrap();
+        engine.play(&Chime::Live.samples(1.0));
+        let mut packets = Vec::new();
+        for _ in 0..400 {
+            hear(&mut engine, 0.01);
+            engine.capture(&[0.0; 480], &mut packets).unwrap();
+        }
+        assert!(packets.is_empty());
+        // Nothing but bass, which could be the echo of a chime.
+        let word: Vec<f32> = (0..4800).map(|n| (TAU * 150.0 * n as f32 / SAMPLE_RATE as f32).sin() * 0.2).collect();
+        engine.capture(&word, &mut packets).unwrap();
+        assert!(!packets.is_empty());
     }
 
     #[test]

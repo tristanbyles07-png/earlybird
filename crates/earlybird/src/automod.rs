@@ -1,16 +1,13 @@
-//! Where admins choose what a server refuses to post.
+//! The page where admins choose what a server refuses to post.
 
 use earlybird_core::{AutoMod, ServerId};
-use gpui_kit::TestSupportExt;
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
-use crate::profile::small_heading;
+use crate::pages::{Draft, Inside, boxed, head, note, part, warning};
 use crate::theme::palette;
 
 type Pick = fn(&mut AutoMod) -> &mut bool;
@@ -27,11 +24,14 @@ struct Rules {
     rules: AutoMod,
     words: Entity<TextareaState>,
     problem: Option<SharedString>,
+    draft: Draft,
+    _typing: Subscription,
 }
 
-pub fn open(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
+pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let rules = app.client.node().server(&server).map(|s| s.automod.clone()).unwrap_or_default();
-    let entity = cx.entity();
+    let (entity, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let form = cx.new(|cx| {
         let words = rules.words.join("\n");
         let words = cx.new(|cx| {
@@ -40,21 +40,34 @@ pub fn open(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut
                 .placeholder("One word or phrase on each line")
                 .default_value(words)
         });
-        Rules { app: entity, server, rules, words, problem: None }
+        let typing = cx.subscribe(&words, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        Rules { app: entity, server, rules, words, problem: None, draft: kept, _typing: typing }
     });
-    window.open_dialog(cx, move |dialog, _, _| dialog.title("AutoMod").w(px(500.)).child(form.clone()));
+    Inside::draft(form, draft)
 }
 
 impl Rules {
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// As they are on the page.
+    fn written(&self, cx: &App) -> AutoMod {
         let words = self.words.read(cx).value();
         let words = words.lines().map(str::trim).filter(|word| !word.is_empty()).map(str::to_owned).collect();
-        let rules = AutoMod { words, ..self.rules.clone() };
-        let server = self.server;
-        let result = self.app.update(cx, |app, _| app.client.act(server, |node| node.set_automod(server, rules)));
-        match result {
-            Ok(()) => window.close_dialog(cx),
-            Err(error) => self.problem = Some(format!("That did not work: {error:#}.").into()),
+        AutoMod { words, ..self.rules.clone() }
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (server, rules) = (self.server, self.written(cx));
+        let result = self.app.update(cx, |app, cx| {
+            let result = app.client.act(server, |node| node.set_automod(server, rules));
+            app.refresh(window, cx);
+            result
+        });
+        self.problem = result.as_ref().err().map(|error| format!("That did not work: {error:#}.").into());
+        if result.is_ok() {
+            self.draft.saved();
         }
         cx.notify();
     }
@@ -63,60 +76,35 @@ impl Rules {
 impl Render for Rules {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
+        let kept = {
+            let node = self.app.read(cx).client.node();
+            node.server(&self.server).map(|state| state.automod.clone()).unwrap_or_default()
+        };
+        let changed = self.written(cx) != kept;
         let choices = CHOICES.map(|(label, about, pick)| {
             let on = *pick(&mut self.rules);
-            div()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_color(p.bright).child(label))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(about)),
-                )
-                .child(Switch::new(label).checked(on).accessibility_label(label).on_click(cx.listener(
-                    move |this, on: &bool, _, cx| {
-                        *pick(&mut this.rules) = *on;
-                        cx.notify();
-                    },
-                )))
+            let words = div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::BOLD).text_color(p.bright).child(label))
+                .child(note(about, cx));
+            let switch = Switch::new(label).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, _, cx| {
+                *pick(&mut this.rules) = *on;
+                cx.notify();
+            }));
+            boxed(cx).min_h(px(68.)).px(px(18.)).py_2().flex().items_center().gap_4().child(words).child(switch)
         });
+        let save = self.draft.button("save-rules", "Save", changed);
+        let save = save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
+        let hint = "Whole words only. A * reaches further: rot* also refuses \"rotten\", and *fish \"swordfish\".";
+        let words = part("WORDS TO REFUSE", cx).child(Textarea::new(&self.words)).child(note(hint, cx));
         div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(div().text_color(p.secondary).child(
-                "Messages that break these rules are refused on every member's PC. They do not apply to admins.",
-            ))
-            .children(choices)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(small_heading("WORDS TO REFUSE", cx))
-                    .child(Textarea::new(&self.words))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(
-                        "Whole words only. A * reaches further: rot* also refuses \"rotten\", and *fish \"swordfish\".",
-                    )),
-            )
-            .children(self.problem.clone().map(|problem| {
-                div()
-                    .id("automod-problem")
-                    .aria_label(problem.clone())
-                    .test_support()
-                    .text_color(p.danger)
-                    .child(problem)
-            }))
-            .child(
-                div().flex().justify_end().child(
-                    Button::new("save-rules")
-                        .primary()
-                        .label("Save rules")
-                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                ),
-            )
+            .max_w(px(680.))
+            .child(head("Message filter", "What it stops never reaches anyone. Admins are not filtered.", None, cx))
+            .child(div().flex().flex_col().gap_2().children(choices))
+            .child(words.mt(px(24.)))
+            .children(warning("automod-problem", &self.problem, cx).map(|warning| div().mt_3().child(warning)))
+            .child(div().mt(px(18.)).flex().child(save))
     }
 }

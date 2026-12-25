@@ -14,9 +14,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{self, Design};
 use crate::files;
 use crate::profile::{pick_file, small_heading};
-use crate::settings::{self, Section};
+use crate::settings;
+use crate::skies::sky::{self, Scenery};
+use crate::skies::view::View;
 use crate::theme::{self, Look, Palette, palette};
 
 /// The setting for the theme in use, by its id, and the one that holds those people made or were sent.
@@ -48,9 +51,9 @@ fn new_id() -> String {
 
 impl Earlybird {
     pub fn use_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
-        theme::apply(&look, cx);
         let result = self.client.node().set_setting(CHOSEN, &look.id);
         self.look = look;
+        self.dress(window, cx);
         self.report(result, window, cx);
     }
 
@@ -152,6 +155,93 @@ fn miniature(p: &Palette) -> Div {
         )
 }
 
+/// How high the little pictures of the two designs are.
+const PICTURE: f32 = 180.;
+
+fn bar(x: f32, y: f32, wide: f32, high: f32, colour: impl Into<Hsla>) -> Div {
+    let bar = div().absolute().left(px(x)).top(px(y)).w(px(wide)).h(px(high));
+    bar.rounded(px(high / 2.)).bg(colour.into())
+}
+
+fn spot(x: f32, y: f32, colour: u32) -> Div {
+    bar(x, y, 24., 24., rgb(colour))
+}
+
+/// Skies, drawn small.
+pub fn small_skies(app: &Earlybird, cx: &mut App) -> Div {
+    let sky = app.parts.skies.show(("look", 0), Scenery::Open(View::Hills, sky::CARD), cx);
+    let clear = |part: f32| white().opacity(part);
+    // The pictures are as wide as there is room for.
+    let said = |y: f32, wide: f32| div().absolute().top(px(y)).w(relative(wide)).h(px(20.)).rounded(px(10.));
+    let sheet = div()
+        .absolute()
+        .left(relative(0.44))
+        .right(px(46.))
+        .top(px(36.))
+        .bottom(px(14.))
+        .rounded(px(14.))
+        .overflow_hidden()
+        .bg(rgba(0x0B0B1DE0))
+        .child(said(16., 0.6).left(px(14.)).bg(clear(0.18)))
+        .child(said(44., 0.42).left(px(14.)).bg(clear(0.18)))
+        .child(said(76., 0.5).right(px(14.)).bg(rgb(0x9A4548)));
+    let people = [0x2E7D5B, 0x2F66B3, 0x8A5A10].into_iter().enumerate();
+    let people = people.map(|(n, colour)| {
+        div().absolute().right(px(12.)).top(px(42. + 32. * n as f32)).size(px(22.)).rounded_full().bg(rgb(colour))
+    });
+    div()
+        .relative()
+        .h(px(PICTURE))
+        .rounded(px(16.))
+        .overflow_hidden()
+        .child(sky)
+        .child(bar(16., 14., 84., 12., white()))
+        .child(spot(26., 48., 0xB5493F))
+        .child(spot(56., 50., 0x7B4FB8))
+        .child(bar(14., 75., 108., 2., clear(0.9)))
+        .children([(94., 62.), (112., 78.), (130., 52.)].map(|(y, wide)| bar(16., y, wide, 8., clear(0.8))))
+        .child(sheet)
+        .children(people)
+}
+
+/// The plain design in the colours of a theme, drawn small.
+pub fn small_simple(p: &Palette) -> Div {
+    let rail = [0x6B55D0, 0xB5493F, 0x2F66B3, 0x2E7D5B].into_iter().enumerate().map(|(n, colour)| {
+        div().absolute().left(px(8.)).top(px(12. + 28. * n as f32)).size(px(20.)).rounded(px(6.)).bg(rgb(colour))
+    });
+    let channels = [70., 54., 62., 40., 58.].into_iter().enumerate();
+    let channels = channels.map(|(n, wide)| bar(48., 18. + 22. * n as f32, wide, 7., p.muted));
+    let said = [(0xB5493F, 58., 150.), (0x7B4FB8, 58., 120.), (0x2F66B3, 58., 166.)].into_iter().enumerate();
+    let said = said.map(|(n, (colour, name, words))| {
+        // As long as there is room for.
+        let line = |wide: f32, colour: Hsla| bar(0., 0., wide, 7., colour).relative().max_w_full();
+        let lines = div()
+            .absolute()
+            .left(px(34.))
+            .right_0()
+            .top(px(2.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(line(name, p.bright))
+            .child(line(words, p.muted));
+        let row = div().absolute().left(px(152.)).right(px(12.)).top(px(16. + 40. * n as f32)).h(px(24.));
+        row.child(spot(0., 0., colour)).child(lines)
+    });
+    div()
+        .relative()
+        .h(px(PICTURE))
+        .rounded(px(16.))
+        .overflow_hidden()
+        .bg(p.bg)
+        .child(div().absolute().left_0().top_0().w(px(138.)).h_full().bg(p.sidebar))
+        .child(div().absolute().left_0().top_0().w(px(36.)).h_full().bg(p.rail))
+        .children(rail)
+        .children(channels)
+        .children(said)
+        .child(div().absolute().left(px(150.)).right(px(12.)).bottom(px(12.)).h(px(24.)).rounded(px(6.)).bg(p.field))
+}
+
 /// The themes to choose from, for the settings.
 pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
     let p = palette(cx);
@@ -202,7 +292,6 @@ pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
                 .flex()
                 .justify_end()
                 .child(tool("edit-look", IconName::Pencil, "Change").on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
                     first.update(cx, |app, cx| edit(app, Some(edited.clone()), window, cx));
                 }))
                 .child(tool("send-look", IconName::Save, "Save a file of").on_click(move |_, window, cx| {
@@ -222,12 +311,12 @@ pub fn chooser(app: &Entity<Earlybird>, cx: &App) -> Div {
     let buttons = div()
         .flex()
         .gap_2()
-        .child(Button::new("make-look").icon(Icon::new(IconName::Palette)).label("Make your own").on_click(
-            move |_, window, cx| {
-                window.close_dialog(cx);
-                maker.update(cx, |app, cx| edit(app, None, window, cx));
-            },
-        ))
+        .child(
+            Button::new("make-look")
+                .icon(Icon::new(IconName::Palette))
+                .label("Make your own")
+                .on_click(move |_, window, cx| maker.update(cx, |app, cx| edit(app, None, window, cx))),
+        )
         .child(
             Button::new("open-look")
                 .label("Open a theme file")
@@ -246,9 +335,14 @@ struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Dresses the app in a theme, chosen or not.
+fn show(look: &Look, cx: &mut App) {
+    design::apply(Design::Simple, look.dark, look, cx);
+}
+
 fn edit(app: &mut Earlybird, look: Option<Look>, window: &mut Window, cx: &mut Context<Earlybird>) {
     let look = look.unwrap_or_else(|| Look { id: new_id(), name: String::new(), ..app.look.clone() });
-    theme::apply(&look, cx);
+    show(&look, cx);
     let app = cx.entity();
     let editor = cx.new(|cx| Editor::new(app, look, window, cx));
     window.open_dialog(cx, move |dialog, _, _| dialog.title("Your theme").w(px(640.)).child(editor.clone()));
@@ -268,7 +362,7 @@ impl Editor {
             // Closed without saving: back to how it was. After saving, that is the new one.
             cx.on_release(|this, cx| {
                 let look = this.app.read(cx).look.clone();
-                theme::apply(&look, cx);
+                show(&look, cx);
             }),
         ];
         let mut pickers = Vec::new();
@@ -289,7 +383,7 @@ impl Editor {
 
     fn show(&mut self, cx: &mut Context<Self>) {
         self.problem = None;
-        theme::apply(&self.look, cx);
+        show(&self.look, cx);
         self.app.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -298,14 +392,7 @@ impl Editor {
         let look = self.look.clone();
         let kept = self.app.update(cx, |app, cx| app.keep_look(look, window, cx));
         match kept {
-            Ok(()) => {
-                window.close_dialog(cx);
-                let app = self.app.clone();
-                // Once this pop-up has gone.
-                window.defer(cx, move |window, cx| {
-                    app.update(cx, |app, cx| settings::open(app, Some(Section::Look), window, cx));
-                });
-            }
+            Ok(()) => window.close_dialog(cx),
             Err(error) => self.problem = Some(format!("Not yet: {error:#}.").into()),
         }
         cx.notify();

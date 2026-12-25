@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::theme::palette;
 
@@ -37,7 +38,13 @@ pub fn cards(text: &str, mine: bool, cx: &mut Context<Earlybird>) -> Vec<AnyElem
                 .flex_1()
                 .min_w_0()
                 .child(div().text_color(p.bright).font_weight(FontWeight::SEMIBOLD).child(what))
-                .child(div().font_family("Consolas").text_size(px(12.)).text_color(p.secondary).child(code.clone()));
+                .child(
+                    div()
+                        .font_family("Consolas")
+                        .text_size(letters(12., cx))
+                        .text_color(p.secondary)
+                        .child(code.clone()),
+                );
             div()
                 .id(("code", n))
                 .aria_label(format!("{what}, {code}"))
@@ -49,7 +56,7 @@ pub fn cards(text: &str, mine: bool, cx: &mut Context<Earlybird>) -> Vec<AnyElem
                 .flex()
                 .items_center()
                 .gap_3()
-                .rounded(px(8.))
+                .rounded(corner(8., cx))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)

@@ -1,4 +1,4 @@
-"""Writes THIRD_PARTY_LICENSES.txt: the licences of every library built into earlybird.exe.
+"""Writes third-party/THIRD_PARTY_LICENSES.txt: the licences of every library built into earlybird.exe.
 
 Run it after changing dependencies, from the project folder:
 
@@ -104,7 +104,7 @@ def main():
     out += ['', 'LICENCE AND NOTICE FILES']
     for text, users in texts.values():
         out += ['', '=' * 100, 'Used by: ' + ', '.join(users), '-' * 100, '', text]
-    with open(os.path.join(ROOT, 'THIRD_PARTY_LICENSES.txt'), 'w', encoding='utf-8', newline='\n') as file:
+    with open(os.path.join(ROOT, 'third-party', 'THIRD_PARTY_LICENSES.txt'), 'w', encoding='utf-8', newline='\n') as file:
         file.write('\n'.join(out) + '\n')
 
     # For whoever runs this: the things worth a look before publishing.

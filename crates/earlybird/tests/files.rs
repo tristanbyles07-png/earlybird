@@ -8,7 +8,8 @@ use desk::{Desk, Shot, alike, pause, until};
 
 const SIZE: (u32, u32) = (1100, 720);
 /// The colour around the place to drop it.
-const ACCENT: [u8; 3] = [0x58, 0x65, 0xF2];
+/// Of the plain design, and of the one with the skies by night.
+const ACCENTS: [[u8; 3]; 2] = [[0x58, 0x65, 0xF2], [0xFF, 0xD2, 0x7A]];
 
 /// What the card of a file says about it.
 fn card(desk: &Desk, name: &str) -> Option<String> {
@@ -34,7 +35,8 @@ fn a_file_is_dragged_into_the_chat() {
     pause(300);
 
     let chat = ada.part("chat").unwrap();
-    let place_to_drop = |shot: &Shot| (0..2000).any(|n| alike(shot.at(&chat, f64::from(n) / 2000., 0.5), ACCENT));
+    let accent = |colour: [u8; 3]| ACCENTS.iter().any(|accent| alike(colour, *accent));
+    let place_to_drop = |shot: &Shot| (0..2000).any(|n| accent(shot.at(&chat, f64::from(n) / 2000., 0.5)));
     assert!(!place_to_drop(&ada.picture("before")));
     ada.tell("move id:chat");
     ada.key("f9");
@@ -50,4 +52,64 @@ fn a_file_is_dragged_into_the_chat() {
     until("it has arrived", || card(&bo, "film.bin").is_some_and(|about| about.ends_with("saved in Downloads")));
     bo.picture("arrived");
     assert!(std::fs::read(downloads.join("film.bin")).unwrap() == data);
+}
+
+/// Whether the line under the message box says this.
+fn says(desk: &Desk, text: &str) -> bool {
+    desk.part("where-it-is").is_some_and(|line| line.label == text)
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn what_is_said_and_shared_waits_for_someone_who_is_away() {
+    let files = tempfile::tempdir().unwrap();
+    let (trip, downloads, mailbox) =
+        (files.path().join("trip.bin"), files.path().join("Downloads"), files.path().join("mailbox"));
+    std::fs::create_dir(&downloads).unwrap();
+    std::fs::create_dir(&mailbox).unwrap();
+    let data: Vec<u8> = (0..20_000_000u64).map(|n| (n * 31 + n / 257) as u8).collect();
+    std::fs::write(&trip, &data).unwrap();
+    let settings = [
+        ("EARLYBIRD_TEST_MAILBOX", mailbox.display().to_string()),
+        ("EARLYBIRD_TEST_SHARE", trip.display().to_string()),
+        ("EARLYBIRD_TEST_DOWNLOADS", downloads.display().to_string()),
+    ];
+    let ada = Desk::open("mailbox", "ada", SIZE, &settings);
+    let bo = Desk::open("mailbox", "bo", SIZE, &settings);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.key("escape");
+    ada.click("Channel general");
+    let bo = bo.close();
+
+    ada.write("see you at the pier");
+    ada.key("enter");
+    until("she is told to stay", || says(&ada, "Not in the mailbox yet. Keep Earlybird open."));
+    ada.picture("not-yet");
+    until("she may go", || !says(&ada, "Not in the mailbox yet. Keep Earlybird open."));
+    ada.tell("move id:chat");
+    ada.key("f9");
+    ada.key("f10");
+    until("she is asked", || ada.part("share").is_some());
+    pause(300);
+    ada.key("enter");
+    let waits = "19.1 MB · waiting for Bo in the mailbox. You can close Earlybird.";
+    until("it is in the mailbox", || card(&ada, "trip.bin").is_some_and(|about| about == waits));
+    ada.picture("left");
+    ada.close();
+
+    let bo = Desk::open_with(bo, "mailbox", "bo-again", SIZE, &settings);
+    bo.go_to("Friends");
+    until("the file is here", || card(&bo, "trip.bin").is_some_and(|about| about == "19.1 MB · here on this PC"));
+    bo.picture("here");
+    bo.press("save");
+    until("it is saved", || card(&bo, "trip.bin").is_some_and(|about| about.ends_with("saved in Downloads")));
+    assert!(std::fs::read(downloads.join("trip.bin")).unwrap() == data);
+    bo.key("ctrl-,");
+    until("the settings open", || bo.shows("While you are away"));
+    bo.click("While you are away");
+    until("the switches are there", || bo.shows("Leave things in the mailbox"));
+    pause(300);
+    bo.picture("settings");
 }

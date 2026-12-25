@@ -210,7 +210,7 @@ pub fn buttons(app: &Entity<Earlybird>, cx: &App) -> Div {
         .flex_wrap()
         .gap_2()
         .child(button("card-file", IconName::Save, "Save as a picture", Way::File))
-        .child(button("card-copy", IconName::Copy, "Copy the picture", Way::Clipboard))
+        .child(button("card-copy", IconName::Copy, "Copy picture", Way::Clipboard))
 }
 
 #[cfg(test)]

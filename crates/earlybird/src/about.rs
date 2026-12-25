@@ -8,21 +8,24 @@ use earlybird_core::{Archive, ChannelKind, MAX_ARCHIVE_BYTES, Power, ServerId, S
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{Icon, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{corner, is_skies, letters, style};
 use crate::files;
 use crate::format::{colour, initials, local, moment};
 use crate::model::{Who, in_words};
+use crate::pages::{Draft, Inside, head, note, part, warning};
 use crate::profile::{face, small_heading};
 use crate::roles;
+use crate::skies::start;
 use crate::theme::palette;
 
-/// A server's own description and rules, for the pop-up and for whoever is only looking.
+/// A server's own description and rules, for whoever may not change them and whoever is only looking.
 fn described(state: &ServerState, cx: &App) -> Vec<AnyElement> {
     let p = palette(cx);
     let part = |heading: &'static str, id: &'static str, text: &str| {
@@ -34,95 +37,89 @@ fn described(state: &ServerState, cx: &App) -> Vec<AnyElement> {
     about.into_iter().chain(rules).collect()
 }
 
-/// What the server is about, which admins can change.
-pub fn open(_: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
-    let app = cx.entity();
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let p = palette(cx);
-        let (parts, may, name) = {
-            let entity = app.read(cx);
-            let node = entity.client.node();
-            let state = node.server(&server);
-            let may = roles::may(&node, entity.sight, &server, Power::Rules);
-            let parts = state.map(|s| described(s, cx)).unwrap_or_default();
-            (parts, may, state.map(|s| s.name.clone()).unwrap_or_default())
-        };
-        let none = parts.is_empty().then(|| {
-            div()
-                .text_color(p.muted)
-                .child("Nothing is written here yet. Admins can say what the server is about, and what its rules are.")
-        });
-        let change = may.then(|| {
-            let app = app.clone();
-            div().flex().justify_end().child(Button::new("change-about").primary().label("Change").on_click(
-                move |_, window, cx| {
-                    window.close_dialog(cx);
-                    app.update(cx, |app, cx| edit(app, server, window, cx));
-                },
-            ))
-        });
-        let height = window.viewport_size().height - px(200.);
-        let inside = div().id("about").max_h(height).overflow_y_scroll().flex().flex_col().gap_4();
-        dialog.title(name).w(px(500.)).child(inside.children(parts).children(none).children(change))
-    });
-}
-
 struct Writing {
     app: Entity<Earlybird>,
     server: ServerId,
     about: Entity<TextareaState>,
     rules: Entity<TextareaState>,
     problem: Option<SharedString>,
+    draft: Draft,
+    _typing: [Subscription; 2],
 }
 
-fn edit(app: &mut Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
+/// The page with what the server is about, which admins can change.
+pub fn page(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let (about, rules) = {
         let node = app.client.node();
         node.server(&server).map(|s| (s.about.clone(), s.rules.clone())).unwrap_or_default()
     };
-    let app = cx.entity();
+    let (app, draft) = (cx.entity(), Draft::default());
+    let kept = draft.clone();
     let writing = cx.new(|cx| {
         let mut area = |hint: &'static str, text: String, lines: (usize, usize)| {
             cx.new(|cx| {
                 TextareaState::new(window, cx).auto_grow(lines.0, lines.1).placeholder(hint).default_value(text)
             })
         };
-        let about = area("Where we play on Fridays", about, (2, 4));
-        let rules = area("Be kind.", rules, (4, 10));
-        Writing { app, server, about, rules, problem: None }
+        let about = area("Where we play on Fridays", about, (3, 6));
+        let rules = area("Be kind.", rules, (6, 14));
+        let typing = [&about, &rules].map(|area| {
+            cx.subscribe(area, |_: &mut Writing, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+        });
+        Writing { app, server, about, rules, problem: None, draft: kept, _typing: typing }
     });
-    window.open_dialog(cx, move |dialog, _, _| dialog.title("About and rules").w(px(500.)).child(writing.clone()));
+    Inside::draft(writing, draft)
+}
+
+impl Writing {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (about, rules) = (self.about.read(cx).value(), self.rules.read(cx).value());
+        let server = self.server;
+        let result = self.app.update(cx, |app, cx| {
+            let result = app.client.act(server, |node| node.set_about(server, &about, &rules));
+            app.refresh(window, cx);
+            result
+        });
+        self.problem = result.as_ref().err().map(|error| format!("That did not work: {error:#}.").into());
+        if result.is_ok() {
+            self.draft.saved();
+        }
+        cx.notify();
+    }
 }
 
 impl Render for Writing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let part = |heading: &'static str, cx: &App| div().flex().flex_col().gap_2().child(small_heading(heading, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let page = div().max_w(px(680.));
+        let (may, parts, kept) = {
+            let app = self.app.read(cx);
+            let node = app.client.node();
+            let state = node.server(&self.server);
+            let may = roles::may(&node, app.sight, &self.server, Power::Rules);
+            let kept = state.map(|state| (state.about.clone(), state.rules.clone())).unwrap_or_default();
+            (may, state.map(|state| described(state, cx)).unwrap_or_default(), kept)
+        };
+        if !may {
+            let none = parts.is_empty().then(|| {
+                note("Nothing is written here yet. Whoever looks after this server can say what it is about.", cx)
+            });
+            let about = "What this server is for, and what to keep to.";
+            let inside = div().flex().flex_col().gap(px(20.)).children(parts).children(none);
+            return page.child(head("About and rules", about, None, cx)).child(inside);
+        }
+        let written = [&self.about, &self.rules].map(|area| area.read(cx).value().trim().to_owned());
+        let changed = written != [kept.0.trim(), kept.1.trim()];
+        let save = self.draft.button("save-about", "Save", changed);
+        let save = save.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
+        page.child(head("About and rules", "Whoever joins from now on is shown these first.", None, cx))
             .child(part("ABOUT", cx).child(Textarea::new(&self.about)))
-            .child(part("RULES", cx).child(Textarea::new(&self.rules)).child(
-                div().text_size(px(12.)).text_color(p.muted).child("Whoever joins from now on is shown these first."),
-            ))
-            .children(self.problem.clone().map(|problem| div().text_color(p.danger).child(problem)))
-            .child(div().flex().justify_end().child(Button::new("save-about").primary().label("Save").on_click(
-                cx.listener(|this, _, window, cx| {
-                    let (about, rules) = (this.about.read(cx).value(), this.rules.read(cx).value());
-                    let server = this.server;
-                    let result = this.app.update(cx, |app, cx| {
-                        let result = app.client.act(server, |node| node.set_about(server, &about, &rules));
-                        app.refresh(window, cx);
-                        result
-                    });
-                    match result {
-                        Ok(()) => window.close_dialog(cx),
-                        Err(error) => this.problem = Some(format!("That did not work: {error:#}.").into()),
-                    }
-                    cx.notify();
-                }),
-            )))
+            .child(part("RULES", cx).mt(px(20.)).child(Textarea::new(&self.rules)))
+            .children(warning("about-problem", &self.problem, cx).map(|warning| div().mt_3().child(warning)))
+            .child(div().mt(px(18.)).flex().child(save))
     }
 }
 
@@ -147,7 +144,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
     let said = first.map_or(&[][..], |c| state.messages(&c.id));
     let latest: Vec<_> = said[said.len().saturating_sub(4)..]
         .iter()
-        .map(|m| (Who::on(state, &m.author), in_words(&m.text), moment(m.ts)))
+        .map(|m| (Who::on(state, &m.author), in_words(state, &m.text), moment(m.ts)))
         .collect();
     let (name, parts, has_rules) = (state.name.clone(), described(state, cx), !state.rules.is_empty());
     drop(node);
@@ -158,7 +155,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .map(|(who, text, at)| {
             let head = div().flex().items_baseline().gap_2();
             let name = div().font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(who.name.clone());
-            let head = head.child(name).child(div().text_size(px(11.)).text_color(p.muted).child(at));
+            let head = head.child(name).child(div().text_size(letters(11., cx)).text_color(p.muted).child(at));
             div()
                 .flex()
                 .gap_3()
@@ -167,6 +164,8 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         })
         .collect();
     let heading = |text: &'static str, cx: &App| small_heading(text, cx);
+    let channels = div().text_color(p.text).child(channels.join(", "));
+    let channels = div().flex().flex_col().gap_2().child(heading("CHANNELS", cx)).child(channels).into_any_element();
     let picture = div()
         .flex_none()
         .size(px(64.))
@@ -193,6 +192,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
             )
             .child(div().text_color(p.secondary).child(format!("{count}, {online} here now"))),
     );
+    let skies = start::top_of_look(app, server, cx).filter(|_| is_skies(cx));
     let join = if has_rules { "Agree and join" } else { "Join" };
     let buttons = div()
         .flex()
@@ -211,17 +211,25 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .id("look")
         .aria_label(format!("Looking at {name}"))
         .test_support()
-        .w(px(520.))
         .max_h_full()
-        .p_6()
+        .flex()
+        .flex_col()
+        .map(|this| match skies {
+            Some(_) => this.w(px(start::LOOK)).max_w_full().rounded(px(28.)).overflow_hidden().bg(p.elevated),
+            None => {
+                this.w(px(520.)).max_w_full().pt_2().rounded(px(12.)).bg(p.surface).border_1().border_color(p.border)
+            }
+        });
+    let faces = skies.is_none().then(|| div().flex().gap_1().children(faces));
+    let top = skies.unwrap_or_else(|| div().px_6().pt_4().child(top));
+    let inside = div()
+        .min_h_0()
+        .px_6()
+        .pt_4()
+        .pb_6()
         .flex()
         .flex_col()
         .gap_4()
-        .rounded(px(12.))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
-        .child(top)
         .child(
             div()
                 .id("look-inside")
@@ -231,23 +239,18 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(div().flex().gap_1().children(faces))
-                .children(parts)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading("CHANNELS", cx))
-                        .child(div().text_color(p.text).child(channels.join("  ·  "))),
-                )
+                .children(faces)
+                // Side by side, as far as there is room.
+                .child(div().flex().flex_wrap().gap_x_6().gap_y_4().children(
+                    parts.into_iter().chain([channels]).map(|part| div().flex_1().min_w(px(230.)).child(part)),
+                ))
                 .when(!lines.is_empty(), |this| {
                     this.child(div().flex().flex_col().gap_3().child(heading("LATEST", cx)).children(lines))
                 }),
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(px(style(cx).small))
                 .text_color(p.muted)
                 .child("Nobody is told that you are looking, except the PC of whoever invited you."),
         )
@@ -262,7 +265,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .items_center()
         .justify_center()
         .bg(p.bg)
-        .child(card)
+        .child(card.child(top).child(inside))
         .into_any_element()
 }
 
@@ -461,7 +464,7 @@ pub fn catching_up(server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement 
         .flex()
         .items_center()
         .gap_3()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .bg(p.field)
         .child(Icon::new(IconName::ArchiveRestore).size(px(20.)).text_color(p.muted))
         .child(div().flex_1().min_w_0().text_color(p.secondary).child(words))

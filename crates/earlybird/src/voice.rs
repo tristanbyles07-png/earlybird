@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use earlybird_core::{EventId, Key, Node, ServerId};
-use earlybird_voice::{Audio, Chime, ScreenLinks, Session, Status, Volumes};
+use earlybird_voice::{
+    Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
+};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -14,21 +16,27 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::chimes::Room;
+use crate::design::{corner, letters};
 use crate::model::Who;
 use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
-use crate::settings::{self, Section};
+use crate::settings::Section;
 use crate::sidebar::{place, tool};
 use crate::theme::palette;
-use crate::{dialogs, extras};
+use crate::{dialogs, extras, pages};
 
 /// Settings holding the chosen devices. Empty means the system's default.
 pub const INPUT: &str = "voice/input";
 pub const OUTPUT: &str = "voice/output";
+/// The one holding what to do about noise around the microphone, and what it says for each choice.
+const NOISE: &str = "voice/noise";
+/// The one holding what is too quiet to be sent from each microphone.
+pub const CUTS: &str = "voice/cuts";
+const NOISES: [(Noise, &str); 3] = [(Noise::Off, "off"), (Noise::Standard, "standard"), (Noise::Strong, "strong")];
 
 pub struct Call {
     pub session: Session,
-    status: Status,
+    pub status: Status,
     pub sharing: Option<Sharing>,
     pub watching: Option<Watching>,
     /// Who else was in the channel when we last looked.
@@ -42,15 +50,51 @@ pub struct Call {
 
 /// Where a call's sound comes from. A build that tests can drive never opens a
 /// real microphone: it talks in a made-up voice.
-fn audio(node: &Node) -> Audio {
-    if cfg!(feature = "driver") {
-        return Audio::Test;
-    }
+pub fn audio(node: &Node) -> Audio {
     let chosen = |key| node.setting(key).filter(|id| !id.is_empty());
+    if cfg!(feature = "driver") {
+        return Audio::Test { input: chosen(INPUT).unwrap_or_else(|| devices(INPUT).remove(0).id) };
+    }
     Audio::Devices { input: chosen(INPUT), output: chosen(OUTPUT) }
 }
 
+/// The id of the microphone a call would use now.
+pub fn microphone_id(node: &Node) -> Option<String> {
+    match audio(node) {
+        Audio::Devices { input, .. } => earlybird_voice::microphone(input.as_deref()),
+        Audio::Test { input } => Some(input),
+    }
+}
+
+/// What to do about noise around the microphone.
+pub fn noise(node: &Node) -> Noise {
+    let saved = node.setting(NOISE);
+    NOISES.into_iter().find(|(_, name)| saved.as_deref() == Some(name)).map_or_else(Noise::default, |(noise, _)| noise)
+}
+
+/// Every microphone there is, or all one can listen with. A build that tests can drive makes them up as well.
+pub fn devices(key: &str) -> Vec<DeviceInfo> {
+    if cfg!(feature = "driver") {
+        let kind = if key == INPUT { "Microphone" } else { "Headphones" };
+        let made_up = |n| DeviceInfo { id: format!("{kind} {n}"), name: format!("{kind} {n} (made up for tests)") };
+        return (1..=12).map(made_up).collect();
+    }
+    if key == INPUT { earlybird_voice::input_devices() } else { earlybird_voice::output_devices() }
+}
+
+/// What is too quiet to be sent, for each microphone where that is not left to Earlybird.
+pub fn cuts(node: &Node) -> Cuts {
+    let mut cuts: Cuts = node.setting(CUTS).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    cuts.retain(|_, cut| (SILENCE..=0.).contains(cut));
+    cuts
+}
+
 impl Earlybird {
+    /// The sound that runs now: that of a test if there is one, and then that of the call.
+    pub fn sessions(&self) -> impl Iterator<Item = &Session> {
+        self.sound_check.iter().map(SoundCheck::session).chain(self.call.iter().map(|call| &call.session))
+    }
+
     pub fn join_voice(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
         // The call belongs to the main window.
         if self.in_main(cx, move |app, window, cx| app.join_voice(server, channel, window, cx)) {
@@ -58,10 +102,12 @@ impl Earlybird {
         }
         let there = self.client.voice().is_some_and(|v| (v.server, v.channel) == (server, channel));
         if there && self.call.is_some() {
-            return;
+            // Whoever watches a screen there gets to see it again.
+            return self.show_stage(window, cx);
         }
-        // The old call stops before the new one starts.
+        // The old call stops before the new one starts, and so does a test.
         self.call = None;
+        self.sound_check = None;
         let result = self.start_call(server, channel, window, cx);
         self.report(result, window, cx);
     }
@@ -107,10 +153,20 @@ impl Earlybird {
 
     /// Sound for the call we are in.
     fn start_session(&self) -> Result<Session> {
-        let audio = audio(&self.client.node());
+        let node = self.client.node();
+        let (audio, noise) = (audio(&node), noise(&node));
+        let (muted, deafened) = self.quiet();
         let heard = self.client.voice_heard();
         let screen = ScreenLinks { heard: self.client.share_heard(), said: self.client.share_said() };
-        Session::start(audio, self.muted, self.deafened, heard, self.client.voice_said(), screen)
+        let session = Session::start(audio, muted, deafened, noise, heard, self.client.voice_said(), screen)?;
+        session.set_cuts(cuts(&node));
+        Ok(session)
+    }
+
+    /// Whether the call hears nothing from us, and we nothing from it. Both while we test our sound, whatever is chosen.
+    fn quiet(&self) -> (bool, bool) {
+        let testing = self.sound_check.is_some();
+        (self.muted || testing, self.deafened || testing)
     }
 
     /// Redraws when who is speaking changes. False once there is no call.
@@ -162,10 +218,11 @@ impl Earlybird {
         self.apply_voice_flags(cx);
     }
 
-    fn apply_voice_flags(&mut self, cx: &mut Context<Self>) {
+    pub fn apply_voice_flags(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = &self.call {
-            call.session.set_muted(self.muted);
-            call.session.set_deafened(self.deafened);
+            let (muted, deafened) = self.quiet();
+            call.session.set_muted(muted);
+            call.session.set_deafened(deafened);
             self.client.set_voice_flags(self.muted || self.deafened, self.deafened);
         }
         cx.notify();
@@ -174,8 +231,19 @@ impl Earlybird {
     /// Remembers a microphone or speakers, and switches to them at once.
     pub fn choose_device(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.client.node().set_setting(key, id);
-        let result = saved.and_then(|()| self.switch_devices());
+        let mut result = saved.and_then(|()| self.switch_devices());
+        if self.sound_check.is_some() {
+            result = result.and_then(|()| self.start_sound_check(cx));
+        }
         self.report(result, window, cx);
+    }
+
+    /// Remembers what to do about noise around the microphone, and does so at once.
+    pub fn choose_noise(&mut self, noise: Noise, window: &mut Window, cx: &mut Context<Self>) {
+        let name = NOISES.into_iter().find(|(one, _)| *one == noise).map_or("", |(_, name)| name);
+        let saved = self.client.node().set_setting(NOISE, name);
+        self.sessions().for_each(|session| session.set_noise(noise));
+        self.report(saved, window, cx);
     }
 
     /// Moves the call to the chosen devices without leaving it, so sharing carries on.
@@ -195,17 +263,39 @@ impl Earlybird {
     }
 }
 
-struct Person {
-    who: Who,
-    muted: bool,
-    deafened: bool,
-    speaking: bool,
-    sharing: bool,
-    guest: bool,
+/// Someone in a voice channel.
+pub struct Person {
+    pub who: Who,
+    pub muted: bool,
+    pub deafened: bool,
+    pub speaking: bool,
+    pub sharing: bool,
+    pub guest: bool,
+    /// If they have only just come: which arrival this is.
+    pub landed: Option<usize>,
+}
+
+impl Person {
+    /// All of it in words.
+    pub fn label(&self) -> String {
+        let mut label = format!("{} in voice", self.who.name);
+        for (on, word) in [
+            (self.guest, ", a guest"),
+            (self.muted, ", muted"),
+            (self.deafened, ", deafened"),
+            (self.speaking, ", speaking"),
+            (self.sharing, ", sharing their screen"),
+        ] {
+            if on {
+                label.push_str(word);
+            }
+        }
+        label
+    }
 }
 
 /// Who is in each of these voice channels, ourselves first.
-fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String)]) -> Vec<Vec<Person>> {
+pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String)]) -> Vec<Vec<Person>> {
     let mine = app.client.voice().filter(|v| v.server == server);
     let others: Vec<_> = channels.iter().map(|(id, _)| app.client.voice_members(server, *id)).collect();
     let sharers: Vec<_> = channels.iter().map(|(id, _)| app.client.sharers(server, *id)).collect();
@@ -217,6 +307,7 @@ fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String)]) 
         member.map(|state| Who::on(state, key)).or_else(|| profile::known(&app.client, &node, None, key))
     };
     let status = app.call.as_ref().map(|c| &c.status);
+    let now = Instant::now();
     channels
         .iter()
         .zip(others.into_iter().zip(sharers))
@@ -229,6 +320,7 @@ fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String)]) 
                 speaking: status.is_some_and(|s| s.talking),
                 sharing,
                 guest: false,
+                landed: app.moves.landed(id, &me, now),
             });
             let others = others.into_iter().filter_map(|m| {
                 Some(Person {
@@ -239,6 +331,7 @@ fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String)]) 
                     speaking: ours && status.is_some_and(|s| s.speakers.contains(&m.key)),
                     sharing: sharers.contains(&m.key),
                     guest: app.client.let_in_by(&m.key).is_some(),
+                    landed: app.moves.landed(id, &m.key, now),
                 })
             });
             us.into_iter().chain(others).collect()
@@ -288,19 +381,8 @@ fn occupant(
     cx: &mut Context<Earlybird>,
 ) -> impl IntoElement + use<> {
     let p = palette(cx);
-    let Person { who, muted, deafened, speaking, sharing, guest } = person;
-    let mut label = format!("{} in voice", who.name);
-    for (on, word) in [
-        (guest, ", a guest"),
-        (muted, ", muted"),
-        (deafened, ", deafened"),
-        (speaking, ", speaking"),
-        (sharing, ", sharing their screen"),
-    ] {
-        if on {
-            label.push_str(word);
-        }
-    }
+    let label = person.label();
+    let Person { who, muted, deafened, speaking, sharing, guest, .. } = person;
     let key = who.key;
     let mark = sharing.then(|| screen::mark(app, key, &who.name, here, index, cx));
     // A photo that moves does so while they speak.
@@ -317,7 +399,7 @@ fn occupant(
         .flex()
         .items_center()
         .gap(px(6.))
-        .rounded(px(4.))
+        .rounded(corner(4., cx))
         .cursor_pointer()
         .hover(|s| s.bg(p.hover))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, Some(server), window, cx)))
@@ -342,9 +424,9 @@ fn occupant(
                 div()
                     .flex_none()
                     .px(px(5.))
-                    .rounded(px(4.))
+                    .rounded(corner(4., cx))
                     .bg(p.elevated)
-                    .text_size(px(10.))
+                    .text_size(letters(10., cx))
                     .line_height(px(16.))
                     .text_color(p.secondary)
                     .child("GUEST"),
@@ -361,6 +443,26 @@ impl Earlybird {
         let spot = self.client.voice().filter(|_| self.call.is_some());
         spot.map_or(0, |spot| self.client.voice_members(spot.server, spot.channel).len() + 1)
     }
+}
+
+/// Turns our microphone off, or on again.
+pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+    let button = if app.muted || app.deafened {
+        tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(palette(cx).danger)
+    } else {
+        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)")
+    };
+    button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
+}
+
+/// Stops us hearing anyone, or has us hear them again.
+pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+    let button = if app.deafened {
+        tool("deafen", IconName::HeadphoneOff, "Undeafen (Ctrl+Shift+D)").text_color(palette(cx).danger)
+    } else {
+        tool("deafen", IconName::Headphones, "Deafen (Ctrl+Shift+D)")
+    };
+    button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx)))
 }
 
 /// How high a person is in the small window, and everything else in it.
@@ -520,7 +622,7 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                 .child(Icon::new(IconName::SignalHigh).size(px(16.)).text_color(p.online))
                 .child("Voice connected"),
         )
-        .child(div().text_size(px(12.)).text_color(p.secondary).truncate().child(place));
+        .child(div().text_size(letters(12., cx)).text_color(p.secondary).truncate().child(place));
     let control = |id: &'static str, icon: IconName, hint: &'static str| {
         Button::new(id).icon(Icon::new(icon)).tooltip(hint).accessibility_label(hint).cursor_pointer().w_auto().flex_1()
     };
@@ -544,7 +646,7 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                 ),
             )
             .when_some(problem, |this, problem| {
-                this.child(div().px_1().text_size(px(12.)).text_color(p.danger).child(problem))
+                this.child(div().px_1().text_size(letters(12., cx)).text_color(p.danger).child(problem))
             })
             .when(!there.is_empty(), |this| {
                 this.child(div().id("in-the-call").ml(px(-26.)).max_h(px(200.)).overflow_y_scroll().children(there))
@@ -571,7 +673,7 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                             .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
                     )
                     .child(control("devices", IconName::AudioLines, "Microphone and speakers").on_click(
-                        cx.listener(|app, _, window, cx| settings::open(app, Some(Section::Voice), window, cx)),
+                        cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx)),
                     )),
             )
             .into_any_element(),

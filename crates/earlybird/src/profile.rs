@@ -9,24 +9,22 @@ use earlybird_net::Client;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable, Icon, Sizable, WindowExt};
+use gpui_kit::component::{Icon, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
-use crate::format::{colour, hex, initials};
-use crate::gallery::{self, Reel, Spot, draw};
+use crate::design::{Design, corner, label, style};
+use crate::format::{colour, initials};
+use crate::gallery::{Reel, Spot, draw};
 use crate::model::Who;
-use crate::pictures::{self, Kind};
 use crate::roles::{self, tinted};
 use crate::theme::palette;
-use crate::{dialogs, friends, status, volume};
+use crate::{dialogs, friends, volume, you};
 
 /// The parts of a profile: how high the banner is, and the gap cut around the photo.
-const BANNER: f32 = 120.;
+pub const BANNER: f32 = 120.;
 const RING: f32 = 6.;
 
 /// What the pointer is on. A photo that moves does so only while its owner is pointed at.
@@ -55,8 +53,8 @@ impl Earlybird {
             for what in before.into_iter().chain(now) {
                 self.parts.redraw(what, cx);
             }
-            // The friends page is not a part of its own.
-            if self.server.is_none() {
+            // The friends page is not a part of its own. Nor is the top bar of Skies, where we are during a call.
+            if self.server.is_none() || (self.design == Design::Skies && self.call.is_some()) {
                 cx.notify();
             }
         }
@@ -85,6 +83,22 @@ pub fn face(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Contex
     let spot = if size > Spot::Row.width() { Spot::Photo } else { Spot::Row };
     let picture = who.pictures.photo.and_then(|id| app.picture(id, spot, cx));
     circle(picture, who, size, moving || app.always_move, cx)
+}
+
+/// Someone who is away: only the outline of their photo.
+pub fn outline(app: &Earlybird, who: &Who, size: f32, cx: &mut Context<Earlybird>) -> Div {
+    let soft = style(cx).soft;
+    let around = div().flex_none().size(px(size)).rounded_full().border(px(1.5)).border_color(soft.opacity(0.7));
+    let around = around.flex().items_center().justify_center();
+    if who.pictures.photo.is_some() {
+        return around.child(face(app, who, size - 7., false, cx).opacity(0.45));
+    }
+    around
+        .text_size(px(size * 0.36))
+        .line_height(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(soft)
+        .child(initials(&who.name))
 }
 
 /// Whether someone is here, on the edge of their photo. `behind` is the colour around it.
@@ -118,24 +132,29 @@ pub fn badge(rank: Option<Rank>, cx: &App) -> Option<AnyElement> {
 }
 
 pub fn small_heading(text: impl Into<SharedString>, cx: &App) -> Div {
-    let color = palette(cx).secondary;
-    div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(text.into())
+    let (color, size) = (palette(cx).secondary, style(cx).label);
+    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label(text.into(), cx))
 }
 
-/// The top of a profile: the banner, the photo over its edge, and the name.
-fn portrait(
+/// A picture across the top of a profile.
+pub fn cover(picture: &Reel, cx: &App) -> Option<AnyElement> {
+    draw(picture, true, |image| image.rounded_t(corner(8., cx)), cx)
+}
+
+/// The top of a profile: what is behind it, the photo over its edge, and the name.
+pub fn portrait(
     who: &Who,
     photo: Option<Arc<Reel>>,
-    banner: Option<Arc<Reel>>,
+    behind: Option<AnyElement>,
     online: bool,
     rank: Option<Rank>,
     cx: &App,
 ) -> Div {
     let p = palette(cx);
     let size = Spot::Photo.width();
-    let cover = div().w_full().h(px(BANNER)).rounded_t(px(8.));
-    let cover = match banner {
-        Some(picture) => cover.children(draw(&picture, true, |image| image.rounded_t(px(8.)), cx)),
+    let cover = div().relative().w_full().h(px(BANNER)).rounded_t(corner(8., cx)).overflow_hidden();
+    let cover = match behind {
+        Some(behind) => cover.child(behind),
         None => cover.bg(colour(&who.key)),
     };
     div()
@@ -178,7 +197,7 @@ fn portrait(
 /// The box on a profile that holds everything below the name.
 fn details(cx: &App) -> Div {
     let p = palette(cx);
-    div().m_4().mt_3().p_3().flex().flex_col().gap_3().rounded(px(8.)).bg(p.elevated).text_size(px(13.))
+    div().m_4().mt_3().p_3().flex().flex_col().gap_3().rounded(corner(8., cx)).bg(p.elevated).text_size(px(13.))
 }
 
 /// Opens someone's profile, with what an admin can do about them. Ours leads to where it is changed.
@@ -242,13 +261,13 @@ pub fn card(
             Button::new("edit-profile").primary().icon(Icon::new(IconName::Pencil)).label("Edit profile").on_click(
                 cx.listener(|app, _, window, cx| {
                     window.close_dialog(cx);
-                    edit(app, window, cx);
+                    you::open(app, false, window, cx);
                 }),
             ),
         );
         actions.push(Button::new("set-status").label("Set status").on_click(cx.listener(|app, _, window, cx| {
             window.close_dialog(cx);
-            status::edit(app, window, cx);
+            you::open(app, true, window, cx);
         })));
     }
     if !mine && in_touch {
@@ -377,90 +396,32 @@ pub fn card(
         Some(host) => format!("A guest in this call, let in by {}", host.name),
         None => "A guest in this call".to_owned(),
     });
+    let doing = doing.into_iter().flatten().enumerate().map(|(n, line)| {
+        div().id(("doing", n)).aria_label(line.clone()).test_support().text_color(p.bright).child(line)
+    });
     let place = guest.or(place.map(|place| match rank {
         Some(Rank::Owner) => format!("Owner of {place}"),
         Some(Rank::Admin) => format!("Admin of {place}"),
         _ => format!("Member of {place}"),
     }));
-    let fingerprint = hex(&key[..16]);
     div()
         .id("profile")
         .aria_label(format!("Profile of {}", who.name))
         .test_support()
         .w_full()
-        .child(portrait(&who, photo, banner, online, rank, cx))
+        .child(portrait(&who, photo, banner.and_then(|banner| cover(&banner, cx)), online, rank, cx))
         .child(
             details(cx)
-                .children(doing.into_iter().flatten().map(|line| div().text_color(p.bright).child(line)))
+                .children(doing)
                 .children(place.map(|place| div().text_color(p.text).child(place)))
                 .when(!held.is_empty(), |this| {
                     let chips = held.iter().enumerate().map(|(n, role)| roles::chip(n, role, &key, cx));
                     this.child(div().flex().flex_wrap().gap(px(6.)).children(chips))
                 })
                 .children(volumes)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(small_heading("KEY FINGERPRINT", cx))
-                        .child(div().font_family("Consolas").text_size(px(12.)).child(fingerprint))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(if mine {
-                            "Friends can compare this with what they see, to be sure it is you."
-                        } else {
-                            "Names and pictures can be copied. This cannot."
-                        })),
-                )
                 .when(!actions.is_empty(), |this| this.child(div().flex().flex_wrap().gap_2().children(actions))),
         )
         .into_any_element()
-}
-
-/// What happens to one of our pictures when the changes are saved.
-enum Choice {
-    Keep,
-    Remove,
-    Use { data: Vec<u8>, picture: Arc<Reel> },
-}
-
-struct Side {
-    choice: Choice,
-    /// The file picked is being made ready, which takes a moment for a long GIF.
-    preparing: bool,
-    work: Option<Task<()>>,
-}
-
-impl Side {
-    fn new() -> Self {
-        Self { choice: Choice::Keep, preparing: false, work: None }
-    }
-
-    /// `None`: no change. `Some(None)`: no picture any more.
-    fn change(&self) -> Option<Option<&[u8]>> {
-        match &self.choice {
-            Choice::Keep => None,
-            Choice::Remove => Some(None),
-            Choice::Use { data, .. } => Some(Some(data)),
-        }
-    }
-}
-
-/// Changing how others see us. Nobody sees any of it until it is saved.
-pub struct Editor {
-    app: Entity<Earlybird>,
-    name: Entity<InputState>,
-    photo: Side,
-    banner: Side,
-    problem: Option<SharedString>,
-    _subscriptions: [Subscription; 2],
-}
-
-/// Lets go of a picture that was only shown while choosing.
-fn discard(choice: Choice, cx: &mut App) {
-    if let Choice::Use { picture, .. } = choice {
-        // Not while a window is being drawn: the picture could not be taken out of that one.
-        cx.defer(move |cx| picture.discard(cx));
-    }
 }
 
 /// Asks which file to use. A build that tests can drive takes the one it was told: it cannot work the system's window.
@@ -475,238 +436,4 @@ pub fn pick_file(button: &'static str, cx: &mut App) -> Task<Result<Option<PathB
         prompt: Some(button.into()),
     });
     cx.background_executor().spawn(async move { Ok(picked.await??.and_then(|mut paths| paths.pop())) })
-}
-
-impl Editor {
-    fn new(app: Entity<Earlybird>, name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(name).placeholder("Your name"));
-        // The preview follows what is typed.
-        let typing = cx.subscribe(&name, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let closing = cx.on_release(|this, cx| {
-            for side in [&mut this.photo, &mut this.banner] {
-                discard(std::mem::replace(&mut side.choice, Choice::Keep), cx);
-            }
-        });
-        Self { app, name, photo: Side::new(), banner: Side::new(), problem: None, _subscriptions: [typing, closing] }
-    }
-
-    fn side(&mut self, kind: Kind) -> &mut Side {
-        match kind {
-            Kind::Photo => &mut self.photo,
-            _ => &mut self.banner,
-        }
-    }
-
-    fn busy(&self) -> bool {
-        self.photo.preparing || self.banner.preparing
-    }
-
-    fn set(&mut self, kind: Kind, choice: Choice, cx: &mut Context<Self>) {
-        let before = std::mem::replace(&mut self.side(kind).choice, choice);
-        discard(before, cx);
-        self.problem = None;
-        cx.notify();
-    }
-
-    fn choose(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        let picked = pick_file("Use picture", cx);
-        let spot = if kind == Kind::Photo { Spot::Photo } else { Spot::Banner };
-        let pixels = self.app.read(cx).gallery.pixels(spot.width());
-        self.side(kind).work = Some(cx.spawn(async move |this, cx| {
-            let result = match picked.await {
-                Ok(None) => return,
-                Ok(Some(path)) => {
-                    let waiting = this.update(cx, |this, cx| {
-                        this.side(kind).preparing = true;
-                        cx.notify();
-                    });
-                    if waiting.is_err() {
-                        return;
-                    }
-                    let prepare = async move {
-                        let data = pictures::prepare(&path, kind)?;
-                        let picture = gallery::ready(&data, pixels)?;
-                        Ok((data, picture))
-                    };
-                    cx.background_executor().spawn(prepare).await
-                }
-                Err(error) => Err(error),
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.side(kind).preparing = false;
-                match result {
-                    Ok((data, picture)) => this.set(kind, Choice::Use { data, picture }, cx),
-                    Err(error) => this.problem = Some(format!("{error:#}").into()),
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    /// Returns whether it worked, and so whether to close.
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.busy() {
-            return false;
-        }
-        let name = self.name.read(cx).value().to_string();
-        let (photo, banner) = (self.photo.change(), self.banner.change());
-        self.app.update(cx, |app, cx| app.save_profile(&name, photo, banner, window, cx))
-    }
-
-    /// The buttons for one of the pictures.
-    fn controls(&self, kind: Kind, has_one: bool, cx: &mut Context<Self>) -> Div {
-        let (change, remove, add, take_away) = match kind {
-            Kind::Photo => ("change-photo", "remove-photo", "Change photo", "Remove photo"),
-            _ => ("change-banner", "remove-banner", "Change banner", "Remove banner"),
-        };
-        div()
-            .flex()
-            .gap_2()
-            .child(
-                Button::new(change)
-                    .primary()
-                    .label(add)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, cx))),
-            )
-            .when(has_one, |this| {
-                this.child(
-                    Button::new(remove)
-                        .ghost()
-                        .label(take_away)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set(kind, Choice::Remove, cx))),
-                )
-            })
-    }
-
-    /// Laid over a picture in the preview: press it to change that picture.
-    fn over(&self, kind: Kind, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (id, preparing) = match kind {
-            Kind::Photo => ("photo-here", self.photo.preparing),
-            _ => ("banner-here", self.banner.preparing),
-        };
-        let pencil = Icon::new(IconName::Pencil).size_5().text_color(rgb(0xFFFFFF));
-        div()
-            .id(id)
-            .group(id)
-            .absolute()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgba(0x00000080)))
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, cx)))
-            .map(|this| {
-                if preparing {
-                    this.bg(rgba(0x000000A0)).child(Spinner::new().color(rgb(0xFFFFFF).into()))
-                } else {
-                    this.child(div().invisible().group_hover(id, |s| s.visible()).child(pencil))
-                }
-            })
-    }
-}
-
-impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let typed = self.name.read(cx).value().trim().to_owned();
-        let (mut who, photo, banner) = self.app.update(cx, |app, cx| {
-            let who = Who::me(&app.client.node());
-            let saved = |choice: &Choice, id, spot, cx: &mut Context<Earlybird>| match choice {
-                Choice::Keep => app.picture(id?, spot, cx),
-                Choice::Remove => None,
-                Choice::Use { picture, .. } => Some(picture.clone()),
-            };
-            let photo = saved(&self.photo.choice, who.pictures.photo, Spot::Photo, cx);
-            let banner = saved(&self.banner.choice, who.pictures.banner, Spot::Banner, cx);
-            (who, photo, banner)
-        });
-        if !typed.is_empty() {
-            who.name = typed.into();
-        }
-        let size = Spot::Photo.width();
-        let section = |heading| div().flex().flex_col().gap_2().child(small_heading(heading, cx));
-        let [name, photo_section, banner_section, preview] = ["NAME", "PHOTO", "BANNER", "PREVIEW"].map(section);
-        div()
-            .flex()
-            .gap_6()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .child(name.child(Input::new(&self.name)))
-                    .child(photo_section.child(self.controls(Kind::Photo, photo.is_some(), cx)))
-                    .child(banner_section.child(self.controls(Kind::Banner, banner.is_some(), cx)))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(
-                        "PNG, JPEG, WebP or GIF. GIFs keep moving. A picture is cut to fit from its middle, \
-                             and everyone on your servers gets a copy.",
-                    ))
-                    .children(self.problem.clone().map(|problem| {
-                        let problem = SharedString::from(format!("That did not work: {problem}."));
-                        div()
-                            .id("picture-problem")
-                            .aria_label(problem.clone())
-                            .test_support()
-                            .text_color(p.danger)
-                            .child(problem)
-                    })),
-            )
-            .child(
-                preview.w(px(Spot::Banner.width())).flex_none().child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .rounded(px(8.))
-                        .bg(p.panel)
-                        .child(portrait(&who, photo, banner, true, None, cx))
-                        .child(details(cx).child(div().text_color(p.secondary).child("This is how friends see you.")))
-                        .child(self.over(Kind::Banner, cx).top_0().left_0().w_full().h(px(BANNER)).rounded_t(px(8.)))
-                        .child(
-                            self.over(Kind::Photo, cx)
-                                .left(px(16.))
-                                .top(px(BANNER - size / 2.))
-                                .size(px(size))
-                                .rounded_full(),
-                        ),
-                ),
-            )
-    }
-}
-
-/// Opens the place to change our name and pictures.
-pub fn edit(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
-    let name = app.client.node().display_name().unwrap_or_default();
-    let entity = cx.entity();
-    let editor = cx.new(|cx| Editor::new(entity, name, window, cx));
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let busy = editor.read(cx).busy();
-        let (on_click, on_enter) = (editor.clone(), editor.clone());
-        dialog
-            .title("Edit profile")
-            .w(px(720.))
-            .child(editor.clone())
-            .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel").ghost().label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(Button::new("save-profile").primary().label("Save").disabled(busy).on_click(
-                        move |_, window, cx| {
-                            if on_click.update(cx, |editor, cx| editor.save(window, cx)) {
-                                window.close_dialog(cx);
-                            }
-                        },
-                    )),
-            )
-            .on_ok(move |_, window, cx| on_enter.update(cx, |editor, cx| editor.save(window, cx)))
-    });
 }

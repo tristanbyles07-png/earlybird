@@ -5,10 +5,15 @@
 
 mod desk;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use desk::{Desk, pause, until};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsZoomed, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+    GetWindowRect, IsZoomed, PostMessageW, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+    WM_CLOSE,
 };
 
 const SIZE: (u32, u32) = (1100, 720);
@@ -53,7 +58,7 @@ fn everything_is_still_there() {
     let kept = bo.close();
 
     say(&ada, "are you there");
-    ada.click("Server Friends");
+    ada.go_to("Friends");
     pause(300);
     ada.click("Channel general");
     pause(300);
@@ -71,7 +76,7 @@ fn everything_is_still_there() {
         ada.shows("Conversation Bo")
     });
     assert_eq!(bo.half_written(), "");
-    bo.click("Server Friends");
+    bo.go_to("Friends");
     until("so are the messages of the server", || bo.shows("Ada: hello everyone") && bo.shows("Bo: hello Ada"));
     until("and what came meanwhile", || bo.shows("Ada: Bo has gone"));
     assert_eq!(bo.half_written(), "as I was saying");
@@ -115,4 +120,59 @@ fn the_window_is_where_it_was() {
     until("there is a window again", || ada.shows("Create a server"));
     // SAFETY: as above.
     assert!(unsafe { IsZoomed(ada.window("Earlybird")) }.as_bool());
+}
+
+/// Keeps the whole PC busy for as long as this is there.
+struct Busy(Arc<AtomicBool>);
+
+impl Busy {
+    fn start() -> Self {
+        let on = Arc::new(AtomicBool::new(true));
+        for _ in 0..std::thread::available_parallelism().unwrap().get() + 2 {
+            let on = on.clone();
+            std::thread::spawn(move || {
+                while on.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        Self(on)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// It once ran on for up to 17 seconds after its window had gone, though not every time. On a busy PC it did so for
+/// another reason: threads that only run when nothing else wants to were in no hurry to end.
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn it_ends_soon_after_its_window_closes() {
+    let bo = Desk::open("closing", "bo", SIZE, &[]);
+    bo.go_by("Bo");
+    let mut ada = Desk::open("closing", "ada", SIZE, &[]);
+    ada.go_by("Ada");
+    ada.meet(&bo);
+    assert!(!bo.sees_away("Ada", "Bo"));
+    for time in 0..6 {
+        pause(A_MOMENT);
+        let _busy = (time >= 3).then(Busy::start);
+        let start = Instant::now();
+        // As the cross in the corner does.
+        unsafe { PostMessageW(Some(ada.window("Earlybird")), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+        until("Ada's program ends", || ada.ended());
+        println!("     it took {:?}", start.elapsed());
+        // Saying goodbye may take two seconds, when a friend cannot be reached.
+        assert!(start.elapsed() < Duration::from_millis(2500), "time {time} took {:?}", start.elapsed());
+        // Not only once her connection has timed out.
+        let start = Instant::now();
+        until("Bo sees her leave", || bo.sees_away("Ada", "Bo"));
+        println!("     it took {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(2), "she left without a word");
+        ada = Desk::open_with(ada.close(), "closing", "ada", SIZE, &[]);
+        until("Ada is back where she was", || ada.shows("Member Bo"));
+    }
 }

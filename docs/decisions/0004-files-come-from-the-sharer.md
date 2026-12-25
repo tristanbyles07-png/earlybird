@@ -1,6 +1,6 @@
 # 4. Shared files come straight from whoever shares them
 
-Status: chosen
+Status: chosen. [11](0011-a-mailbox-for-those-who-are-away.md) adds a mailbox to this.
 
 ## What for
 

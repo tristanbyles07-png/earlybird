@@ -5,22 +5,32 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
+use crate::skies::{self, Skies};
 use crate::{chat, home, members, sidebar};
 
 type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
 
+/// Tests see in the log what was drawn.
+pub fn drew(_what: &str) {
+    #[cfg(feature = "driver")]
+    eprintln!("drew: {_what}");
+}
+
 pub struct Part {
     app: WeakEntity<Earlybird>,
+    name: &'static str,
     draw: Draw,
     _changes: Subscription,
 }
 
 impl Part {
-    pub fn new(app: &Entity<Earlybird>, draw: Draw, cx: &mut App) -> Entity<Self> {
+    pub fn new(app: &Entity<Earlybird>, name: &'static str, draw: Draw, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             app: app.downgrade(),
+            name,
             draw,
             // Any change to the app may be a change here. Smaller ones are told to one part alone: see `redraw`.
             _changes: cx.observe(app, |_, _, cx| cx.notify()),
@@ -30,6 +40,7 @@ impl Part {
 
 impl Render for Part {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        drew(self.name);
         let (draw, id) = (self.draw, cx.entity_id());
         let drawn = self.app.update(cx, |app, cx| Clock::drawing(id, cx, |cx| draw(app, cx)));
         drawn.unwrap_or_else(|_| div().into_any_element())
@@ -42,29 +53,41 @@ pub struct Parts {
     left: Entity<Part>,
     messages: Entity<Part>,
     members: Entity<Part>,
+    /// The bar with the call we are in. Skies only.
+    call: Entity<Part>,
+    pub skies: Skies,
 }
 
 impl Parts {
     pub fn new(app: &Entity<Earlybird>, cx: &mut App) -> Self {
         Self {
-            rail: Part::new(app, |app, cx| sidebar::rail(app, cx).into_any_element(), cx),
+            rail: Part::new(app, "rail", |app, cx| sidebar::rail(app, cx).into_any_element(), cx),
             left: Part::new(
                 app,
-                |app, cx| match app.beside() {
-                    Some(server) => sidebar::channels(app, server, cx),
-                    None => home::people(app, cx),
+                "left",
+                |app, cx| match (app.design, app.beside()) {
+                    (Design::Skies, _) => skies::side::left(app, cx),
+                    (Design::Simple, _) if app.pages.is_some() => sidebar::pages(app, cx),
+                    (Design::Simple, Some(server)) => sidebar::channels(app, server, cx),
+                    (Design::Simple, None) => home::people(app, cx),
                 },
                 cx,
             ),
-            messages: Part::new(app, chat::messages, cx),
+            messages: Part::new(app, "messages", chat::messages, cx),
             members: Part::new(
                 app,
+                "members",
                 |app, cx| match app.server {
+                    Some(server) if app.design == Design::Skies || is_skies(cx) => {
+                        skies::people::panel(app, server, cx)
+                    }
                     Some(server) => members::panel(app, server, cx).into_any_element(),
                     None => div().into_any_element(),
                 },
                 cx,
             ),
+            call: Part::new(app, "call", skies::call::bar, cx),
+            skies: Skies::default(),
         }
     }
 
@@ -78,12 +101,17 @@ impl Parts {
         Self::column(&self.rail, sidebar::RAIL)
     }
 
-    pub fn left(&self) -> AnyElement {
-        Self::column(&self.left, sidebar::COLUMN)
+    pub fn left(&self, width: f32) -> AnyElement {
+        Self::column(&self.left, width)
     }
 
-    pub fn members(&self) -> AnyElement {
-        Self::column(&self.members, sidebar::COLUMN)
+    pub fn members(&self, width: f32) -> AnyElement {
+        Self::column(&self.members, width)
+    }
+
+    /// Fills what it is in.
+    pub fn call(&self) -> AnyElement {
+        self.call.clone().cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
     /// Fills what it is in.

@@ -11,7 +11,7 @@ use crate::event::Removal;
 use crate::role::MAX_ROLES;
 use crate::{
     Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
-    RoleInfo, ServerId, valid_asset_name,
+    RoleInfo, ServerId, Tag, valid_asset_name,
 };
 
 /// Longest name and description of something planned, how long it may last, and how many may be ahead.
@@ -110,6 +110,8 @@ pub struct ServerState {
     pub roles: Vec<Role>,
     pub about: String,
     pub rules: String,
+    /// The number of the view that was chosen for it, as it was sent.
+    pub view: Option<u8>,
     /// Files that messages and reactions show.
     shown: BTreeSet<PictureId>,
     messages: BTreeMap<EventId, Vec<Message>>,
@@ -134,6 +136,11 @@ impl ServerState {
         self.messages.get(channel).map_or(&[], Vec::as_slice)
     }
 
+    /// Messages in any channel since then.
+    pub(crate) fn recent_messages(&self, since: u64) -> impl Iterator<Item = &Message> {
+        self.messages.values().flat_map(move |all| all.iter().rev().take_while(move |message| message.ts > since))
+    }
+
     pub fn message(&self, id: &EventId) -> Option<&Message> {
         let (channel, at) = self.find(id)?;
         self.messages(&channel).get(at)
@@ -148,6 +155,14 @@ impl ServerState {
 
     pub fn name_of(&self, key: &Key) -> String {
         self.names.get(key).cloned().unwrap_or_else(|| crate::short(key))
+    }
+
+    /// What follows the `@`.
+    pub fn name_tagged(&self, tag: &Tag) -> String {
+        match tag {
+            Tag::Person(key) => self.name_of(key),
+            Tag::Everyone => "everyone".to_owned(),
+        }
     }
 
     pub fn pictures_of(&self, key: &Key) -> Pictures {
@@ -384,6 +399,13 @@ impl ServerState {
                 ensure!(about.chars().count() <= MAX_ABOUT_CHARS, "that description is too long");
                 ensure!(rules.chars().count() <= MAX_RULES_CHARS, "those rules are too long");
             }
+            Action::RenameServer { name } => {
+                ensure!(self.may(author, Power::Rules, body.ts), "you may not rename this server");
+                valid_name(name)?;
+            }
+            Action::SetView { .. } => {
+                ensure!(self.may(author, Power::Rules, body.ts), "you may not change this server's view");
+            }
         }
         Ok(())
     }
@@ -566,6 +588,8 @@ impl ServerState {
             Action::SetAbout { about, rules } => {
                 (self.about, self.rules) = (about.trim().to_owned(), rules.trim().to_owned());
             }
+            Action::RenameServer { name } => name.trim().clone_into(&mut self.name),
+            Action::SetView { view } => self.view = Some(*view),
         }
     }
 
@@ -721,7 +745,9 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::SetRole { .. }
             | Action::GiveRole { .. }
             | Action::OrderRoles(_)
-            | Action::SetAbout { .. },
+            | Action::SetAbout { .. }
+            | Action::RenameServer { .. }
+            | Action::SetView { .. },
         ) => !same_message,
         _ => false,
     }

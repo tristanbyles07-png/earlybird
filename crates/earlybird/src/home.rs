@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::design::corner;
 use crate::friends::{self, Tab};
 use crate::profile::small_heading;
 use crate::sidebar::{HEADER, column, find, group, place, tool};
@@ -32,7 +33,7 @@ pub fn welcome(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .flex_col()
                 .items_center()
                 .gap_4()
-                .rounded(px(12.))
+                .rounded(corner(12., cx))
                 .bg(p.bg)
                 .child(app.crow(96., cx))
                 .child(
@@ -97,7 +98,7 @@ pub fn way(id: &'static str, icon: IconName, label: &'static str, about: &'stati
         .flex()
         .items_center()
         .gap_4()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
@@ -143,7 +144,7 @@ pub fn start(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                     .child(
                         way("create", IconName::Plus, "Create a server", "A new place, with you in charge.", cx)
                             .test_support()
-                            .on_click(cx.listener(|_, _, window, cx| dialogs::create_server(window, cx))),
+                            .on_click(cx.listener(|app, _, window, cx| dialogs::create_server(app, window, cx))),
                     )
                     .child(
                         way("join", IconName::Mail, "Join with an invite", "Paste what a friend sent you.", cx)

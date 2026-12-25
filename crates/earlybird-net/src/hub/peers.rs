@@ -174,6 +174,9 @@ impl Hub {
         };
         peers.insert(key, peer);
         lock(&self.shared.online).insert(key);
+        // They may look there by now.
+        lock(&self.shared.mail).never.remove(&key);
+        self.mind_mail();
         self.changed();
         Some(serial)
     }
@@ -183,6 +186,7 @@ impl Hub {
         if peers.get(&key).is_some_and(|p| p.serial == serial) {
             peers.remove(&key);
             lock(&self.shared.online).remove(&key);
+            self.mind_mail();
             lock(&self.shared.voice).others.remove(&key);
             // They show their pass again if they come back.
             lock(&self.shared.guests).guests.remove(&key);

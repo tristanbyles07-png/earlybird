@@ -4,15 +4,18 @@
 //! taken on their own or after `peers`, and so is `files`. None is held across an await.
 
 mod calls;
+mod file_mail;
 mod files;
 mod guests;
 mod invites;
+mod kept;
+mod mail;
 mod messages;
 mod peers;
 mod screens;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,10 +28,13 @@ use tokio::sync::mpsc;
 
 use crate::book::Book;
 use crate::line::DATAGRAMS_WAITING;
+use crate::mail::Mail;
 use crate::pacing::Pacing;
 use crate::voice::Datagram;
 use crate::wire::Frame;
-use crate::{AudioQueues, Command, Reach, Shared, Update, files as sharing, lock};
+use crate::{AudioQueues, Command, Mailbox, Reach, Shared, Update, files as sharing, lock};
+
+pub(crate) use mail::{MailBoard, Standing};
 
 /// What copies speak with each other. Version 0.1.0 spoke `earlybird/1`, and cannot be talked to.
 const ALPN: &[u8] = b"earlybird/2";
@@ -104,12 +110,15 @@ struct Hub {
     share_heard: async_channel::Sender<(u32, Vec<u8>)>,
     /// Held during calls, and while files are on their way.
     punctual: Mutex<Option<Punctual>>,
+    post: mail::Post,
+    /// Something may have been shared, or taken back.
+    news: AtomicBool,
 }
 
 pub(crate) fn run(
     shared: Arc<Shared>,
-    secret: SecretKey,
     reach: Reach,
+    mailbox: Mailbox,
     commands: async_channel::Receiver<Command>,
     updates: async_channel::Sender<Update>,
     audio: AudioQueues,
@@ -134,7 +143,15 @@ pub(crate) fn run(
         }
     };
     runtime.block_on(async move {
+        let secret = lock(&shared.node).secret_key();
         let me = *secret.public().as_bytes();
+        let mail = match Mail::new(&mailbox, secret.clone()) {
+            Ok(mail) => mail,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        };
         let endpoint = match bind(secret, reach).await {
             Ok(endpoint) => endpoint,
             Err(error) => {
@@ -168,6 +185,8 @@ pub(crate) fn run(
             heard: audio.heard,
             share_heard: audio.share_heard,
             punctual: Mutex::default(),
+            post: mail::Post::new(mail),
+            news: AtomicBool::new(true),
         });
         *lock(&hub.shared.address) = Some(hub.address());
         let _ = ready.send(Ok(()));
@@ -189,6 +208,11 @@ pub(crate) fn run(
                 }
             }
         });
+        tokio::task::spawn_blocking({
+            let shared = hub.shared.clone();
+            move || shared.tidy_files()
+        });
+        tokio::spawn(hub.clone().mail_loop());
         hub.main_loop(commands).await;
     });
 }
@@ -231,6 +255,7 @@ impl Hub {
                 }
             }
         });
+        let leaving = tokio::spawn(self.clone().file_loop());
         let mut tick = tokio::time::interval(TICK);
         let mut ticks = 0u32;
         let mut watch_tick = tokio::time::interval(WATCH_TICK);
@@ -244,8 +269,13 @@ impl Hub {
                     Ok(Command::Publish { server, events }) => {
                         self.publish(server, &events, None);
                         self.tend();
+                        self.count_unleft();
+                        self.mind_mail();
                     }
-                    Ok(Command::Letters) => self.deliver(),
+                    Ok(Command::Letters) => {
+                        self.deliver();
+                        self.mind_mail();
+                    }
                     Ok(Command::Resync) => {
                         lock(&self.dials).values_mut().for_each(|d| d.not_before = None);
                         self.hello_all();
@@ -294,6 +324,8 @@ impl Hub {
                         self.fetch_files();
                         let _ = self.updates.try_send(Update::Files);
                     }
+                    Ok(Command::Look) => self.note_news(),
+                    Ok(Command::Save { id, folder, answer }) => reply(answer, self.clone().save(id, folder)),
                     Ok(Command::ClearParts { what, into, busy }) => {
                         tokio::spawn(async move {
                             let _still = busy.lock().await;
@@ -312,6 +344,7 @@ impl Hub {
                     self.fetch_pictures();
                     self.check_voice();
                     self.tend();
+                    self.mind_files();
                     self.fetch_files();
                     self.be_punctual();
                     if lock(&self.shared.files).count() {
@@ -338,6 +371,9 @@ impl Hub {
         }
         lock(&self.shared.voice).mine = None;
         self.announce();
+        // It goes on where it stopped.
+        leaving.abort();
+        self.last_mail().await;
         let _ = tokio::time::timeout(Duration::from_secs(2), self.endpoint.close()).await;
     }
 
@@ -353,6 +389,7 @@ impl Hub {
     }
 
     fn changed(&self) {
+        self.note_news();
         let _ = self.updates.try_send(Update::Changed);
     }
 

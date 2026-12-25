@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, MSG, PostMessageW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, IsWindow, MSG, PostMessageW,
     PostThreadMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WM_CLOSE, WM_QUIT, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -25,8 +25,9 @@ use crate::decoder::Decoder;
 use crate::encoder::{Encoder, EncoderSettings, nal_types};
 use crate::mf::Media;
 use crate::pattern::{BARS, Pattern};
+use crate::programs::{self, Programs, Tap, Wanted};
 use crate::share::With;
-use crate::sound::{Sound, Tap};
+use crate::sound::Sound;
 use crate::{Eased, Preview, Quality, Share, ShareSettings, Source, VideoFrame, Viewer, glimpses, sources};
 
 mod load;
@@ -353,17 +354,30 @@ fn no_border_is_drawn_around_what_is_shared() {
 
 #[test]
 #[ignore = "opens windows on the desktop and captures one of them"]
-fn the_viewer_window_shows_the_stream() {
+fn a_stream_is_shown_in_the_app_or_in_a_window_of_its_own() {
     let settings = ShareSettings { fps: 60, quality: Quality::P1080 };
     let (sender, frames) = async_channel::bounded(64);
     let pattern = Share::start(Source::Pattern, settings, sender, None).unwrap();
-    let viewer = Viewer::open("Test stream".into(), frames, false, || ()).unwrap();
-    std::thread::sleep(Duration::from_millis(2300));
-    let stats = viewer.stats();
-    println!("{stats:?}");
-    assert!(!viewer.closed(), "{:?}", viewer.problem());
-    assert_eq!((stats.width, stats.height), (1280, 720));
-    assert!((55..=65).contains(&stats.fps), "{} frames a second shown", stats.fps);
+    let viewer = Viewer::start("Test stream".into(), frames, || ()).unwrap();
+    let keeps_up = |wait| {
+        std::thread::sleep(Duration::from_millis(wait));
+        let stats = viewer.stats();
+        println!("{}", stats.text());
+        assert!(!viewer.failed(), "{:?}", viewer.problem());
+        assert_eq!((stats.width, stats.height), (1280, 720));
+        assert!((55..=65).contains(&stats.fps), "{} frames a second shown", stats.fps);
+    };
+    keeps_up(2300);
+    assert!(!viewer.has_picture(), "the app has not said how large it is yet");
+    // As when the window is dragged larger.
+    for step in 0..60 {
+        viewer.set_size(640 + step * 7, 480 + step * 3);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert!(viewer.has_picture());
+    viewer.pop_out(false);
+    keeps_up(2300);
+    assert!(viewer.is_outside());
 
     // Capture the viewer's own window and look for the bars in it.
     let window = HWND(viewer.window() as *mut _);
@@ -402,11 +416,19 @@ fn the_viewer_window_shows_the_stream() {
         }
     }
 
-    // Closing the window is noticed.
+    // Closing the window brings the stream back into the app.
     unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
     std::thread::sleep(Duration::from_millis(300));
-    assert!(viewer.closed());
-    drop(pattern);
+    assert!(!viewer.is_outside() && !unsafe { IsWindow(Some(window)) }.as_bool());
+    keeps_up(2000);
+    // Nor is the window left when it is over.
+    viewer.pop_out(false);
+    std::thread::sleep(Duration::from_millis(500));
+    let window = HWND(viewer.window() as *mut _);
+    assert!(unsafe { IsWindow(Some(window)) }.as_bool());
+    drop((viewer, pattern));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
 }
 
 /// The screens and windows are listed; only their number is printed, not their titles.
@@ -502,36 +524,53 @@ fn full_hd_keeps_up_with_sixty_frames_a_second() {
     assert!(decoding.as_secs_f64() < count as f64 / 60.0, "decoding is slower than 60 frames a second");
 }
 
-/// The loudness of the sound arriving for `time`, and how many moments of it came.
-fn listen(chunks: &async_channel::Receiver<Vec<f32>>, time: Duration) -> (f32, usize) {
+/// The sound arriving for `time`, left and right in turn.
+fn record(chunks: &async_channel::Receiver<Vec<f32>>, time: Duration) -> Vec<f32> {
     let until = Instant::now() + time;
-    let (mut sum, mut moments) = (0.0f32, 0);
+    let mut all = Vec::new();
     while Instant::now() < until {
         match chunks.try_recv() {
-            Ok(samples) => {
-                sum += samples.iter().map(|sample| sample * sample).sum::<f32>();
-                moments += samples.len() / 2;
-            }
+            Ok(samples) => all.extend(samples),
             Err(_) => std::thread::sleep(Duration::from_millis(2)),
         }
     }
-    ((sum / (2 * moments).max(1) as f32).sqrt(), moments)
+    all
+}
+
+/// Its loudness, and how many moments of it came.
+fn listen(chunks: &async_channel::Receiver<Vec<f32>>, time: Duration) -> (f32, usize) {
+    let samples = record(chunks, time);
+    let sum: f32 = samples.iter().map(|sample| sample * sample).sum();
+    ((sum / samples.len().max(1) as f32).sqrt(), samples.len() / 2)
+}
+
+/// How loud one pitch is in it: 1 for the loudest there can be.
+fn pitch(samples: &[f32], frequency: f32) -> f32 {
+    // Every 10 Hz fits a whole number of times into 100 ms, so that one pitch does not count towards another.
+    let blocks = samples.as_chunks::<9600>().0;
+    let loudness = |block: &[f32; 9600]| {
+        let (mut across, mut up) = (0.0, 0.0);
+        for (moment, [left, _]) in block.as_chunks::<2>().0.iter().enumerate() {
+            let (sin, cos) = (moment as f32 * frequency / 48_000.0 * std::f32::consts::TAU).sin_cos();
+            (across, up) = (across + left * cos, up + left * sin);
+        }
+        across.hypot(up) / 2400.0
+    };
+    blocks.iter().map(loudness).sum::<f32>() / blocks.len().max(1) as f32
 }
 
 #[test]
 fn the_test_pattern_comes_with_a_tone() {
     let (sender, chunks) = async_channel::bounded(64);
-    let sound = Sound::start(Tap::Tone, sender).unwrap();
+    let sound = Sound::start(Wanted::Tone, sender).unwrap();
     let (loudness, moments) = listen(&chunks, Duration::from_millis(500));
     assert!((20_000..=26_000).contains(&moments), "{moments} moments in half a second");
     assert!((0.06..0.08).contains(&loudness), "loudness {loudness}");
     assert_eq!(sound.problem(), None);
 }
 
-/// Plays a quiet tone into a virtual speaker nobody hears, and captures only this test's own sound.
-#[test]
-#[ignore = "plays a quiet tone into a virtual speaker (Steam Streaming Speakers) and captures this program only"]
-fn this_programs_sound_is_captured() {
+/// Plays a quiet tone into a virtual speaker nobody hears, until what it returns is dropped.
+fn play(frequency: f64) -> Option<cpal::Stream> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
     let speakers = cpal::default_host().output_devices().unwrap().find(|device| {
@@ -539,7 +578,7 @@ fn this_programs_sound_is_captured() {
     });
     let Some(speakers) = speakers else {
         println!("no virtual speaker here; not testing, so nothing is played aloud");
-        return;
+        return None;
     };
     let supported = speakers.default_output_config().unwrap();
     assert_eq!(supported.sample_format(), cpal::SampleFormat::F32);
@@ -551,7 +590,7 @@ fn this_programs_sound_is_captured() {
             config,
             move |data, _| {
                 for frame in data.chunks_mut(channels) {
-                    let turns = (moment as f64 * 440.0 / f64::from(rate)).fract() as f32;
+                    let turns = (moment as f64 * frequency / f64::from(rate)).fract() as f32;
                     frame.fill((turns * std::f32::consts::TAU).sin() * 0.2);
                     moment += 1;
                 }
@@ -561,16 +600,112 @@ fn this_programs_sound_is_captured() {
         )
         .unwrap();
     playing.play().unwrap();
+    Some(playing)
+}
 
+#[test]
+#[ignore = "plays a quiet tone into a virtual speaker (Steam Streaming Speakers) and captures this program only"]
+fn this_programs_sound_is_captured() {
+    let Some(playing) = play(440.0) else { return };
     let (sender, chunks) = async_channel::bounded(256);
-    let sound = Sound::start(Tap::Only(std::process::id()), sender).unwrap();
+    let us = Wanted::Program(std::process::id());
+    let sound = Sound::start_in(u32::MAX, us, programs::heard, sender).unwrap();
     let (loudness, moments) = listen(&chunks, Duration::from_millis(1500));
     println!("{moments} moments at loudness {loudness:.3}");
     assert_eq!(sound.problem(), None);
     assert!(moments > 48_000, "only {moments} moments in 1.5 s");
     // A 0.2 tone has a loudness of 0.14; the virtual speaker's volume may change it.
     assert!(loudness > 0.01, "nothing was heard: {loudness}");
+    drop(sound);
+
+    // If the call is in this program, its sound is never shared.
+    let (sender, chunks) = async_channel::bounded(256);
+    let sound = Sound::start(us, sender).unwrap();
+    let (loudness, _) = listen(&chunks, Duration::from_millis(1000));
+    assert_eq!((loudness, sound.problem()), (0.0, None), "the call was heard");
     drop(playing);
+}
+
+/// Another program that plays a tone. It ends with this.
+struct Playing(std::process::Child);
+
+impl Playing {
+    /// Starts a copy of this test program under another name, for `plays_a_tone`.
+    fn start(folder: &std::path::Path, name: &str, frequency: f32) -> Self {
+        let program = folder.join(name);
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut command = std::process::Command::new(program);
+        command.args(["--ignored", "--exact", "tests::plays_a_tone"]).env(TONE, frequency.to_string());
+        Self(command.stdout(std::process::Stdio::null()).spawn().unwrap())
+    }
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const TONE: &str = "EARLYBIRD_TEST_TONE";
+
+#[test]
+#[ignore = "is the program that others here start to have a tone played"]
+fn plays_a_tone() {
+    let Some(frequency) = std::env::var(TONE).ok().and_then(|tone| tone.parse().ok()) else { return };
+    let _playing = play(frequency);
+    // It is ended sooner, unless something went wrong.
+    std::thread::sleep(Duration::from_secs(20));
+}
+
+/// Of the programs that may play something, only those this test has started. The rest is nobody's business.
+fn ours() -> anyhow::Result<Vec<u32>> {
+    let running = Programs::running()?;
+    Ok(programs::heard()?.into_iter().filter(|id| running.is_child(*id, std::process::id())).collect())
+}
+
+/// What a whole screen comes with, while a game plays and people talk in another program.
+#[test]
+#[ignore = "plays quiet tones into a virtual speaker (Steam Streaming Speakers) and captures only those"]
+fn a_call_in_another_program_is_not_heard() {
+    if play(440.0).is_none() {
+        return;
+    }
+    const GAME: f32 = 440.0;
+    const CALL: f32 = 1000.0;
+    const LATER: f32 = 660.0;
+    let folder = tempfile::tempdir().unwrap();
+    let game = Playing::start(folder.path(), "game.exe", GAME);
+    let call = Playing::start(folder.path(), "teamspeak.exe", CALL);
+    // Both have to play before anything is listened to: without a call there is no need to tell programs apart.
+    let (game_id, call_id) = (game.0.id(), call.0.id());
+    let taps = move || {
+        let _com = Media::start().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !matches!(ours(), Ok(heard) if heard.contains(&game_id) && heard.contains(&call_id)) {
+            assert!(Instant::now() < deadline, "the tones do not play");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Programs::running().unwrap().taps(Wanted::Everything, std::process::id(), || ours().unwrap())
+    };
+    assert_eq!(std::thread::spawn(taps).join().unwrap(), [Tap::Only(game_id)]);
+
+    let (sender, chunks) = async_channel::bounded(1024);
+    let sound = Sound::start_in(std::process::id(), Wanted::Everything, ours, sender).unwrap();
+    let hear = |what: &str| {
+        record(&chunks, Duration::from_millis(1200)); // Until it has settled.
+        let samples = record(&chunks, Duration::from_millis(1000));
+        let [game, call, later] = [GAME, CALL, LATER].map(|frequency| pitch(&samples, frequency));
+        println!("{what}: game {game:.4}, call {call:.4}, later game {later:.4}");
+        assert_eq!(sound.problem(), None);
+        assert!(call < game / 1000.0, "the call is heard");
+        (game, later)
+    };
+    let (before, _) = hear("a game and a call");
+    assert!(before > 0.05, "the game is not heard");
+    let _later = Playing::start(folder.path(), "later.exe", LATER);
+    let (game, later) = hear("another game that starts later");
+    assert!(game > before * 0.9 && later > before * 0.9, "a game is not heard");
 }
 
 /// A screen where a lot changes: the test pattern, with static over its lowest quarter.

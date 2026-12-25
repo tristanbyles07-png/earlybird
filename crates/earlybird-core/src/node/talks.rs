@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::Node;
+use super::mail::Place;
 use super::sync::MAX_CLOCK_SKEW_MS;
 use crate::event::side_by_side;
 use crate::store::Store;
@@ -62,11 +63,17 @@ pub(crate) struct Talks {
 pub struct Delivery {
     /// Who does not have all we said yet.
     pub waiting: Vec<Key>,
+    /// Those of them for whom all of it waits in the mailbox.
+    pub mailed: Vec<Key>,
     /// Friends who hold a locked copy for them.
     pub holders: usize,
 }
 
 impl Talks {
+    pub(super) fn of_event(&self, id: &EventId) -> Option<&Talk> {
+        self.all.get(self.filed.get(id)?)
+    }
+
     pub fn open(store: &Store, me: &iroh_base::SecretKey) -> Result<Self> {
         let mut talks = Self::default();
         let mut found: BTreeMap<TalkId, Vec<CheckedTalk>> = BTreeMap::new();
@@ -491,16 +498,24 @@ impl Node {
 
     /// Who does not have what we said in a talk yet.
     pub fn delivery(&self, talk: &TalkId) -> Delivery {
-        let (mut waiting, mut holders) = (BTreeSet::new(), BTreeSet::new());
+        let (mut waiting, mut unmailed, mut holders) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let me = self.me();
         let Some(one) = self.talk(talk) else { return Delivery::default() };
         for (id, owed) in &self.talks.owed {
             let ours = one.events.body(id);
             if ours.is_some_and(|body| body.author == me && matches!(body.content, Content::Locked { .. })) {
-                waiting.extend(owed.iter().copied());
+                for who in owed {
+                    match self.mail.place(id, who) {
+                        Place::Collected => continue,
+                        Place::Waiting => {}
+                        Place::Nowhere => _ = unmailed.insert(*who),
+                    }
+                    waiting.insert(*who);
+                }
                 holders.extend(self.talks.placed.get(id).into_iter().flatten().copied());
             }
         }
-        Delivery { waiting: waiting.into_iter().collect(), holders: holders.len() }
+        let mailed = waiting.difference(&unmailed).copied().collect();
+        Delivery { waiting: waiting.into_iter().collect(), mailed, holders: holders.len() }
     }
 }

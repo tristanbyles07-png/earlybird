@@ -11,12 +11,13 @@ use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, unread};
+use crate::app::{Earlybird, tagged, unread};
+use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::model::Who;
 use crate::profile::{face, light, small_heading};
 use crate::roles::Sight;
-use crate::sidebar::{count_badge, tool};
+use crate::sidebar::{count_badge, tag_badge, tool};
 use crate::theme::palette;
 
 /// The server a group is shown with, if we are on it.
@@ -80,16 +81,29 @@ pub fn beginning(node: &Node, id: &TalkId) -> &'static str {
     }
 }
 
-/// What is left to happen to what we said.
-pub fn progress(node: &Node, id: &TalkId) -> Option<String> {
-    let Delivery { waiting, holders } = node.delivery(id);
+/// What is on its way to the mailbox needs us a little longer.
+pub const NOT_LEFT_YET: &str = "Not in the mailbox yet. Keep Earlybird open.";
+
+/// What is left to happen to what we said. `takes_for` says whether the mailbox is there for someone.
+pub fn progress(node: &Node, id: &TalkId, takes_for: impl Fn(&Key) -> bool) -> Option<String> {
+    let Delivery { waiting, mailed, holders } = node.delivery(id);
     let state = node.server(id)?;
-    let names: Vec<String> = waiting.iter().map(|key| state.name_of(key)).collect();
-    let who = match names.len() {
-        0 => return None,
-        1..=3 => names.join(", "),
-        more => format!("{} people", more),
+    let who = |people: &[&Key]| match people.len() {
+        1..=3 => people.iter().map(|key| state.name_of(key)).collect::<Vec<_>>().join(", "),
+        more => format!("{more} people"),
     };
+    let rest: Vec<&Key> = waiting.iter().filter(|key| !mailed.contains(key)).collect();
+    if waiting.is_empty() {
+        return None;
+    }
+    if rest.is_empty() {
+        let who = who(&waiting.iter().collect::<Vec<_>>());
+        return Some(format!("Waiting for {who} in the mailbox. You can close Earlybird."));
+    }
+    if node.leaves_mail() && rest.iter().all(|key| takes_for(key)) {
+        return Some(NOT_LEFT_YET.into());
+    }
+    let who = who(&rest);
     Some(match holders {
         0 => format!("Not yet with {who}: sent when you are both here"),
         1 => format!("Not yet with {who}: 1 friend holds a locked copy"),
@@ -117,41 +131,46 @@ pub fn channels_beside(node: &Node, server: &ServerId, sight: Sight) -> Vec<Talk
     ids
 }
 
-struct Line {
-    id: TalkId,
-    name: String,
-    with: Option<Who>,
-    people: usize,
-    new: usize,
+/// A conversation, as listed.
+pub struct Line {
+    pub id: TalkId,
+    pub name: String,
+    /// The one other person, in a conversation of two.
+    pub with: Option<Who>,
+    pub people: usize,
+    pub new: usize,
+    pub tagged: bool,
 }
 
 /// The conversations shown with a server, or with none.
-pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
-    let lines: Vec<Line> = {
-        let node = app.client.node();
-        let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
-        let shown = |id: &TalkId| {
-            // Someone who only looked at us has not written to us.
-            let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
-            let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
-            home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
-        };
-        let line = |id: TalkId| Line {
-            id,
-            name: title(&node, &id),
-            with: other(&node, &id),
-            people: node.talk(&id).map_or(0, |talk| talk.people().len()),
-            new: unread(&node, &id, &id),
-        };
-        node.talks().into_iter().filter(shown).map(line).collect()
+pub fn lines(app: &Earlybird, beside: Option<ServerId>) -> Vec<Line> {
+    let node = app.client.node();
+    let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
+    let shown = |id: &TalkId| {
+        // Someone who only looked at us has not written to us.
+        let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
+        let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
+        home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
     };
-    lines.into_iter().enumerate().map(|(n, one)| line(app, n, one, cx)).collect()
+    let line = |id: TalkId| Line {
+        id,
+        name: title(&node, &id),
+        with: other(&node, &id),
+        people: node.talk(&id).map_or(0, |talk| talk.people().len()),
+        new: unread(&node, &id, &id),
+        tagged: tagged(&node, &id, &id),
+    };
+    node.talks().into_iter().filter(shown).map(line).collect()
+}
+
+pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
+    lines(app, beside).into_iter().enumerate().map(|(n, one)| line(app, n, one, cx)).collect()
 }
 
 fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
     let p = palette(cx);
-    let Line { id, name, with, people, new } = line;
-    let open = app.server == Some(id);
+    let Line { id, name, with, people, new, tagged } = line;
+    let open = app.server == Some(id) && !app.on_stage();
     let round = |icon: IconName| {
         let round = div().flex_none().size(px(32.)).rounded_full().flex().items_center().justify_center();
         round.bg(p.accent).child(Icon::new(icon).size(px(18.)).text_color(p.on_accent))
@@ -164,8 +183,9 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         None if people == 1 => round(IconName::Pencil),
         None => round(IconName::Users),
     };
-    let below = (people > 2)
-        .then(|| div().text_size(px(12.)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people")));
+    let below = (people > 2).then(|| {
+        div().text_size(letters(12., cx)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people"))
+    });
     div()
         .id(("talk", n))
         .aria_label(format!("Conversation {name}"))
@@ -177,7 +197,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .flex()
         .items_center()
         .gap_3()
-        .rounded(px(4.))
+        .rounded(corner(4., cx))
         .cursor_pointer()
         .text_size(px(15.))
         .font_weight(if new > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
@@ -187,6 +207,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
         .child(picture)
         .child(div().flex_1().min_w_0().child(div().truncate().line_height(px(18.)).child(name)).children(below))
+        .when(tagged, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count_badge(new, cx)))
         .into_any_element()
 }
@@ -317,7 +338,8 @@ impl Render for Picker {
             .enumerate()
             .map(|(n, (who, face))| {
                 let (key, on) = (who.key, self.chosen.contains(&who.key));
-                let tick = div().flex_none().size(px(20.)).rounded(px(4.)).border_1().border_color(p.strong_border);
+                let tick =
+                    div().flex_none().size(px(20.)).rounded(corner(4., cx)).border_1().border_color(p.strong_border);
                 let tick = tick.flex().items_center().justify_center().when(on, |this| {
                     this.bg(p.accent).child(Icon::new(IconName::Check).size(px(14.)).text_color(p.on_accent))
                 });
@@ -331,7 +353,7 @@ impl Render for Picker {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .rounded(px(4.))
+                    .rounded(corner(4., cx))
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .child(face)
@@ -402,5 +424,43 @@ impl Render for Picker {
                     ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use earlybird_core::{Node, ParcelKey};
+
+    use super::progress;
+
+    #[test]
+    fn what_we_said_says_where_it_is() {
+        let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let [mut ada, mut bo] = folders.each_ref().map(|folder| Node::open(folder.path()).unwrap());
+        ada.set_display_name("Ada").unwrap();
+        bo.set_display_name("Bo").unwrap();
+        let (server, _) = ada.create_server("Friends").unwrap();
+        bo.join(ada.invite(server, 60_000).unwrap()).unwrap();
+        for _ in 0..2 {
+            let missing = ada.missing_for(&server, &bo.vector(&server));
+            bo.ingest(server, earlybird_core::Checked::all(missing), true).unwrap();
+            std::mem::swap(&mut ada, &mut bo);
+        }
+        let talk = ada.open_talk(bo.me()).unwrap();
+        assert_eq!(progress(&ada, &talk, |_| true), None);
+        ada.post(talk, talk, "hello", None).unwrap();
+        let old = "Not yet with Bo: sent when you are both here";
+        assert_eq!(progress(&ada, &talk, |_| false).unwrap(), old);
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), "Not in the mailbox yet. Keep Earlybird open.");
+        let now = earlybird_core::now_ms();
+        for one in ada.pack(ada.lacking(now)) {
+            ada.was_left(ParcelKey::lock(&one.load).unwrap().0.id, one, now).unwrap();
+        }
+        let left = "Waiting for Bo in the mailbox. You can close Earlybird.";
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), left);
+        // Nothing more is left there once that is turned off.
+        ada.set_leaves_mail(false).unwrap();
+        ada.post(talk, talk, "and this", None).unwrap();
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), old);
     }
 }

@@ -1,7 +1,7 @@
 //! Connects a microphone and speakers (or a made-up voice) to an engine, on a
 //! thread of its own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -13,10 +13,8 @@ use async_channel::{Receiver, Sender};
 use crate::devices::{Capture, Playback};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
-use crate::{Engine, PeerId, SAMPLE_RATE, Spoken, Volumes, priority};
+use crate::{BLOCK, Engine, Noise, PeerId, SAMPLE_RATE, SILENCE, Spoken, Volumes, noise, priority};
 
-/// 10 ms at 48 kHz.
-const BLOCK: usize = 480;
 /// Sound kept ready for the speakers: 40 ms, growing to 120 ms if it runs out.
 const MIN_BUFFER: usize = 4 * BLOCK;
 const MAX_BUFFER: usize = 12 * BLOCK;
@@ -29,9 +27,13 @@ const CHIME_KEEPS: Duration = Duration::from_secs(1);
 pub enum Audio {
     /// `None` means the system's default device.
     Devices { input: Option<String>, output: Option<String> },
-    /// A made-up voice for a microphone, and no speakers. For tests.
-    Test,
+    /// A made-up voice for a microphone, which goes by this id, and no speakers. For tests.
+    Test { input: String },
 }
+
+/// What is too quiet to be sent, in decibels, by the id of the microphone: what is quiet from one is loud from another.
+/// With a microphone that is not in here, the engine decides.
+pub type Cuts = BTreeMap<String, f32>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -39,8 +41,19 @@ pub struct Status {
     pub talking: bool,
     /// Who can be heard.
     pub speakers: BTreeSet<PeerId>,
+    /// The id of the microphone in use.
+    pub microphone: Option<String>,
     /// What is not working, in words.
     pub problem: Option<String>,
+}
+
+/// How loud it is around the microphone, for whoever wants to see that. In decibels, as `Engine` gives them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Meter {
+    /// The loudest it has been since this was last asked.
+    pub loudest: f32,
+    /// What is quieter than this is not sent.
+    pub cut: f32,
 }
 
 #[derive(Default)]
@@ -50,7 +63,11 @@ struct Control {
     /// Someone's connection needs less than our full voice.
     light: AtomicBool,
     stop: AtomicBool,
+    noise: Mutex<Noise>,
+    cuts: Mutex<Cuts>,
     status: Mutex<Status>,
+    /// `None` until the microphone has been listened to.
+    meter: Mutex<Option<Meter>>,
     /// Volumes the engine has yet to hear of.
     volumes: Mutex<Option<Volumes>>,
     /// The sound of our shared screen (48 kHz stereo, left and right in turn), while we share with sound.
@@ -88,6 +105,7 @@ impl Session {
         audio: Audio,
         muted: bool,
         deafened: bool,
+        noise: Noise,
         incoming: Receiver<(PeerId, u32, Vec<u8>)>,
         outgoing: Sender<Said>,
         screen: ScreenLinks,
@@ -112,7 +130,24 @@ impl Session {
             }
         })?;
         started.recv().context("the audio thread stopped while starting")??;
-        Ok(Self { control, thread: Some(thread) })
+        let session = Self { control, thread: Some(thread) };
+        session.set_noise(noise);
+        Ok(session)
+    }
+
+    /// What to do about noise around the microphone.
+    pub fn set_noise(&self, noise: Noise) {
+        *lock(&self.control.noise) = noise;
+        if noise == Noise::Strong && !noise::is_ready() {
+            // The call goes on meanwhile, with what it has.
+            let load = noise::get_ready;
+            let _ = std::thread::Builder::new().name("earlybird-noise".into()).spawn(load);
+        }
+    }
+
+    /// What is too quiet to be sent, from whichever microphone is in use.
+    pub fn set_cuts(&self, cuts: Cuts) {
+        *lock(&self.control.cuts) = cuts;
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -135,6 +170,13 @@ impl Session {
 
     pub fn status(&self) -> Status {
         lock(&self.control.status).clone()
+    }
+
+    /// Muted or not. `None` if the sound has only just started.
+    pub fn meter(&self) -> Option<Meter> {
+        let mut meter = lock(&self.control.meter);
+        let next = meter.map(|now| Meter { loudest: SILENCE, ..now });
+        std::mem::replace(&mut *meter, next)
     }
 
     /// Plays a chime (48 kHz stereo) along with the call, for us alone.
@@ -169,6 +211,8 @@ impl Drop for Session {
 trait Io {
     /// Appends what the microphone heard since last time.
     fn capture(&mut self, engine: &mut Engine, into: &mut Vec<f32>);
+    /// The id of the microphone that heard it.
+    fn microphone(&self) -> Option<&str>;
     /// How many moments of sound the speakers are ready for.
     fn wanted(&mut self, engine: &mut Engine) -> usize;
     /// Plays stereo: left and right in turn.
@@ -186,13 +230,14 @@ fn run(
 ) {
     let mut io: Box<dyn Io> = match audio {
         Audio::Devices { input, output } => Box::new(Devices::new(input, output)),
-        Audio::Test => Box::new(Test { started: Instant::now(), captured: 0, played: 0 }),
+        Audio::Test { input } => Box::new(Test { input, started: Instant::now(), captured: 0, played: 0 }),
     };
     let mut samples = Vec::new();
     let mut spoken = Vec::new();
     let mut packets = Vec::new();
     let mut block = [0.0; BLOCK * 2];
-    let mut problem = None;
+    let mut noise = engine.noise();
+    let (mut problem, mut noise_problem) = (None, None);
     let mut screen_sound = ScreenSound::default();
     while !control.stop.load(Ordering::Relaxed) {
         let deafened = control.deafened.load(Ordering::Relaxed);
@@ -205,17 +250,33 @@ fn run(
         if let Err(error) = engine.set_light(control.light.load(Ordering::Relaxed)) {
             problem = Some(format!("{error:#}"));
         }
+        let wanted = *lock(&control.noise);
+        if wanted != noise && (wanted != Noise::Strong || noise::is_ready()) {
+            noise = wanted;
+            noise_problem = None;
+            if let Err(error) = engine.set_noise(noise) {
+                let _ = engine.set_noise(Noise::Standard);
+                noise_problem = Some(format!("Strong noise cancelling does not work here: {error:#}"));
+            }
+        }
         while let Ok((from, number, packet)) = incoming.try_recv() {
             engine.receive(from, number, packet);
         }
         samples.clear();
         io.capture(&mut engine, &mut samples);
+        // Another one may have taken over from the one that was chosen.
+        engine.set_cut(io.microphone().and_then(|id| lock(&control.cuts).get(id).copied()));
         if let Err(error) = engine.capture(&samples, &mut spoken) {
             problem = Some(format!("{error:#}"));
         }
         for Spoken { number, packet, light } in spoken.drain(..) {
             let _ = outgoing.try_send((number, packet, light));
         }
+        let loudest = engine.take_loudest();
+        let mut meter = lock(&control.meter);
+        let loudest = meter.map_or(loudest, |before| before.loudest.max(loudest));
+        *meter = Some(Meter { loudest, cut: engine.cut() });
+        drop(meter);
         while let Ok((number, packet)) = screen.heard.try_recv() {
             engine.receive_screen_sound(number, packet);
         }
@@ -254,7 +315,8 @@ fn run(
         let status = Status {
             talking: engine.talking(),
             speakers: engine.speakers(),
-            problem: io.problem().or(problem.clone()),
+            microphone: io.microphone().map(str::to_owned),
+            problem: io.problem().or(problem.clone()).or(noise_problem.clone()),
         };
         *lock(&control.status) = status;
         std::thread::sleep(Duration::from_millis(5));
@@ -315,6 +377,10 @@ impl Io for Devices {
         }
     }
 
+    fn microphone(&self) -> Option<&str> {
+        self.capture.as_ref()?.id.as_deref()
+    }
+
     fn wanted(&mut self, engine: &mut Engine) -> usize {
         if self.playback.as_ref().is_some_and(Playback::failed) {
             self.playback = None;
@@ -347,6 +413,7 @@ impl Io for Devices {
 
 /// Keeps real time without any hardware.
 struct Test {
+    input: String,
     started: Instant,
     captured: usize,
     played: usize,
@@ -363,6 +430,10 @@ impl Io for Test {
         let due = self.due();
         into.extend((self.captured..due).map(|n| voice(n, SAMPLE_RATE)));
         self.captured = due;
+    }
+
+    fn microphone(&self) -> Option<&str> {
+        Some(&self.input)
     }
 
     fn wanted(&mut self, _: &mut Engine) -> usize {
@@ -389,14 +460,17 @@ mod tests {
         ScreenLinks { heard: async_channel::unbounded().1, said: async_channel::unbounded().0 }
     }
 
+    /// They take turns. Both have the same made-up voice, and if they spoke at once, the echo canceller would take one for
+    /// an echo of the other.
     #[test]
     fn two_sessions_hear_each_other_until_one_mutes() {
         let (ada_out, from_ada) = async_channel::unbounded();
         let (to_ada, ada_in) = async_channel::unbounded();
         let (bo_out, from_bo) = async_channel::unbounded();
         let (to_bo, bo_in) = async_channel::unbounded();
-        let ada = Session::start(Audio::Test, false, false, ada_in, ada_out, no_screen()).unwrap();
-        let bo = Session::start(Audio::Test, false, false, bo_in, bo_out, no_screen()).unwrap();
+        let audio = || Audio::Test { input: "headset".into() };
+        let bo = Session::start(audio(), true, false, Noise::Strong, bo_in, bo_out, no_screen()).unwrap();
+        let ada = Session::start(audio(), false, false, Noise::Strong, ada_in, ada_out, no_screen()).unwrap();
         let pass_on = |for_ms: u64| {
             let until = Instant::now() + Duration::from_millis(for_ms);
             let mut from_ada_count = 0;
@@ -415,14 +489,50 @@ mod tests {
         // About 50 packets a second.
         let sent = pass_on(1200);
         assert!((30..80).contains(&sent), "sent {sent}");
-        assert!(ada.status().talking);
+        assert!(ada.status().talking && !bo.status().talking);
         assert!(bo.status().speakers.contains(&ADA));
-        assert!(ada.status().speakers.contains(&BO));
         ada.set_muted(true);
+        bo.set_muted(false);
         pass_on(200);
         assert_eq!(pass_on(600), 0);
         assert!(!ada.status().talking);
         assert!(!bo.status().speakers.contains(&ADA));
         assert!(ada.status().speakers.contains(&BO), "muting does not deafen");
+    }
+
+    #[test]
+    fn what_is_cut_goes_by_the_microphone_in_use() {
+        let (outgoing, said) = async_channel::unbounded();
+        let (audio, nobody) = (Audio::Test { input: "webcam".into() }, async_channel::unbounded().1);
+        let session = Session::start(audio, false, false, Noise::Standard, nobody, outgoing, no_screen()).unwrap();
+        // How much is sent in 400 ms, once what was chosen holds. That is 20 packets, if it is all of it.
+        let sent = || {
+            std::thread::sleep(Duration::from_millis(600));
+            while said.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(400));
+            said.len()
+        };
+        // What the gauge shows from now on, for longer than a syllable.
+        let shown = || {
+            session.meter();
+            std::thread::sleep(Duration::from_millis(400));
+            session.meter().unwrap()
+        };
+        let (all, meter) = (sent(), shown());
+        assert_eq!(session.status().microphone.as_deref(), Some("webcam"));
+        // The made-up voice is about as loud as anyone talking.
+        assert!((-30.0..-5.0).contains(&meter.loudest) && meter.cut < meter.loudest, "{meter:?}");
+        session.set_cuts([("headset".into(), -3.0)].into());
+        let still = sent();
+        assert!(all > 10 && still > 10, "that is for another microphone: {still} of {all}");
+        session.set_cuts([("headset".into(), -90.0), ("webcam".into(), -3.0)].into());
+        assert_eq!(sent(), 0, "nobody is that loud");
+        let meter = shown();
+        assert!((meter.cut + 3.0).abs() < 0.01 && meter.loudest > -30.0, "it goes on being shown: {meter:?}");
+        session.set_cuts(Cuts::new());
+        assert!(sent() > 10);
+        session.set_muted(true);
+        assert_eq!(sent(), 0);
+        assert!(shown().loudest > -30.0, "it goes on being shown");
     }
 }

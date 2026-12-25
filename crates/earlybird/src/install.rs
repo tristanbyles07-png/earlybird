@@ -11,15 +11,17 @@ use earlybird_net::Reach;
 use earlybird_net::update::Version;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
     IPersistFile,
 };
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
+    RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_UserProgramFiles, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
@@ -28,16 +30,21 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
 };
-use windows::core::{GUID, HSTRING, Interface, w};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
 
 use crate::app::Earlybird;
 use crate::theme::palette;
+use crate::{notices, tray};
 
 /// What Windows starts to remove the program.
 pub const REMOVE: &str = "--remove";
 /// Told to a copy that takes over from one that is still closing.
 pub const TAKE_OVER: &str = "--take-over";
+/// Told to a copy that Windows starts by itself: it waits by the clock.
+pub const HIDDEN: &str = "--hidden";
 const PROGRAM: &str = "earlybird.exe";
+/// What its line is called among what Windows starts.
+const NAME: PCWSTR = w!("Earlybird");
 /// The setting for the last version that asked whether to install it.
 const ASKED: &str = "install/asked";
 
@@ -49,6 +56,13 @@ pub struct Places {
     links: [PathBuf; 2],
     /// Its line in the list of apps, under the current account in the registry.
     entry: String,
+    /// Where Windows looks for what to start when someone signs in, also in the registry.
+    starts: String,
+}
+
+/// A text as the registry keeps it.
+fn wide(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
 fn known(id: &GUID) -> Result<PathBuf> {
@@ -72,6 +86,7 @@ impl Places {
             home: known(&FOLDERID_UserProgramFiles)?.join("Earlybird"),
             links: [known(&FOLDERID_Desktop)?, known(&FOLDERID_Programs)?].map(|place| place.join("Earlybird.lnk")),
             entry: r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Earlybird".into(),
+            starts: r"Software\Microsoft\Windows\CurrentVersion\Run".into(),
         })
     }
 
@@ -81,6 +96,7 @@ impl Places {
             home: folder.join("Programs").join("Earlybird"),
             links: ["Desktop", "Start menu"].map(|place| folder.join(place).join("Earlybird.lnk")),
             entry: format!(r"Software\EarlybirdTests\{name}"),
+            starts: format!(r"Software\EarlybirdTests\{name}\Run"),
         }
     }
 
@@ -92,6 +108,34 @@ impl Places {
     pub fn hold(&self, program: &Path) -> bool {
         let real = |path: &Path| fs::canonicalize(path).ok();
         real(program).is_some_and(|program| Some(program) == real(&self.program()))
+    }
+
+    /// Whether Windows starts it when they sign in.
+    pub fn starts_with_windows(&self) -> bool {
+        // SAFETY: a plain call, with texts that outlive it.
+        let found = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(&self.starts), NAME, RRF_RT_REG_SZ, None, None, None)
+        };
+        found == ERROR_SUCCESS
+    }
+
+    pub fn start_with_windows(&self, on: bool) -> Result<()> {
+        let key = HSTRING::from(&self.starts);
+        if !on {
+            // SAFETY: as above. Only our own line goes.
+            let gone = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, NAME) };
+            return if gone == ERROR_FILE_NOT_FOUND {
+                Ok(())
+            } else {
+                gone.ok().context("Windows would not change it")
+            };
+        }
+        let units = wide(&format!("\"{}\" {HIDDEN}", self.program().display()));
+        // SAFETY: Windows reads exactly what `units` holds.
+        let done = unsafe {
+            RegSetKeyValueW(HKEY_CURRENT_USER, &key, NAME, REG_SZ.0, Some(units.as_ptr().cast()), units.len() as u32)
+        };
+        done.ok().context("Windows would not start it by itself")
     }
 
     /// The version in the list of apps, if its program is there.
@@ -129,8 +173,7 @@ impl Places {
             ("InstallLocation", self.home.display().to_string()),
             ("UninstallString", format!("{quoted} {REMOVE}")),
         ] {
-            let units: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-            self.note(name, REG_SZ, &units)?;
+            self.note(name, REG_SZ, &wide(&text))?;
         }
         let kilobytes = fs::metadata(&program).map_or(0, |about| about.len() / 1024) as u32;
         for (name, number) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", kilobytes)] {
@@ -168,6 +211,7 @@ impl Places {
         for left in ["old", "new"] {
             let _ = fs::remove_file(program.with_extension(left));
         }
+        let _ = self.start_with_windows(false);
         // Only if there is nothing else in it.
         let _ = fs::remove_dir(&self.home);
         // SAFETY: the name is one of our own.
@@ -242,6 +286,10 @@ pub fn take_over(data: &Path) {
             }
         })
         .any(|free| free);
+    if cfg!(feature = "driver") {
+        // What tests talk to is only let go of a moment later.
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// Clears up after an update, and corrects the version in the list of apps. Waits a little, so not for the thread that
@@ -273,15 +321,20 @@ fn say(text: &str, style: MESSAGEBOX_STYLE) -> bool {
 
 /// What Windows starts from its list of apps.
 pub fn remove_for_good(data: &Path) {
-    // Making it does not empty it, and there may be no data at all.
-    let running = fs::File::open(data.join("lock")).is_ok_and(|lock| lock.try_lock().is_err());
-    if running {
-        say("Earlybird is still open. Close it, then try again.", MB_OK | MB_ICONWARNING);
+    let open = if tray::runs(data) { "Earlybird is still running. This closes it.\n\n" } else { "" };
+    let about = "Your identity, servers and messages stay on this PC.";
+    if !say(&format!("Remove Earlybird from this PC?\n\n{open}{about}"), MB_YESNO | MB_ICONQUESTION) {
         return;
     }
-    let about = "Your identity, servers and messages stay on this PC.";
-    if !say(&format!("Remove Earlybird from this PC?\n\n{about}"), MB_YESNO | MB_ICONQUESTION) {
+    if tray::runs(data) && !tray::end_other(data) {
+        say(
+            "Earlybird did not close. Right-click the crow by the clock to quit, then try again.",
+            MB_OK | MB_ICONWARNING,
+        );
         return;
+    }
+    if !cfg!(feature = "driver") {
+        notices::forget();
     }
     match Places::new().and_then(|places| places.remove()) {
         Ok(()) => {
@@ -292,6 +345,12 @@ pub fn remove_for_good(data: &Path) {
         }
         Err(error) => say(&format!("That did not work: {error:#}."), MB_OK | MB_ICONWARNING),
     };
+}
+
+/// Where it is installed, if this copy is that one.
+pub fn installed_here() -> Option<Places> {
+    let places = Places::new().ok()?;
+    places.hold(&std::env::current_exe().ok()?).then_some(places)
 }
 
 /// The places to install to, if this copy is not the installed one, or older than that.
@@ -315,6 +374,8 @@ struct Offer {
     places: Places,
     /// Whether an older version is there already.
     again: bool,
+    /// Whether Windows is to start it.
+    with_windows: bool,
     busy: bool,
     problem: Option<SharedString>,
 }
@@ -323,7 +384,8 @@ pub fn offer(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybir
     let _ = app.client.node().set_setting(ASKED, env!("CARGO_PKG_VERSION"));
     let Some(places) = could(app.reach) else { return };
     let again = places.installed().is_some();
-    let offer = cx.new(|_| Offer { places, again, busy: false, problem: None });
+    let offer =
+        cx.new(|_| Offer { with_windows: places.starts_with_windows(), places, again, busy: false, problem: None });
     window.open_dialog(cx, move |dialog, _, _| dialog.title("Install Earlybird?").w(px(440.)).child(offer.clone()));
 }
 
@@ -331,9 +393,10 @@ impl Offer {
     fn install(&mut self, cx: &mut Context<Self>) {
         self.busy = true;
         cx.notify();
-        let places = self.places.clone();
+        let (places, with_windows) = (self.places.clone(), self.with_windows);
         let work = cx.background_executor().spawn(async move {
             let installed = places.install(&std::env::current_exe()?)?;
+            places.start_with_windows(with_windows)?;
             hand_over(&installed)
         });
         cx.spawn(async move |this, cx| {
@@ -366,6 +429,22 @@ impl Render for Offer {
             .flex_col()
             .gap_4()
             .child(div().text_color(p.secondary).child(about))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Switch::new("start-with-windows")
+                            .checked(self.with_windows)
+                            .accessibility_label("Start with Windows")
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.with_windows = *on;
+                                cx.notify();
+                            })),
+                    )
+                    .child("Start with Windows, out of sight by the clock"),
+            )
             .children(self.problem.clone().map(|problem| div().text_color(p.danger).child(problem)))
             .child(
                 div()
@@ -414,7 +493,14 @@ mod tests {
         assert_eq!(fs::read(&program).unwrap(), b"two");
         assert_eq!(fs::read(program.with_extension("old")).unwrap(), b"one");
 
+        // Off until asked for, and gone with the rest.
+        assert!(!places.starts_with_windows());
+        places.start_with_windows(false).unwrap();
+        places.start_with_windows(true).unwrap();
+        assert!(places.starts_with_windows());
+
         places.remove().unwrap();
+        assert!(!places.starts_with_windows());
         assert!(!places.home.exists() && places.links.iter().all(|link| !link.exists()));
         assert!(places.installed().is_none() && places.remove().is_err(), "nothing is left to remove");
     }

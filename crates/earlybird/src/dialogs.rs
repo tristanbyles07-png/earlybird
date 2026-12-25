@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use earlybird_core::{ChannelKind, EventId, MIN_PASSPHRASE_CHARS, ServerId, Ticket, now_ms};
+use earlybird_core::{ChannelKind, EventId, Key, MIN_PASSPHRASE_CHARS, ServerId, Ticket, now_ms};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -14,7 +14,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
+use crate::design::{corner, is_skies, letters};
 use crate::home::way;
+use crate::model::Who;
+use crate::pages::{Page, Place};
+use crate::settings::Section;
+use crate::skies::start;
 use crate::theme::palette;
 use crate::{about, channels, sidebar, talks};
 
@@ -31,7 +36,7 @@ pub fn add(window: &mut Window, cx: &mut Context<Earlybird>) {
             .test_support()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                first.update(cx, |_, cx| create_server(window, cx));
+                first.update(cx, |app, cx| create_server(app, window, cx));
             });
         let join = way("add-join", IconName::Mail, "Join with an invite", "Paste what a friend sent you.", cx)
             .test_support()
@@ -110,7 +115,10 @@ pub fn form(
     });
 }
 
-pub fn create_server(window: &mut Window, cx: &mut Context<Earlybird>) {
+pub fn create_server(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    if is_skies(cx) {
+        return start::create(app, window, cx);
+    }
     form(
         "Create a server",
         "You will be its owner, with a #general channel and a voice channel to start.",
@@ -354,7 +362,7 @@ pub fn big_code(id: &'static str, code: &SharedString, cx: &App) -> AnyElement {
         .aria_label(code.clone())
         .test_support()
         .py_4()
-        .rounded(px(8.))
+        .rounded(corner(8., cx))
         .bg(p.rail)
         .text_center()
         .text_size(px(26.))
@@ -373,10 +381,10 @@ fn code_box(id: &'static str, code: &str, cx: &App) -> impl IntoElement {
         .aria_label(code.to_owned())
         .test_support()
         .p_3()
-        .rounded(px(4.))
+        .rounded(corner(4., cx))
         .bg(p.rail)
         .font_family("Consolas")
-        .text_size(px(11.))
+        .text_size(letters(11., cx))
         .flex()
         .flex_col()
         .children(lines)
@@ -571,74 +579,126 @@ pub fn confirm(
     });
 }
 
-/// Ctrl+K: type part of a server or channel name and jump there.
-pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
-    struct Place {
-        server: ServerId,
-        channel: EventId,
-        voice: bool,
-        name: String,
-        on: String,
-        icon: IconName,
+/// Where one can jump to.
+#[derive(Clone, Copy)]
+enum Goal {
+    Channel(ServerId, EventId),
+    /// Joining is what one does with it.
+    Voice(ServerId, EventId),
+    Person(Key),
+    Page(Place),
+}
+
+struct Found {
+    goal: Goal,
+    name: String,
+    /// What it belongs to.
+    on: String,
+    icon: IconName,
+}
+
+impl Found {
+    fn go(&self, app: &Entity<Earlybird>) -> impl Fn(&mut Window, &mut App) + use<> {
+        let (app, goal) = (app.clone(), self.goal);
+        move |window, cx| {
+            app.update(cx, |app, cx| match goal {
+                Goal::Channel(server, channel) => app.open_channel(server, channel, window, cx),
+                Goal::Voice(server, channel) => {
+                    app.select_server(server, window, cx);
+                    app.join_voice(server, channel, window, cx);
+                }
+                Goal::Person(key) => app.message(key, window, cx),
+                Goal::Page(place) => app.open_page(place, window, cx),
+            });
+        }
     }
-    let places: Vec<Place> = {
-        let node = app.client.node();
-        let states = node.my_servers().into_iter().filter_map(|id| Some((id, node.server(&id)?)));
-        let places = states.flat_map(|(server, state)| state.channels.iter().map(move |c| (server, state, c)));
-        let talks = node.talks().into_iter().map(|id| Place {
-            server: id,
-            channel: id,
-            voice: false,
-            name: talks::title(&node, &id),
-            on: "Private".into(),
-            icon: IconName::Lock,
-        });
-        places
-            .map(|(server, state, c)| Place {
-                server,
-                channel: c.id,
-                voice: c.kind == ChannelKind::Voice,
-                name: c.name.clone(),
-                on: state.name.clone(),
-                icon: channels::icon_of(c),
-            })
-            .chain(talks)
-            .collect()
-    };
+}
+
+/// Everything there is to find: first where one can be, then people, then what there is to set.
+fn everything(app: &Earlybird) -> Vec<Found> {
+    let node = app.client.node();
+    let states: Vec<_> = node.my_servers().into_iter().filter_map(|id| Some((id, node.server(&id)?))).collect();
+    let channels = states.iter().flat_map(|(server, state)| {
+        state.channels.iter().map(|c| Found {
+            goal: if c.kind == ChannelKind::Voice { Goal::Voice(*server, c.id) } else { Goal::Channel(*server, c.id) },
+            name: c.name.clone(),
+            on: state.name.clone(),
+            icon: channels::icon_of(c),
+        })
+    });
+    let talks = node.talks().into_iter().map(|id| Found {
+        goal: Goal::Channel(id, id),
+        name: talks::title(&node, &id),
+        on: "Private".into(),
+        icon: IconName::Lock,
+    });
+    let mut found: Vec<_> = channels.chain(talks).collect();
+    // Whoever has a conversation with us is among those already.
+    let pairs = node.talks().into_iter().filter_map(|id| node.talk(&id)).filter(|talk| talk.is_pair());
+    let written: Vec<Key> = pairs.flat_map(|talk| talk.people().iter().copied()).collect();
+    let others = node.people().into_iter().filter(|key| !written.contains(key));
+    let mut people: Vec<_> = others.filter_map(|key| Who::find(&node, None, &key)).collect();
+    people.sort_by_key(|who| who.name.to_lowercase());
+    found.extend(people.into_iter().map(|who| Found {
+        goal: Goal::Person(who.key),
+        name: who.name.to_string(),
+        on: "Write to them".into(),
+        icon: IconName::User,
+    }));
+    found.extend(Section::ALL.into_iter().map(|(section, icon, name)| Found {
+        goal: Goal::Page(Place::App(section)),
+        name: name.into(),
+        on: "Settings".into(),
+        icon,
+    }));
+    found.extend(states.iter().flat_map(|(server, state)| {
+        let shown = Page::ALL.into_iter().filter(|(page, ..)| page.is_shown(&node, app.sight, server));
+        shown.map(|(page, icon, name)| Found {
+            goal: Goal::Page(Place::Server(*server, page)),
+            name: name.into(),
+            on: format!("{} settings", state.name),
+            icon,
+        })
+    }));
+    found
+}
+
+/// Ctrl+K: type part of the name of a server, a channel, somebody or a page of the settings, and go there.
+pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    /// How many are shown.
+    const MOST: usize = 8;
+    let everything = Rc::new(everything(app));
     let entity = cx.entity();
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder("Jump to a server, channel or person"));
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("A server, channel, person or setting"));
     focus_later(&input, window, cx);
-    let places = Rc::new(places);
     window.open_dialog(cx, move |dialog, _, cx| {
         let p = palette(cx);
-        let query = input.read(cx).value().to_lowercase();
-        let fits = |place: &&Place| format!("{} {}", place.on, place.name).to_lowercase().contains(&query);
-        let found: Vec<_> = places.iter().filter(fits).take(8).collect();
-        let go = |place: &Place| {
-            let (entity, server, channel, voice) = (entity.clone(), place.server, place.channel, place.voice);
-            move |window: &mut Window, cx: &mut App| {
-                entity.update(cx, |app, cx| {
-                    if voice {
-                        app.select_server(server, window, cx);
-                        app.join_voice(server, channel, window, cx);
-                    } else {
-                        app.open_channel(server, channel, window, cx);
-                    }
-                });
+        let query = input.read(cx).value().trim().to_lowercase();
+        let (mut found, mut further) = (Vec::new(), Vec::new());
+        for one in everything.iter() {
+            let (name, on) = (one.name.to_lowercase(), one.on.to_lowercase());
+            // What starts with it comes before what only has it somewhere, or belongs to something that does.
+            if name.starts_with(&query) {
+                found.push(one);
+            } else if query.split_whitespace().all(|word| name.contains(word) || on.contains(word)) {
+                further.push(one);
             }
-        };
-        let first = found.first().map(|place| go(place));
+        }
+        found.extend(further);
+        found.truncate(MOST);
+        let first = found.first().map(|one| one.go(&entity));
         let mut list = div().flex().flex_col().gap(px(2.));
         if found.is_empty() {
             list = list.child(div().px_2().py_1().text_color(p.muted).child("Nothing by that name."));
         }
-        for (i, place) in found.into_iter().enumerate() {
-            let go = go(place);
+        for (i, one) in found.into_iter().enumerate() {
+            let go = one.go(&entity);
             list = list.child(
-                sidebar::place(("place", i), place.icon, place.name.clone(), i == 0, false, cx)
-                    .aria_label(format!("{} on {}", place.name, place.on))
+                sidebar::place(("place", i), one.icon, one.name.clone(), i == 0, false, cx)
+                    .when(is_skies(cx), |this| this.h(px(44.)).px_3().gap(px(12.)).rounded(px(12.)))
+                    .aria_label(format!("{} on {}", one.name, one.on))
                     .test_support()
-                    .child(div().flex_none().text_size(px(12.)).text_color(p.secondary).child(place.on.clone()))
+                    .child(div().flex_none().text_size(letters(12., cx)).text_color(p.secondary).child(one.on.clone()))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         go(window, cx);
@@ -646,8 +706,8 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
             );
         }
         dialog
-            .title("Jump to")
-            .w(px(460.))
+            .title(if is_skies(cx) { "Find anything" } else { "Jump to" })
+            .w(px(if is_skies(cx) { 520. } else { 460. }))
             .child(div().flex().flex_col().gap_3().child(Input::new(&input)).child(list))
             .on_ok(move |_, window, cx| {
                 if let Some(first) = &first {

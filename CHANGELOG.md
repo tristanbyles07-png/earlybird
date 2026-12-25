@@ -1,5 +1,72 @@
 # Changes
 
+## 0.2.0 - 2026-12-24
+
+Works together with 0.1.1. Friends who still have that one send the noise around them, and calls along with a stream, until
+they change to this one too.
+
+### New
+
+- A new look, called **Skies**. Each server has a view of its own and fills the window, with voice and chat channels on the
+  left and its people on the right. Whoever is in voice sits on a wire across the view
+- The look you know is still there, as **Simple**. Settings, under Look, changes between the two at any time, also in the
+  middle of a call. Everything works the same in both, and only you see which one you use
+- One home for all of it: your servers side by side, who is talking in them, what is new, and your own conversations. You can
+  join a call from there
+- A click on a server's name opens one menu: invite friends, what is planned, and where else you can go
+- Server settings hold everything about a server on pages of their own: name and view, roles, people, channels, emoji, events,
+  rules, the message filter, saving a copy, and leaving
+- A server can get another name, and one of six views. Friends on 0.1.1 keep seeing the old name
+- Drag your servers into the order you like. It is yours alone
+- Ctrl+K finds settings too, and people, besides servers and channels
+- Changes you have not saved are kept when you leave a page, and marked until you come back to them
+- Skies by night or by day, or as Windows is set
+- Noise cancelling with AI, on your own PC: the others hear your voice, not your typing, clicks or fan. It is on from the
+  start. Settings, under Voice and screen, has the lighter kind from before, and none at all
+- Test your sound, on the same page: type, click or talk, and a moment later you hear it back the way your friends do. A gauge
+  sets how loud something must be before they hear it at all, so you can cut out a keyboard. Left alone, it sets itself
+- A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
+  goes back, and one button moves it to a window of its own. In another channel you still hear it
+- Closing the window leaves Earlybird running by the clock, as a small crow with a red dot when something is new. Click it to
+  come back, right-click it to quit. A call ends when you close the window. The first time, it asks whether you want this
+- Windows notifications while you are not in Earlybird: messages, a call that starts, friend requests, and events you said
+  you would come to. A click leads there. Choose which ones, and whether they show what was written
+- Tag someone with `@` and their name, or everyone with `@everyone`: they get a notification, the message stands out for them,
+  and the channel is marked with an @. Type `@` to pick from a list. Friends on 0.1.1 see a code in place of the name
+- Private messages, and messages that tag you, pop up in the window while you are in another chat
+- It can start with Windows, out of sight, once it is installed. That is off until you turn it on
+- All of this is in Settings, under While you are away
+- What you say reaches friends who are away, also if you have left by the time they come back. It waits in a mailbox online,
+  locked so that only they can read it, and is deleted there once they have it. The same goes for files and folders up to
+  100 MB. Both of you need this version, and to be among the people around whoever publishes Earlybird: friends, their
+  friends, and people on the same servers. For anyone else, things arrive once both are online, as before
+- Files up to 100 MB come by themselves, and wait in Earlybird until you save them. Settings turns either off
+- Earlybird says when something is not in the mailbox yet, and when you can close it. Quitting while a file is on its way asks
+  first
+
+### Better
+
+- Opening Earlybird while it already runs brings its window forward, instead of saying that it cannot start
+- Your name, photo, status and friend code are on one page, instead of in pop-ups
+- A profile no longer shows a key. Yours is in Settings, under Identity and backup, where only you see it
+- AutoMod is called the message filter now, and says what it does
+- Microphones and headphones are in two lists that open with a click, and take up a line instead of half a page
+- A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for
+  a whole screen as well as for a window
+
+### Fixed
+
+- After closing, Earlybird could keep running unseen for up to 17 seconds on PCs with an NVIDIA graphics card
+- Sharing a File Explorer window sent the sound of nearly everything you had open, calls included
+- The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
+- A microphone driver with a fault could silence you for the rest of a call
+- In a small window, the button to join a server you look at first was cut off, and so was the name of a channel
+- Friends' GIF photos stood still in lists and beside messages until you pointed at them. They play now, unless you choose
+  "When pointed at" in Settings, under Look
+- On the page about you, pointing at your photo also darkened the picture behind it, and a click changed both. Each is on its
+  own now
+- Beside a stream, where the chat is narrow, long messages ran off the edge
+
 ## 0.1.1 - 2026-12-23
 
 **Everyone needs this version.** It cannot talk to 0.1.0. Your identity, servers and messages stay.

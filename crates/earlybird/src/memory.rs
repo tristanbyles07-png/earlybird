@@ -92,7 +92,7 @@ impl Earlybird {
     }
 
     /// Puts what was half written in this channel back into the message box.
-    pub fn show_half_written(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_half_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page.filter(|_| self.main.is_none());
         let text = page.and_then(|page| self.client.node().half_written(&page)).unwrap_or_default();
         self.set_composer(&text, window, cx);
@@ -106,8 +106,8 @@ impl Earlybird {
         self.remembering = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SOON).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A minimised window does not say whether it was large.
-                if window.is_visible() {
+                // A minimised window does not say whether it was large, nor does one that fills the screen for a while.
+                if window.is_visible() && !window.is_fullscreen() {
                     this.window_at = Some(window.window_bounds());
                 }
                 this.remember(cx);

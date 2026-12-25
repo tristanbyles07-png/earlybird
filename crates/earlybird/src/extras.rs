@@ -6,7 +6,6 @@ use std::sync::Arc;
 use anyhow::Result;
 use earlybird_core::{Asset, AssetKind, Custom, PictureId, Power, ServerId, valid_asset_name};
 use earlybird_voice::{MAX_BOARD_SECONDS, pack_sound, unpack_sound};
-use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -16,6 +15,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::gallery::Clock;
+use crate::pages::{self, boxed, head, note, part, warning};
 use crate::pictures::{self, Kind};
 use crate::profile::{pick_file, small_heading};
 use crate::theme::palette;
@@ -42,15 +42,13 @@ pub struct Extras {
     work: Option<Task<()>>,
 }
 
-/// Opens the list of what a server has, where admins change it.
-pub fn open(server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
+/// The page with what a server has, where admins change it.
+pub fn page(server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
     let app = cx.entity();
     let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, such as happy_crow"));
     let extras =
         cx.new(|_| Extras { app, server, open: AssetKind::Emoji, name, problem: None, preparing: false, work: None });
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Emoji, stickers and sounds").w(px(560.)).child(extras.clone())
-    });
+    extras.into()
 }
 
 fn prepare(path: PathBuf, kind: AssetKind) -> Result<Vec<u8>> {
@@ -98,8 +96,9 @@ impl Extras {
         }));
     }
 
-    fn row(&self, n: usize, asset: &Asset, admin: bool, cx: &mut Context<Self>) -> Div {
+    fn tile(&self, n: usize, asset: &Asset, admin: bool, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
+        let size = if asset.kind == AssetKind::Sticker { 72. } else { 36. };
         let (id, server, part) = (asset.id, self.server, cx.entity_id());
         let picture = if asset.kind == AssetKind::Sound {
             let sound = asset.file;
@@ -114,7 +113,7 @@ impl Extras {
         } else {
             let custom = Custom::from(asset);
             let shown =
-                self.app.update(cx, |app, cx| Clock::drawing(part, cx, |cx| emoji::show(app, &custom, 32., cx)));
+                self.app.update(cx, |app, cx| Clock::drawing(part, cx, |cx| emoji::show(app, &custom, size, cx)));
             shown.into_any_element()
         };
         let by = {
@@ -136,30 +135,30 @@ impl Extras {
                     cx.notify();
                 }))
         });
-        div()
-            .h(px(44.))
-            .px_2()
+        let name = div().truncate().font_weight(FontWeight::BOLD).text_color(p.bright).child(asset.name.clone());
+        boxed(cx)
+            .min_h(px(64.))
+            .pl(px(14.))
+            .pr_2()
+            .py_2()
             .flex()
             .items_center()
             .gap_3()
-            .border_b_1()
-            .border_color(p.border)
             .child(picture)
-            .child(div().flex_1().min_w_0().truncate().text_color(p.bright).child(asset.name.clone()))
-            .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(format!("Added by {by}")))
+            .child(div().flex_1().min_w_0().child(name).child(note(format!("Added by {by}"), cx).truncate()))
             .children(remove)
     }
 }
 
 impl Render for Extras {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let (assets, admin) = {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (assets, admin, name, room) = {
             let app = self.app.read(cx);
             let node = app.client.node();
             let state = node.server(&self.server);
             let assets: Vec<Asset> = state.map_or_else(Vec::new, |s| s.assets_of(self.open).cloned().collect());
-            (assets, roles::may(&node, app.sight, &self.server, Power::Extras))
+            let name = state.map(|state| state.name.clone()).unwrap_or_default();
+            (assets, roles::may(&node, app.sight, &self.server, Power::Extras), name, pages::room(app))
         };
         let tabs = KINDS.map(|(kind, label, _)| {
             Button::new(label)
@@ -172,43 +171,33 @@ impl Render for Extras {
                 }))
         });
         let about = KINDS.iter().find(|(kind, ..)| *kind == self.open).map_or("", |(.., about)| about);
-        let rows: Vec<_> = assets.iter().enumerate().map(|(n, asset)| self.row(n, asset, admin, cx)).collect();
-        let none = rows.is_empty().then(|| div().py_4().text_color(p.muted).child("None yet."));
+        let tiles: Vec<_> = assets.iter().enumerate().map(|(n, asset)| self.tile(n, asset, admin, cx)).collect();
+        let none = tiles.is_empty().then(|| note("None yet.", cx));
         let add = admin.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(small_heading("ADD ONE", cx))
-                .child(
-                    div().flex().gap_2().child(div().flex_1().child(Input::new(&self.name))).child(
-                        Button::new("add-asset")
-                            .primary()
-                            .label(if self.preparing { "Adding…" } else { "Pick a file" })
-                            .disabled(self.preparing)
-                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-                    ),
-                )
-                .child(div().text_size(px(12.)).text_color(p.muted).child(about))
-                .children(self.problem.clone().map(|problem| {
-                    div()
-                        .id("asset-problem")
-                        .aria_label(problem.clone())
-                        .test_support()
-                        .text_color(p.danger)
-                        .child(problem)
-                }))
+            let pick = Button::new("add-asset")
+                .primary()
+                .label(if self.preparing { "Adding…" } else { "Pick a file" })
+                .disabled(self.preparing)
+                .on_click(cx.listener(|this, _, _, cx| this.add(cx)));
+            part("ADD ONE", cx)
+                .child(div().flex().gap_2().child(div().w(px(300.)).child(Input::new(&self.name))).child(pick))
+                .child(note(about, cx))
+                .children(warning("asset-problem", &self.problem, cx))
         });
-        let height = px(280.).min(window.viewport_size().height - px(330.));
-        div().flex().flex_col().gap_4().child(div().flex().gap_2().children(tabs)).children(add).child(
-            div()
-                // Each kind starts at its own top.
-                .id(("assets", self.open as usize))
-                .h(height)
-                .overflow_y_scroll()
-                .children(none)
-                .children(rows),
-        )
+        let columns = if room > 860. { 3 } else { 2 };
+        div()
+            .max_w(px(980.))
+            .child(head("Emoji, stickers and sounds", format!("Your own, for everybody in {name}."), None, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(22.))
+                    .child(div().flex().gap_2().children(tabs))
+                    .children(add)
+                    .children(none)
+                    .child(div().grid().grid_cols(columns).gap(px(10.)).children(tiles)),
+            )
     }
 }
 
@@ -230,7 +219,7 @@ pub fn soundboard(server: ServerId, window: &mut Window, cx: &mut Context<Earlyb
         let none = sounds.is_empty().then(|| {
             div()
                 .text_color(p.secondary)
-                .child("No sounds yet. Admins add them from the server menu, under \"Emoji, stickers and sounds\".")
+                .child("No sounds yet. Admins add them in the server settings, under \"Emoji, stickers and sounds\".")
         });
         let tiles = sounds.into_iter().enumerate().map(|(n, (name, sound))| {
             let app = app.clone();

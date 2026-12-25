@@ -52,5 +52,5 @@ jobs:
           $exe = "target/release/earlybird.exe"
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "$hash  earlybird.exe" | Out-File earlybird.exe.sha256 -Encoding ascii
-          gh release create $env:GITHUB_REF_NAME $exe earlybird.exe.sha256 THIRD_PARTY_LICENSES.txt `
+          gh release create $env:GITHUB_REF_NAME $exe earlybird.exe.sha256 third-party/THIRD_PARTY_LICENSES.txt `
             --draft --verify-tag --title "Earlybird $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file notes.md

@@ -2,14 +2,58 @@
 
 How to do things, and what to expect. For who can see what, read [Privacy and security](privacy.md).
 
+- [Finding your way](#finding-your-way)
+- [Two looks](#two-looks)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
 - [Sharing files](#sharing-files)
 - [Voice](#voice)
 - [Screen sharing](#screen-sharing)
+- [While you are away](#while-you-are-away)
 - [Back up your identity](#back-up-your-identity-or-move-to-another-pc)
 - [Updates](#updates)
 - [Shortcuts](#shortcuts)
+
+## Finding your way
+
+This is how it goes in Skies, the usual look. In [Simple](#two-looks) your servers are a
+strip down the left side instead, and the rest is much the same.
+
+**Home** has a panel for each of your servers: who is in voice, what is new, and
+what was said last. The last panel has your private conversations and friends. The
+crow at the top left always brings you back here. Drag a panel to put your servers in
+another order, which is yours alone.
+
+Click a server and it fills the window: voice and chat channels on the left, the
+conversation in the middle, people on the right. Whoever is in a voice channel sits
+on its wire. In a small window the people fold away behind the button at the top.
+
+Click the **server's name** for its menu: invite friends, see what is planned, add a
+channel, or go straight to another server. **Server settings** has the rest, each
+thing on a page of its own. Everybody can read the roles, the people and the rules there.
+
+**Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
+page of the settings.
+
+While you are in a call, a bar at the bottom has all of it at hand, wherever you go.
+
+Leave a page with changes you have not saved, and they are kept until you are back or
+close Earlybird. A dot marks the page.
+
+## Two looks
+
+In Settings, **Look** has two. Everything works the same in both, and nobody else sees
+which one you use. You can change at any time, also during a call.
+
+- **Skies**, the usual one, gives each server a view. Whoever may change the
+  server's rules picks it in Server settings, under **Name and view**, and everyone
+  there sees the same. It has a night and a day side; the sun or moon at the top
+  switches, or it follows Windows.
+- **Simple** has plain colours and small lists, with your servers down the side.
+  Only here you can choose a theme, make your own, and send it to friends.
+
+The little that moves answers something: a server you open, or a friend who joins a call.
+If *Animation effects* are off in Windows, nothing does.
 
 ## Friends and servers
 
@@ -21,12 +65,30 @@ A server is for everyone together. Its messages come from any member who has the
 and is online, so whoever made it does not have to be there. When someone joins
 for the first time, a member has to be online.
 
+If a friend is away, what you say waits for them in a mailbox online, locked so that
+only they can read it. They get it when they come back, even if you have left by
+then. As long as the line under the message box says **Not in the mailbox yet**, keep
+Earlybird open for a moment. The mailbox is for whoever published this Earlybird,
+their friends, and friends of those. For others, and when it is full, both of you have to
+be online, or someone who shares a server with you both. Friends on 0.1.1 do not look in it.
+
 Messages stay on your PC when you close Earlybird, private ones too. It opens again
 where you left it, with whatever you had not finished writing.
 
+### Tagging someone
+
+Type `@` in the message box to see who you can tag in this chat. A few letters of a name
+narrow the list; the arrow keys and Enter, Tab or a click pick someone. You can also type
+the whole name yourself, as in `@tristan`. `@everyone` tells everyone who can read the chat,
+and anyone may use it.
+
+Whoever you tag gets a notification, the message stands out for them, and the channel has an
+**@** beside it until they have read it. Changing a message to tag someone does not
+notify them. Friends on 0.1.1 or older are not told, and see a code in place of the name.
+
 ## Roles
 
-Click the server's name at the top left and choose **Roles**. A role has a name,
+Click the server's name, then **Server settings** and **Roles**. A role has a name,
 a colour, and what its people may do: delete messages, remove people, look after
 channels, and so on. **All of it** allows as much as an admin may.
 
@@ -40,8 +102,17 @@ Whoever may look after roles can only hand out what they may do themselves.
 
 Drag a file or a folder into the chat, or use the button beside the message box.
 It stays on your computer, and the message holds a card with its name and size.
-However large it is, sharing it takes a moment, as nothing is uploaded. Friends fetch them straight from you, so keep them where they are
-and Earlybird open until they have. There is no size limit. A download that is
+However large it is, sharing it takes a moment. Friends fetch it straight from you, so
+keep it where it is and Earlybird open until they have. There is no size limit.
+
+Up to 100 MB, and 1,000 files, it also waits in the mailbox for friends who are away.
+The card says when it is there and you can close Earlybird, and quitting before that asks
+first. On your side, files of that
+size come by themselves and wait in Earlybird, 5 GB at most: click **Save** to put one
+in Downloads, or the button beside it to choose where. When there is no room left, the
+oldest go first, and you can still download them for as long as they are shared.
+
+Larger ones wait for a click on **Download**. A download that is
 interrupted goes on where it stopped. Earlybird needs as much free space on the
 disk as the files take, and says so before it starts.
 
@@ -51,11 +122,29 @@ screens by themselves.
 ## Voice
 
 A new server has a voice channel called Lounge. Owners and admins add more
-with **+** next to VOICE CHANNELS. Click one to join. Ctrl+Shift+M mutes and
+with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
 Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
+Pick your microphone and headphones in Settings, under Voice and screen.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
   only while you talk.
+- **Noise cancelling** is on the same page. *Strong*, the usual choice, lets only
+  voices through: typing, clicks, fans, knocking and the like are taken out, also
+  while you talk. It runs on your PC. *Standard* takes out steady noise such as a
+  fan, and is 0.02 seconds faster. Choose *Off* to play an instrument for the
+  others.
+- It cannot tell your voice from that of someone else in the room.
+- **Test my sound**, below that, is for trying it out. A sound tells you that you
+  picked the right headphones. Then type, click or talk: about a second after you
+  stop, you hear it back the way your friends do. If you are in a call, the others
+  hear nothing of it.
+- The **gauge** shows how loud you are, during a test and in a call. What is
+  quieter than its handle is not sent. If friends hear your keyboard, type, and
+  move the handle just past the thin line, which marks the loudest key. If they
+  miss some of your words, move it to the left. The handle has a place of its own
+  for each microphone, and on *Automatic* it moves by itself.
+- Once you speak, all of it is sent until you stop, so the gauge does not take a
+  keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than
   packing it does: at 256 kbit/s what comes out is within a fraction of a decibel
   of what went in.
@@ -70,30 +159,38 @@ Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
 A call has been tried between two copies on one computer with a made-up voice, not
 yet between two PCs with this version.
 
-If the call panel says the microphone cannot be used, check that Windows lets
+If the call bar says the microphone cannot be used, check that Windows lets
 desktop apps use it (Settings, Privacy & security, Microphone).
 
 ## Screen sharing
 
-Join a voice channel, press the screen button in the call panel (or
+Join a voice channel, press **Share my screen** in the call bar (or
 Ctrl+Shift+S) and click what to share. Others in the channel get a **Watch**
-button beside your name. The picture opens in its own window: double-click or
-F11 fills the screen, Esc leaves full screen, closing the window stops
-watching.
+button beside your name.
+
+The picture opens in Earlybird, where the chat is. Move the pointer over it for
+its volume, full screen, a window of its own, and to stop. A double-click or F11
+fills your screen, and Esc goes back. Open any channel to read or write while the
+stream goes on: you still hear it, and **Show** in the call bar, or a click on
+the voice channel, brings the picture back. Closing its own window also does.
 
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
   connection cannot keep up skips ahead, without slowing the others.
-- A screen is sent with everything the computer plays except Earlybird; a
-  window with only that program's sound. Windows documents the feature used for
-  this from build 20348 (Windows 11); where it is missing, the picture is shared
-  without sound and the panel says so.
+- A screen is sent with everything the computer plays, a window with only that
+  program's sound. Calls are never part of it: not yours, nor any in Discord,
+  TeamSpeak, Teams, Zoom, Slack, Signal, Telegram, WhatsApp and other apps for
+  calls. So nobody hears themselves or your friends twice.
+- Two kinds of call cannot be told apart from the rest: voice chat built into a
+  game, and a call in a browser tab.
+- Windows documents the feature used for this from build 20348 (Windows 11);
+  where it is missing, the picture is shared without sound and the call bar says so.
 - Use headphones while sharing sound, or your microphone picks it up too and the
   others hear it twice.
 - On Windows 11 nothing on screen marks what is being shared, so look at the call
-  panel to see that you still are. Windows 10 draws a yellow border around it.
-- The call panel shows the size, frame rate, bitrate, encoder and loss of what
-  you send; the viewer's title shows what arrives.
+  bar to see that you still are. Windows 10 draws a yellow border around it.
+- The call bar shows the size, frame rate, bitrate, encoder and loss of what
+  you send. What arrives is shown over the picture.
 - H.264 only (no AV1).
 
 Sharing has been tried between copies on one computer with a made-up picture.
@@ -101,9 +198,33 @@ Capturing a window, and capturing one program's sound, have been tested.
 Capturing a whole screen and its sound has not, and no real screen has crossed
 between two computers yet.
 
+## While you are away
+
+Closing the window does not end Earlybird. It waits by the clock as a small crow, so
+messages and files still reach you. Windows may keep the crow behind the little arrow
+there. Drag it out to always see it.
+
+- **Click the crow** to open the window again. Opening Earlybird from its icon does the same.
+- **Right-click it** to quit.
+- A **red dot** means there is something to read.
+- A **call ends** when you close the window, and so does your stream. To stay in a call,
+  minimise the window instead.
+
+While you are not in Earlybird, Windows tells you about messages, someone starting a call,
+friend requests, and events you said you would come to. Click one to go there. They make
+no sound, and those about messages go away once you have read them. If you never see any, they may
+be turned off in Windows. The settings page below says so.
+
+While you are in Earlybird but in another chat, private messages and messages that tag you
+pop up in the window instead.
+
+**Settings, under While you are away**, has all of it: which messages you hear about, whether
+what was written is shown, whether closing the window quits instead, and whether you use the
+mailbox. Once Earlybird is installed it can also start with Windows, out of sight.
+
 ## Back up your identity, or move to another PC
 
-In Settings, choose **Back up identity**, pick a passphrase of at least 12
+In Settings, under **Identity and backup**, choose **Back up identity**, pick a passphrase of at least 12
 characters and keep the text it gives you somewhere other than this PC, such as a
 password manager. Nobody can reset the passphrase.
 
@@ -127,8 +248,6 @@ Earlybird downloads it, closes, and opens again. It does not ask during a call o
 while you are writing. To look right away, or to have it look only when you ask,
 go to Settings, under **Updates**.
 
-Version 0.1.0 cannot do this. Download the next one yourself, once.
-
 The first time, Earlybird offers to install itself, with an icon on the desktop
 and in the Start menu. It also runs without. To remove it, use Windows' list of
 installed apps: your identity, servers and messages stay on the PC.
@@ -137,7 +256,7 @@ installed apps: your identity, servers and messages stay on the PC.
 
 | Keys | Does |
 |---|---|
-| Ctrl+K | Jump to a server, channel or person |
+| Ctrl+K | Find a server, channel, person or setting |
 | Alt+Up, Alt+Down | Previous or next channel |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |

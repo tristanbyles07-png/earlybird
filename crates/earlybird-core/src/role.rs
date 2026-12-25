@@ -25,7 +25,7 @@ pub enum Power {
     Events,
     /// Add, change and give roles, as long as they allow no more than whoever does it may do.
     Roles,
-    /// Change what the server is about, its rules and its AutoMod.
+    /// Change the server's name and view, what it is about, its rules and its AutoMod.
     Rules,
 }
 

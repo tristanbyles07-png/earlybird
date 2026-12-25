@@ -1,31 +1,34 @@
-//! The settings: what there is to set at the left, and the part that is open beside it.
+//! The settings of the app, each on a page of its own.
 
 use earlybird_core::Key;
 use earlybird_net::Reach;
-use earlybird_voice::DeviceInfo;
+use earlybird_voice::{DeviceInfo, Noise};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
+use crate::design::{Design, Light, corner, letters, quietly};
 use crate::format::{day_label, hex, local};
-use crate::profile::{card, small_heading};
+use crate::notices::Messages;
+use crate::pages::{self, boxed, head, note, part};
+use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{card, chimes, dialogs, files, install, looks, sounds, voice};
-
-/// How large the window is, if there is room for it.
-const SIZE: (f32, f32) = (820., 580.);
+use crate::{chimes, dialogs, files, install, looks, notices, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    Profile,
+    You,
     Look,
     Voice,
     Sounds,
+    Away,
     Identity,
     Files,
     Network,
@@ -34,11 +37,12 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [(Self, IconName, &'static str); 9] = [
-        (Self::Profile, IconName::CircleUserRound, "Profile"),
+    pub const ALL: [(Self, IconName, &'static str); 10] = [
+        (Self::You, IconName::CircleUserRound, "You"),
         (Self::Look, IconName::Palette, "Look"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
+        (Self::Away, IconName::Moon, "While you are away"),
         (Self::Identity, IconName::KeyRound, "Identity and backup"),
         (Self::Files, IconName::Folder, "Shared files"),
         (Self::Network, IconName::Globe, "Network and data"),
@@ -47,8 +51,8 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 10] = [
-    ("Ctrl+K", "Jump to a server or channel"),
+const SHORTCUTS: [(&str, &str); 11] = [
+    ("Ctrl+K", "Find a server, channel, person or setting"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),
@@ -56,7 +60,8 @@ const SHORTCUTS: [(&str, &str); 10] = [
     ("Ctrl+Shift+M", "Mute or unmute"),
     ("Ctrl+Shift+D", "Deafen or undeafen"),
     ("Ctrl+Shift+S", "Share your screen, or stop"),
-    ("Ctrl+Shift+O", "Open the conversation in its own window"),
+    ("F11   Esc", "Watch a screen in full screen, and leave it"),
+    ("Ctrl+Shift+O", "Open the conversation, or the screen you watch, in its own window"),
     ("Ctrl+,", "Settings"),
 ];
 
@@ -64,34 +69,56 @@ pub struct Settings {
     app: Entity<Earlybird>,
     me: Key,
     open: Section,
-    /// Microphones and speakers, looked up once they are wanted.
-    devices: Option<[Vec<DeviceInfo>; 2]>,
+    /// Where one speaks and listens.
+    voice: Option<VoiceParts>,
+    /// Whether Windows holds our notifications back.
+    held_back: bool,
     /// Draws how far an update is.
     _updates: Subscription,
 }
 
-/// Opens the settings at `section`, or where they start.
-pub fn open(app: &mut Earlybird, section: Option<Section>, window: &mut Window, cx: &mut Context<Earlybird>) {
+struct VoiceParts {
+    /// What the microphone and the speakers in use are called.
+    names: [SharedString; 2],
+    gauge: Entity<Gauge>,
+}
+
+/// Microphones first, and then speakers.
+const DEVICES: [(&str, &str); 2] = [("MICROPHONE", voice::INPUT), ("HEADPHONES OR SPEAKERS", voice::OUTPUT)];
+const DEFAULT: &str = "System default";
+
+/// How wide a page of settings is at the most.
+const WIDEST: f32 = 860.;
+/// What is between the two lists of devices.
+const BETWEEN: f32 = 16.;
+/// How much of a list shows before one scrolls, in lines of text: it ends in the middle of one, so one sees that it
+/// goes on.
+const IN_SIGHT: f32 = 13.3;
+
+/// What the device in use is called. While the one chosen is not plugged in, that is the usual one.
+fn in_use(chosen: &str, found: &[DeviceInfo]) -> String {
+    match found.iter().find(|device| device.id == chosen) {
+        Some(device) => device.name.clone(),
+        None if chosen.is_empty() => DEFAULT.to_owned(),
+        None => format!("{DEFAULT}, as yours is not plugged in"),
+    }
+}
+
+/// The page itself.
+pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
     let (entity, me) = (cx.entity(), app.client.node().me());
     let updates = app.updates.clone();
+    let voice = (section == Section::Voice).then(|| {
+        let chosen = |key| app.client.node().setting(key).unwrap_or_default();
+        let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
+        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx) }
+    });
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
-        let mut settings = Settings { app: entity, me, open: Section::Profile, devices: None, _updates: updates };
-        settings.show(section.unwrap_or(Section::Profile));
-        settings
+        let held_back = section == Section::Away && notices::are_held_back();
+        Settings { app: entity, me, open: section, voice, held_back, _updates: updates }
     });
-    window.open_dialog(cx, move |dialog, window, _| {
-        let height = px(SIZE.1).min(window.viewport_size().height - px(48.));
-        dialog.p_0().w(px(SIZE.0)).centered().child(div().h(height).child(settings.clone()))
-    });
-}
-
-fn part(heading: &'static str, cx: &App) -> Div {
-    div().flex().flex_col().gap_2().child(small_heading(heading, cx))
-}
-
-fn note(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_size(px(13.)).line_height(px(19.)).text_color(palette(cx).secondary).child(text.into())
+    settings.into()
 }
 
 /// The ring beside things to choose from, filled for the one chosen.
@@ -115,13 +142,6 @@ fn choice(id: impl Into<ElementId>, label: &'static str, on: bool, cx: &App) -> 
 }
 
 impl Settings {
-    fn show(&mut self, section: Section) {
-        self.open = section;
-        if section == Section::Voice && self.devices.is_none() {
-            self.devices = Some([earlybird_voice::input_devices(), earlybird_voice::output_devices()]);
-        }
-    }
-
     /// Does something in the app itself.
     fn act<R>(
         &self,
@@ -133,25 +153,66 @@ impl Settings {
         self.app.update(cx, |app, cx| act(app, window, cx))
     }
 
-    fn profile(&self, cx: &mut Context<Self>) -> Div {
-        let me = self.me;
-        let card = self.app.update(cx, |app, cx| card(app, me, None, None, cx));
+    /// One of the two designs, with a little picture of it.
+    fn design_card(&self, design: Design, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let (name, about) = match design {
+            Design::Skies => ("Skies", "Every server has a view, and people in voice sit on its wire."),
+            Design::Simple => ("Simple", "Plain colours and small lists, with your servers down the side."),
+        };
+        let picture = self.app.update(cx, |app, cx| match design {
+            Design::Skies => looks::small_skies(app, cx),
+            Design::Simple => looks::small_simple(&app.look.palette),
+        });
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(p.bright).child(name))
+            .child(div().text_color(p.secondary).child(about));
+        // The ring is around the card, with some room between them.
         div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(note("Your name, photo and banner, as your friends see them.", cx))
-            .child(div().w(px(340.)).rounded(px(8.)).bg(palette(cx).panel).child(card))
-            .child(card::buttons(&self.app, cx))
-            .child(note(
-                "A picture of your profile with your friend code on it, to share anywhere. Whoever sees the code can ask \
-                 to be your friend.",
-                cx,
-            ))
+            .id(name)
+            .aria_label(format!("{name}{}", if on { ", in use" } else { "" }))
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .p(px(3.))
+            .rounded(px(29.))
+            .border_2()
+            .border_color(if on { p.bright } else { transparent_black() })
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.94))
+            .child(
+                boxed(cx).rounded(px(24.)).p(px(10.)).child(picture).child(
+                    div().px_2().pt(px(14.)).pb_2().flex().items_center().gap_4().child(words).child(ring(on, cx)),
+                ),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.act(|app, window, cx| app.use_design(design, window, cx), window, cx);
+            }))
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Div {
-        let always = self.app.read(cx).always_move;
+        let (design, light, always) = {
+            let app = self.app.read(cx);
+            (app.design, app.light, app.always_move)
+        };
+        let cards = [Design::Skies, Design::Simple].map(|one| self.design_card(one, one == design, cx));
+        let colours = match design {
+            Design::Skies => {
+                let lights = [(Light::Night, "Night"), (Light::Day, "Day"), (Light::Windows, "As Windows does")];
+                let lights = lights.map(|(one, label)| {
+                    let button = choice(("light", one as usize), label, one == light, cx);
+                    button.accessibility_label(format!("Light: {label}")).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.act(|app, window, cx| app.use_light(one, window, cx), window, cx);
+                        },
+                    ))
+                });
+                part("LIGHT", cx).child(div().flex().gap_2().children(lights))
+            }
+            Design::Simple => part("THEME", cx).child(looks::chooser(&self.app, cx)),
+        };
         let motion = |id: &'static str, label: &'static str, on: bool, value: bool| {
             choice(id, label, on, cx).on_click(cx.listener(move |this, _, window, cx| {
                 this.act(|app, window, cx| app.set_always_move(value, window, cx), window, cx);
@@ -159,48 +220,97 @@ impl Settings {
         };
         let motions =
             [motion("when-pointed", "When pointed at", !always, false), motion("always-move", "Always", always, true)];
-        div().flex().flex_col().gap_6().child(part("THEME", cx).child(looks::chooser(&self.app, cx))).child(
-            part("PLAY GIF PHOTOS", cx)
-                .child(div().flex().gap_2().children(motions))
-                .child(note("In lists and messages. On a profile they always play.", cx)),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(div().mx(px(-5.)).flex().gap(px(10.)).children(cards))
+            .child(colours)
+            .child(
+                part("PLAY GIF PHOTOS", cx)
+                    .child(div().flex().gap_2().children(motions))
+                    .child(note("In lists and messages. On a profile they always play.", cx)),
+            )
     }
 
     fn voice(&self, cx: &mut Context<Self>) -> Div {
+        let Some(VoiceParts { names, gauge }) = &self.voice else { return div() };
+        let wide = px((pages::room(self.app.read(cx)).min(WIDEST) - BETWEEN) / 2.);
+        let lists = [0, 1].map(|which| {
+            let list = Self::device_list(which, names[which].clone(), wide, cx);
+            part(DEVICES[which].0, cx).w(wide).child(list)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(div().flex().gap(px(BETWEEN)).children(lists))
+            .child(self.noise(cx))
+            .child(gauge.clone())
+            .child(note(
+                "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
+                 Nothing is recorded, and what you say in the test stays on this PC.",
+                cx,
+            ))
+    }
+
+    /// The microphone or the speakers in use, and all others in a list that opens below.
+    fn device_list(which: usize, name: SharedString, wide: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
-        let chosen = {
-            let app = self.app.read(cx);
-            let node = app.client.node();
-            [voice::INPUT, voice::OUTPUT].map(|key| node.setting(key).unwrap_or_default())
-        };
-        let mut page = div().flex().flex_col().gap_6();
-        let kinds = [("MICROPHONE", voice::INPUT), ("SPEAKERS", voice::OUTPUT)];
-        for ((heading, key), (found, chosen)) in kinds.into_iter().zip(self.devices.iter().flatten().zip(chosen)) {
-            let choices = std::iter::once((String::new(), "System default".to_owned()))
-                .chain(found.iter().map(|d| (d.id.clone(), d.name.clone())));
-            let mut list = part(heading, cx);
-            for (n, (id, name)) in choices.enumerate() {
-                let on = id == chosen;
-                list = list.child(
-                    Button::new((heading, n))
-                        .accessibility_label(name.clone())
-                        .w_full()
-                        .bg(if on { p.active } else { p.surface })
-                        .cursor_pointer()
-                        .child(ring(on, cx))
-                        .child(div().flex_1().min_w_0().truncate().child(name))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(|app, window, cx| app.choose_device(key, &id, window, cx), window, cx);
-                        })),
-                );
-            }
-            page = page.child(list);
+        let (heading, key) = DEVICES[which];
+        let what = quietly(heading);
+        let settings = cx.entity();
+        let button = Button::new(key)
+            .accessibility_label(format!("{what}: {name}"))
+            .w_full()
+            .bg(p.surface)
+            .cursor_pointer()
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(Icon::new(IconName::ChevronDown).size(px(18.)).text_color(p.secondary));
+        // Looked up whenever it is opened, as something may have been plugged in.
+        button.dropdown_menu(move |menu, window, cx| {
+            let chosen = settings.read(cx).app.read(cx).client.node().setting(key).unwrap_or_default();
+            let usual = DeviceInfo { id: String::new(), name: DEFAULT.to_owned() };
+            let menu = menu.min_w(wide).max_w(wide).max_h(window.rem_size() * IN_SIGHT).scrollable(true);
+            let menu = menu.accessibility_label(what.clone());
+            std::iter::once(usual).chain(voice::devices(key)).fold(menu, |menu, DeviceInfo { id, name }| {
+                let settings = settings.clone();
+                let item = PopupMenuItem::new(name.clone()).checked(id == chosen);
+                menu.item(item.on_click(move |_, window, cx| {
+                    settings.update(cx, |this, cx| this.choose_device(which, &id, name.clone(), window, cx));
+                }))
+            })
+        })
+    }
+
+    fn choose_device(&mut self, which: usize, id: &str, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(|app, window, cx| app.choose_device(DEVICES[which].1, id, window, cx), window, cx);
+        if let Some(voice) = &mut self.voice {
+            voice.names[which] = name.into();
+            voice.gauge.update(cx, |gauge, cx| gauge.follow_choice(window, cx));
         }
-        page.child(note(
-            "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
-             Nothing is recorded.",
-            cx,
-        ))
+    }
+
+    fn noise(&self, cx: &mut Context<Self>) -> Div {
+        let now = voice::noise(&self.app.read(cx).client.node());
+        let choices = [(Noise::Off, "Off"), (Noise::Standard, "Standard"), (Noise::Strong, "Strong")];
+        let choices = choices.map(|(noise, label)| {
+            choice(("noise", noise as usize), label, noise == now, cx)
+                .accessibility_label(format!("Noise cancelling: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.choose_noise(noise, window, cx), window, cx);
+                }))
+        });
+        let meaning = match now {
+            Noise::Off => "The others hear everything around you.",
+            Noise::Standard => "Takes out steady noise, such as a fan. Typing and clicks can still be heard.",
+            Noise::Strong => {
+                "AI on this PC takes out all but voices: typing, clicks, fans, knocking. \
+                 You are heard 0.02 seconds later."
+            }
+        };
+        let meaning = div().id("noise-meaning").aria_label(meaning).test_support().child(note(meaning, cx));
+        part("NOISE CANCELLING", cx).child(div().flex().gap_2().children(choices)).child(meaning)
     }
 
     fn sounds(&self, cx: &mut Context<Self>) -> Div {
@@ -217,6 +327,108 @@ impl Settings {
             .child(note("For someone joining or leaving your voice channel, or going live. Only you hear them.", cx));
         let packs = part("SOUNDS", cx).child(sounds::chooser(&self.app, cx));
         div().flex().flex_col().gap_6().child(volumes).child(packs)
+    }
+
+    fn away(&self, cx: &mut Context<Self>) -> Div {
+        let (messages, words, calls, stays) = {
+            let node = self.app.read(cx).client.node();
+            (notices::messages(&node), notices::words(&node), notices::calls(&node), tray::stays(&node))
+        };
+        let kinds = [
+            (Messages::All, "all", "All"),
+            (Messages::Private, "private", "Private ones and tags"),
+            (Messages::None, "none", "None"),
+        ];
+        let kinds = kinds.map(|(kind, value, label)| {
+            choice(("notices", kind as usize), label, kind == messages, cx)
+                .accessibility_label(format!("Messages: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.choose_notice(notices::MESSAGES, value, window, cx), window, cx);
+                }))
+        });
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, cx: &App| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            (switch, words)
+        };
+        let row = |(switch, words): (Switch, Div)| div().flex().items_center().gap_4().child(words).child(switch);
+        let notice = |id, label, on, about, key: &'static str, cx: &mut Context<Self>| {
+            let (switch, words) = line(id, label, on, about, cx);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let value = if *on { "on" } else { "off" };
+                this.act(|app, window, cx| app.choose_notice(key, value, window, cx), window, cx);
+            }));
+            row((switch, words))
+        };
+        let shown = notice(
+            "notice-words",
+            "Show what was written",
+            words,
+            "Turned off, a notification only says who wrote. Windows keeps notifications for a while.",
+            notices::WORDS,
+            cx,
+        );
+        let called = notice(
+            "notice-calls",
+            "Say when a call starts",
+            calls,
+            "When someone joins an empty voice channel on one of your servers.",
+            notices::CALLS,
+            cx,
+        );
+        let (switch, words) = line(
+            "keep-running",
+            "Keep running when the window is closed",
+            stays,
+            "Earlybird waits by the clock, as a small crow. Right-click it to quit. A call ends when you close the window.",
+            cx,
+        );
+        let switch = switch.on_click(cx.listener(|this, on: &bool, window, cx| {
+            this.act(|app, window, cx| app.choose_stays(*on, window, cx), window, cx);
+        }));
+        let running = part("IN THE BACKGROUND", cx).child(row((switch, words)));
+        let running = match install::installed_here() {
+            Some(places) => {
+                let on = places.starts_with_windows();
+                let about = "It starts out of sight, by the clock.";
+                let (switch, words) = line("start-with-windows", "Start with Windows", on, about, cx);
+                let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                    let done = places.start_with_windows(*on);
+                    this.act(|app, window, cx| app.report(done, window, cx), window, cx);
+                }));
+                running.child(row((switch, words)))
+            }
+            None => running.child(note("Once Earlybird is installed, it can start with Windows too.", cx)),
+        };
+        let held_back = self.held_back.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(palette(cx).danger)
+                        .child("Notifications are turned off in Windows, so none of these show up."),
+                )
+                .child(
+                    Button::new("windows-settings")
+                        .label("Open Windows settings")
+                        .on_click(|_, _, cx| cx.open_url("ms-settings:notifications")),
+                )
+        });
+        let told = part("WINDOWS NOTIFICATIONS FOR MESSAGES", cx)
+            .children(held_back)
+            .child(div().flex().gap_2().children(kinds))
+            .child(note(
+                "Only while you are not in Earlybird. They make no sound. Private messages and tags also pop up in the \
+                 window, while you are in another chat.",
+                cx,
+            ))
+            .child(shown)
+            .child(called);
+        div().flex().flex_col().gap_6().child(running).child(told).child(self.mailbox(cx))
     }
 
     fn identity(&self, cx: &mut Context<Self>) -> Div {
@@ -242,10 +454,7 @@ impl Settings {
             )
             .child(part("BACKUP", cx).child(note(backup, cx)).child(div().flex().child(
                 Button::new("back-up").primary().label("Back up identity").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        window.close_dialog(cx);
-                        this.act(|_, window, cx| dialogs::back_up(window, cx), window, cx);
-                    },
+                    |this, _, window, cx| this.act(|_, window, cx| dialogs::back_up(window, cx), window, cx),
                 )),
             )))
     }
@@ -269,6 +478,49 @@ impl Settings {
             ))
     }
 
+    /// What friends who are away find when they come back, and what we do.
+    fn mailbox(&self, cx: &mut Context<Self>) -> Div {
+        type Change = fn(&mut Earlybird, bool) -> anyhow::Result<()>;
+        let (there, leaves, fetches) = {
+            let client = &self.app.read(cx).client;
+            let node = client.node();
+            (client.has_mailbox(), node.leaves_mail(), node.fetches_files())
+        };
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                let change = |app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>| {
+                    let result = change(app, on);
+                    app.report(result, window, cx);
+                };
+                this.act(change, window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        let leaving = there.then(|| {
+            line(
+                "leave-mail",
+                "Leave things in the mailbox",
+                leaves,
+                "Friends who are away find there what you said, locked so that only they can read it. Whoever runs the \
+                 mailbox sees who leaves something for whom, when and how much.",
+                |app, on| app.client.set_leaves_mail(on),
+            )
+        });
+        let fetching = line(
+            "fetch-files",
+            "Fetch files up to 100 MB by themselves",
+            fetches,
+            "They wait in Earlybird's own folder, 5 GB at most, until you save them. Nothing opens them.",
+            |app, on| app.client.set_fetches_files(on),
+        );
+        let none = "There is no mailbox for you: friends get what you say once you are both online.";
+        let none = (!there).then(|| note(none, cx));
+        part("WHILE A FRIEND IS AWAY", cx).children(none).children(leaving).child(fetching)
+    }
+
     fn network(&self, cx: &mut Context<Self>) -> Div {
         let (reach, folder) = {
             let app = self.app.read(cx);
@@ -285,7 +537,7 @@ impl Settings {
         div().flex().flex_col().gap_6().child(part("NETWORK", cx).child(note(network, cx))).child(
             part("DATA FOLDER", cx)
                 .child(note(folder, cx))
-                .child(note("Messages and pictures in it are not encrypted.", cx)),
+                .child(note("Messages, pictures and files in it are not encrypted.", cx)),
         )
     }
 
@@ -324,12 +576,11 @@ impl Settings {
         });
         let install = install.then(|| {
             part("THIS PC", cx).child(note("Earlybird runs from the file you opened. It is not installed.", cx)).child(
-                div().flex().child(Button::new("install-now").label("Install").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        window.close_dialog(cx);
-                        this.act(install::offer, window, cx);
-                    },
-                ))),
+                div().flex().child(
+                    Button::new("install-now")
+                        .label("Install")
+                        .on_click(cx.listener(|this, _, window, cx| this.act(install::offer, window, cx))),
+                ),
             )
         });
         let version = concat!("EARLYBIRD ", env!("CARGO_PKG_VERSION"));
@@ -356,9 +607,9 @@ impl Settings {
                         .flex_none()
                         .px_2()
                         .py(px(2.))
-                        .rounded(px(4.))
+                        .rounded(corner(4., cx))
                         .bg(p.surface)
-                        .text_size(px(12.))
+                        .text_size(letters(12., cx))
                         .text_color(p.secondary)
                         .child(*keys),
                 )
@@ -369,74 +620,25 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let sections = Section::ALL.map(|(section, icon, name)| {
-            Button::new(name)
-                .ghost()
-                .w_full()
-                .selected(section == self.open)
-                .when(section == self.open, |this| this.bg(p.active))
-                .accessibility_label(name)
-                .cursor_pointer()
-                .child(Icon::new(icon).small().text_color(p.secondary))
-                .child(div().flex_1().child(name))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.show(section);
-                    cx.notify();
-                }))
-        });
-        let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| name);
-        let page = match self.open {
-            Section::Profile => self.profile(cx),
-            Section::Look => self.look(cx),
-            Section::Voice => self.voice(cx),
-            Section::Sounds => self.sounds(cx),
-            Section::Identity => self.identity(cx),
-            Section::Files => self.files(cx),
-            Section::Network => self.network(cx),
-            Section::Updates => self.updates(cx),
-            Section::Keys => Self::keys(cx),
+        let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| *name);
+        let (about, page) = match self.open {
+            // Has a page of its own, in `you.rs`.
+            Section::You => return div(),
+            Section::Look => (
+                "Two looks, one app. Everything works the same in both, and only you see which one you use.",
+                self.look(cx),
+            ),
+            Section::Voice => ("Your microphone, your headphones, and what the others hear of you.", self.voice(cx)),
+            Section::Sounds => ("What you hear when something happens in a call.", self.sounds(cx)),
+            Section::Away => ("What Earlybird does while you do not look at it.", self.away(cx)),
+            Section::Identity => {
+                ("Who you are is a key on this PC. A backup is the only other one.", self.identity(cx))
+            }
+            Section::Files => ("They go straight from one PC to the other.", self.files(cx)),
+            Section::Network => ("How your PC finds those of your friends, and what it keeps.", self.network(cx)),
+            Section::Updates => ("New versions of Earlybird.", self.updates(cx)),
+            Section::Keys => ("What the keyboard does anywhere in Earlybird.", Self::keys(cx)),
         };
-        div()
-            .size_full()
-            .flex()
-            .child(
-                div()
-                    .w(px(220.))
-                    .flex_none()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .rounded_l(px(8.))
-                    .bg(p.sidebar)
-                    .child(div().px_2().pt_1().pb_2().child(small_heading("SETTINGS", cx)))
-                    .children(sections)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .px_2()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(concat!("Earlybird ", env!("CARGO_PKG_VERSION"))),
-                    ),
-            )
-            .child(
-                div()
-                    // Each part starts at its own top.
-                    .id(("section", self.open as usize))
-                    .aria_label(format!("Settings: {title}"))
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(p.bright).child(title))
-                    .child(page),
-            )
+        div().max_w(px(WIDEST)).child(head(title, about, None, cx)).child(page)
     }
 }

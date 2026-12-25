@@ -13,8 +13,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tempfile::TempDir;
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, ReleaseDC, SelectObject,
+};
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CHAR,
+};
 use windows::core::BOOL;
 
 /// Waits until something has happened.
@@ -37,6 +44,10 @@ pub struct Found {
     pub label: String,
     /// What is written in it, if that is what it is for.
     pub value: String,
+    /// Whether it is on screen, and not scrolled away.
+    pub visible: bool,
+    /// Whether it is the one chosen, or switched on.
+    pub checked: bool,
     pub left: f64,
     pub top: f64,
     pub width: f64,
@@ -86,8 +97,30 @@ impl Desk {
         Self::start(program, Rc::new(TempDir::new().unwrap()), test, name, size, settings)
     }
 
+    /// The same as `open_with`, but as Windows starts it when someone signs in.
+    pub fn open_hidden(data: Rc<TempDir>, test: &str, name: &str, size: (u32, u32)) -> Self {
+        Self::start_with(Path::new(env!("CARGO_BIN_EXE_earlybird")), &["--hidden"], data, test, name, size, &[])
+    }
+
+    /// Where it keeps its things.
+    pub fn data(&self) -> &Path {
+        self.data.path()
+    }
+
     fn start(
         program: &Path,
+        data: Rc<TempDir>,
+        test: &str,
+        name: &str,
+        size: (u32, u32),
+        settings: &[(&str, String)],
+    ) -> Self {
+        Self::start_with(program, &[], data, test, name, size, settings)
+    }
+
+    fn start_with(
+        program: &Path,
+        words: &[&str],
         data: Rc<TempDir>,
         test: &str,
         name: &str,
@@ -100,6 +133,7 @@ impl Desk {
         let pipe = format!("earlybird-{test}-{name}-{}", std::process::id());
         let fixed = (size != (0, 0)).then(|| ("GPUI_KIT_DRIVER_SIZE", format!("{}x{}", size.0, size.1)));
         let process = Command::new(program)
+            .args(words)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
@@ -162,6 +196,8 @@ impl Desk {
             Found {
                 label: element["label"].as_str().unwrap_or_default().to_owned(),
                 value: element["value"].as_str().unwrap_or_default().to_owned(),
+                visible: element["visible"] == true,
+                checked: element["checked"] == true,
                 left: side("x"),
                 top: side("y"),
                 width: side("width"),
@@ -176,15 +212,40 @@ impl Desk {
         self.select(&format!("id:{id}")).pop()
     }
 
+    /// What is called exactly this.
+    pub fn called(&self, label: &str) -> Option<Found> {
+        self.select(&format!("label:{}", Value::from(label))).pop()
+    }
+
     /// Whether something is called exactly this.
     pub fn shows(&self, label: &str) -> bool {
         !self.select(&format!("label:{}", Value::from(label))).is_empty()
     }
 
+    /// Whether someone is listed below the others, with those who are away.
+    pub fn sees_away(&self, name: &str, others: &str) -> bool {
+        let top =
+            |name| self.select(&format!("label:{}", Value::from(format!("Member {name}")))).pop().map(|it| it.top);
+        top(name).zip(top(others)).is_some_and(|(name, others)| name > others)
+    }
+
     /// Whether the copy has written this to its log.
     pub fn said(&self, text: &str) -> bool {
-        let log = std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name)));
-        log.is_ok_and(|log| log.contains(text))
+        self.log().contains(text)
+    }
+
+    /// How many times it has.
+    pub fn said_times(&self, text: &str) -> usize {
+        self.log().matches(text).count()
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.pictures.join(format!("{}.log", self.name))).unwrap_or_default()
+    }
+
+    /// The columns and views it has drawn so far, one after another.
+    pub fn drawn(&self) -> Vec<String> {
+        self.log().lines().filter_map(|line| line.strip_prefix("drew: ")).map(str::to_owned).collect()
     }
 
     pub fn click(&self, label: &str) {
@@ -193,14 +254,18 @@ impl Desk {
 
     /// Clicks a part of the way across something, from 0 to 1.
     pub fn click_across(&self, label: &str, across: f64) {
-        let found = self.select(&format!("label:{}", Value::from(label))).pop();
-        let found = found.unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        let found = self.called(label).unwrap_or_else(|| panic!("{} does not show {label}", self.name));
         self.tell(&format!("click {} {}", found.left + found.width * across, found.top + found.height / 2.));
     }
 
-    /// Clicks it if it is still there.
+    /// Turns the wheel over something, by so many pixels.
+    pub fn scroll(&self, label: &str, down: i32) {
+        self.tell(&format!("scroll label:{} 0 {}", Value::from(label), -down));
+    }
+
+    /// Clicks it if it is still there, or the first of them if there are several.
     pub fn try_click(&self, label: &str) {
-        let _ = self.ask(&format!("click label:{}", Value::from(label)));
+        let _ = self.ask(&format!("click label:{} nth=0", Value::from(label)));
     }
 
     /// What is in the message box.
@@ -213,8 +278,23 @@ impl Desk {
         self.tell(&format!("click id:{id}"));
     }
 
+    /// The same, for what closes the copy.
+    pub fn try_press(&self, id: &str) {
+        let _ = self.ask(&format!("click id:{id}"));
+    }
+
     pub fn write(&self, text: &str) {
         self.tell(&format!("type {text}"));
+    }
+
+    /// Writes as somebody at the keyboard does: letters come from Windows, one after another. `write` has the whole
+    /// window drawn again for each of them.
+    pub fn write_by_hand(&self, text: &str) {
+        let window = self.window("Earlybird");
+        for letter in text.encode_utf16() {
+            unsafe { PostMessageW(Some(window), WM_CHAR, WPARAM(letter.into()), LPARAM(0)) }.unwrap();
+            pause(40);
+        }
     }
 
     pub fn key(&self, keys: &str) {
@@ -232,6 +312,43 @@ impl Desk {
         let path = self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()));
         self.tell(&format!("screenshot {}", path.display()));
         let picture = image::open(&path).unwrap().to_rgb8();
+        Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
+    }
+
+    /// The same, but of any window of this copy and as Windows shows it, with what the graphics card draws into it by
+    /// itself. There is nothing but that window in it, whatever covers it.
+    pub fn photo(&self, window: HWND, name: &str) -> Shot {
+        let (mut area, mut pixels) = (RECT::default(), Vec::new());
+        // SAFETY: plain calls, with a buffer as large as they are told. All that is made is let go of.
+        unsafe {
+            GetClientRect(window, &mut area).unwrap();
+            let screen = GetDC(None);
+            let context = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, area.right, area.bottom);
+            let before = SelectObject(context, bitmap.into());
+            // Only what is inside its frame (1), with what the graphics card draws (2).
+            assert!(PrintWindow(window, context, PRINT_WINDOW_FLAGS(3)).as_bool());
+            SelectObject(context, before);
+            let header = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: area.right,
+                biHeight: -area.bottom,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            };
+            let mut about = BITMAPINFO { bmiHeader: header, ..Default::default() };
+            pixels.resize((area.right * area.bottom * 4) as usize, 0u8);
+            let to = Some(pixels.as_mut_ptr().cast());
+            GetDIBits(context, bitmap, 0, area.bottom as u32, to, &mut about, DIB_RGB_COLORS);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(context);
+            ReleaseDC(None, screen);
+        }
+        let colours = pixels.as_chunks::<4>().0.iter().flat_map(|[blue, green, red, _]| [*red, *green, *blue]);
+        let picture = image::RgbImage::from_raw(area.right as u32, area.bottom as u32, colours.collect()).unwrap();
+        self.taken.set(self.taken.get() + 1);
+        picture.save(self.pictures.join(format!("{}-{:02}-{name}.png", self.name, self.taken.get()))).unwrap();
         Shot { scale: f64::from(picture.width()) / self.shape().0, picture }
     }
 
@@ -259,8 +376,21 @@ impl Desk {
         self.process.borrow().id()
     }
 
-    /// The window that Windows knows by this title.
+    /// The window that Windows knows by this title. A copy can be talked to a moment before its window is shown.
     pub fn window(&self, title: &str) -> HWND {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let windows = self.windows_called(|called| called == title);
+            if let [window] = windows[..] {
+                return window;
+            }
+            assert!(Instant::now() < deadline, "{} windows are called {title}", windows.len());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The windows on the desktop with such a title.
+    pub fn windows_called(&self, wanted: impl Fn(&str) -> bool) -> Vec<HWND> {
         unsafe extern "system" fn note(window: HWND, windows: LPARAM) -> BOOL {
             // SAFETY: `windows` is the list below, which outlives the enumeration.
             unsafe { (*(windows.0 as *mut Vec<HWND>)).push(window) };
@@ -276,10 +406,10 @@ impl Desk {
                 GetWindowThreadProcessId(*window, Some(&mut owner));
                 GetWindowTextW(*window, &mut text)
             };
-            owner == self.process_id() && String::from_utf16_lossy(&text[..length as usize]) == title
+            let shown = unsafe { IsWindowVisible(*window) }.as_bool();
+            owner == self.process_id() && shown && wanted(&String::from_utf16_lossy(&text[..length as usize]))
         });
-        assert_eq!(windows.len(), 1, "one window is called {title}");
-        windows[0]
+        windows
     }
 
     /// Whether the copy has closed.
@@ -296,24 +426,65 @@ impl Desk {
         until(&format!("{name} is home"), || self.shows("Create a server"));
     }
 
-    /// Makes a server and brings `other` to it.
-    pub fn meet(&self, other: &Desk) {
-        self.click("Create or join");
-        until("they can choose", || self.part("add-create").is_some());
-        self.press("add-create");
+    /// Whether it is the design with the skies that is on, and not the plain one. It shows once they have a name.
+    pub fn in_skies(&self) -> bool {
+        self.shows("Find anything")
+    }
+
+    /// Starts a server (`add-create`), joins one (`add-join`) or brings one back (`add-saved`). In the plain design
+    /// that is behind a button beside the servers, and in Skies it is at home.
+    pub fn add(&self, way: &str) {
+        if self.shows("Create or join") {
+            self.click("Create or join");
+        } else {
+            if self.part("add-create").is_none() {
+                self.click("Home");
+            }
+            // One that was saved is opened from where a server is started.
+            if way == "add-saved" {
+                until("a server can be started", || self.part("add-create").is_some());
+                self.press("add-create");
+            }
+        }
+        until("they can choose", || self.part(way).is_some());
+        self.press(way);
         pause(300);
-        self.write("Friends");
-        self.key("enter");
-        until("there is a server", || self.shows("Voice channel Lounge"));
-        pause(500);
+    }
+
+    /// Goes to a server, from wherever they are.
+    pub fn go_to(&self, server: &str) {
+        let server = format!("Server {server}");
+        if !self.shows(&server) {
+            self.click("Home");
+            until("it is there to go to", || self.shows(&server));
+        }
+        // At its top, clear of whoever is in the middle of it.
+        let there = self.select(&format!("label:{}", Value::from(server))).pop().unwrap();
+        self.tell(&format!("click {} {}", there.left + there.width / 2., there.top + (there.height / 2.).min(24.)));
+    }
+
+    /// Makes an invite to the server that is open, and gives its code.
+    pub fn invite(&self) -> String {
+        if !self.shows("Invite people") {
+            self.click("Server menu");
+            until("there is a menu", || self.shows("Invite people"));
+        }
         self.click("Invite people");
         until("there is an invite", || self.part("invite-code").is_some());
         let code = self.part("invite-code").unwrap().label;
         self.key("escape");
-        other.click("Create or join");
-        until("the other can choose", || other.part("add-join").is_some());
-        other.press("add-join");
-        pause(300);
+        code
+    }
+
+    /// Makes a server and brings `other` to it.
+    pub fn meet(&self, other: &Desk) {
+        self.add("add-create");
+        self.write("Friends");
+        self.key("enter");
+        until("there is a server", || self.shows("Voice channel Lounge"));
+        pause(500);
+        let code = self.invite();
+        other.add("add-join");
         other.write(&code);
         other.key("enter");
         until("the other has joined", || other.shows("Voice channel Lounge"));
@@ -323,6 +494,11 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
+        // What it looked like when a test went wrong.
+        if std::thread::panicking() {
+            let _ =
+                self.ask(&format!("screenshot {}", self.pictures.join(format!("{}-failed.png", self.name)).display()));
+        }
         let _ = self.ask("quit");
         let mut process = self.process.borrow_mut();
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -345,6 +521,12 @@ pub struct Shot {
 }
 
 impl Shot {
+    /// All of it.
+    pub fn whole(&self) -> Found {
+        let (width, height) = self.picture.dimensions();
+        Found { width: f64::from(width) / self.scale, height: f64::from(height) / self.scale, ..Default::default() }
+    }
+
     /// The colour at a part of the way across and down something, both from 0 to 1.
     pub fn at(&self, found: &Found, across: f64, down: f64) -> [u8; 3] {
         let x = (found.left + found.width * across) * self.scale;

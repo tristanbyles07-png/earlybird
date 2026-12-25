@@ -175,6 +175,13 @@ fn to_png(picture: RgbaImage) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// A picture made for the screen, which has blue first, as a file.
+pub fn from_screen(pixels: &[u8], (width, height): (u32, u32)) -> Result<Vec<u8>> {
+    let mut picture = RgbaImage::from_raw(width, height, pixels.to_vec()).context("the picture has another size")?;
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    to_png(picture)
+}
+
 /// Makes a file someone picked into what is sent to friends: cut to shape, no larger than it is shown, and without
 /// anything else the file held, such as where a photo was taken. Takes a while for a long GIF.
 pub fn prepare(path: &Path, kind: Kind) -> Result<Vec<u8>> {

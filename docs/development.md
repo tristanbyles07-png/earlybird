@@ -30,7 +30,7 @@ microphone, which is thrown away:
 cargo test -p earlybird-voice -- --ignored --nocapture
 ```
 
-Three screen tests also only run when asked for: they open test windows and play
+Some screen tests also only run when asked for: they open test windows and play
 a quiet tone on a virtual speaker, if there is one. Nothing else on the screen is
 captured:
 
@@ -54,6 +54,9 @@ reach each other.
 ```powershell
 cargo test -p earlybird-net --test internet -- --ignored --nocapture
 ```
+
+Two tests check the mailbox as it runs at Cloudflare, on this computer:
+[The mailbox](mailbox.md#trying-it-on-your-computer) says how.
 
 To try two copies on one computer, without contacting anything outside it, start
 each in its own PowerShell window:
@@ -80,8 +83,19 @@ would. Leave the mouse and keyboard alone until they are done:
 cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
 
-To run one group, add `--test` and its name: `calls`, `files`, `friends`, `golive`,
-`looks`, `memory`, `popouts`, `servers` or `updates`.
+To run one group, add `--test` and its name: `background`, `calls`, `files`, `friends`, `golive`,
+`looks`, `memory`, `popouts`, `servers`, `skies`, `tags`, `updates` or `watching`.
+
+They run in Skies, the usual look. Run them once more in the other one, as all of them have
+to pass in both:
+
+```powershell
+$env:EARLYBIRD_DESIGN = "simple"; cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
+```
+
+The `skies` group leaves a picture of every screen, in the look that is set, in `target/tmp/skies` and
+`target/tmp/skies-settings`: light and dark, in a small and a large window. Look through them
+after changing how something is drawn.
 
 ## Home connections
 
@@ -111,7 +125,7 @@ cargo test --release -p earlybird-core long_history -- --ignored --nocapture
 
 ## Pictures for the README
 
-These take new ones from test copies of the app, then crop them into `docs/images`.
+These take new ones from test copies of the app, then copy them into `docs/images`.
 Look at them before committing:
 
 ```powershell
@@ -151,11 +165,12 @@ the slow line got about 15 pictures a second, more than a second late.
 
 1. Raise `version` in the main `Cargo.toml`, and where the crates name each other's version.
 2. In `CHANGELOG.md`, give the top section the version number and the date.
-3. Run `python scripts/third_party_licenses.py` if a library changed.
+3. Run `python scripts/third_party_licenses.py` if a library changed. It writes `third-party/THIRD_PARTY_LICENSES.txt`.
 4. Leave samples of what this version stores and sends, and commit them:
    `cargo test -p earlybird-core leave_a_sample -- --ignored` and
    `cargo test -p earlybird-net leave_the_messages -- --ignored`.
-5. Merge into `main` once CI passes, then push a tag such as `v0.2.0`.
+5. Take new pictures if the look changed, and say what is new in `README.md`.
+6. Merge into `main` once CI passes, then push a tag such as `v0.2.0`.
 
 GitHub then builds `earlybird.exe` and leaves a **draft** release with that
 changelog section. Try the file, then press **Publish release**. Nobody sees it

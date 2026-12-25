@@ -130,9 +130,9 @@ impl Earlybird {
             }
             None => chime.samples(loudness),
         };
-        match &self.call {
-            // Through the call, so that its echo canceller knows about it.
-            Some(call) => call.session.chime(sound),
+        match self.sessions().next() {
+            // Along with what is heard anyway, so that it is not taken for something said into the microphone.
+            Some(session) => session.chime(sound),
             None if cfg!(feature = "driver") => {}
             None => earlybird_voice::play_alone(sound, output),
         }
