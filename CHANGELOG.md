@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.1 - 2026-12-25
+
+Works together with 0.2.0 and 0.1.1.
+
+### Fixed
+
+- Where the chat is narrow, as beside a stream, a file's name was cut to a few letters. The buttons are below it there now
+
 ## 0.2.0 - 2026-12-24
 
 Works together with 0.1.1. Friends who still have that one send the noise around them, and calls along with a stream, until

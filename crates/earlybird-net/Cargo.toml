@@ -9,8 +9,8 @@ anyhow = "1.0.105"
 async-channel = "2.5.0"
 bytes = "1"
 data-encoding = "2.11.1"
-earlybird-core = { version = "0.2.0", path = "../earlybird-core" }
-earlybird-mailbox = { version = "0.2.0", path = "../earlybird-mailbox" }
+earlybird-core = { version = "0.2.1", path = "../earlybird-core" }
+earlybird-mailbox = { version = "0.2.1", path = "../earlybird-mailbox" }
 getrandom = "0.4.4"
 # What a request is sent from, so that it can go slowly. reqwest already uses it.
 http-body = "1.1.0"

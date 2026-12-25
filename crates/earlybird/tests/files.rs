@@ -48,6 +48,22 @@ fn a_file_is_dragged_into_the_chat() {
     ada.key("enter");
     until("Ada shares it", || card(&ada, "film.bin").is_some_and(|about| about.ends_with("shared from this PC")));
     until("Bo can have it", || card(&bo, "film.bin").is_some_and(|about| about == "286 MB"));
+    let beside = || {
+        let [name, button] = ["file-name", "download"].map(|id| bo.part(id).unwrap());
+        (name.width, button.top < name.top + name.height)
+    };
+    assert!(beside().1, "there is room for the button beside the name");
+    // As narrow as a chat gets, which is about as narrow as beside a stream.
+    bo.key("ctrl-shift-o");
+    until("the chat has a window of its own", || bo.windows() == 2);
+    bo.turn_to(1);
+    bo.tell("resize 380 500");
+    until("it is there as well", || bo.part("file-name").is_some());
+    pause(400);
+    bo.picture("narrow");
+    let (room, is_beside) = beside();
+    assert!(room >= 150. && !is_beside, "only {room} is left for the name");
+    bo.turn_to(0);
     bo.press("download");
     until("it has arrived", || card(&bo, "film.bin").is_some_and(|about| about.ends_with("saved in Downloads")));
     bo.picture("arrived");

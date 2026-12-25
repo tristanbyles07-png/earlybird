@@ -1838,7 +1838,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "earlybird"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "earlybird-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "earlybird-mailbox"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -1894,7 +1894,7 @@ dependencies = [
 
 [[package]]
 name = "earlybird-net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "earlybird-screen"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "earlybird-voice"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-channel",
