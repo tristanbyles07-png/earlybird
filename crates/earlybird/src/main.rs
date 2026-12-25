@@ -20,6 +20,7 @@ mod format;
 mod friends;
 mod gallery;
 mod golive;
+mod guard;
 mod home;
 mod install;
 #[cfg(feature = "driver")]
@@ -125,6 +126,7 @@ impl Render for StartError {
 }
 
 fn main() {
+    guard::start();
     let dir = data_dir();
     let asked = |what: &str| std::env::args().nth(1).is_some_and(|word| word == what);
     if asked(install::REMOVE) {
