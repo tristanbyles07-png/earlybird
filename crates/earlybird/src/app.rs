@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use earlybird_core::{
@@ -37,10 +38,10 @@ use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
-    ToggleMembers, ToggleMute, ToggleShare,
+    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, SearchMessages,
+    ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, dialogs, emoji, friends, looks, mirror, simple, skies, sounds, tags, talks, theme};
+use crate::{channels, dialogs, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -61,6 +62,9 @@ pub struct Earlybird {
     pub rows: Vec<Row>,
     pub list: ListState,
     limit: usize,
+    /// The message that was looked for, which stands out for a moment.
+    pub sought: Option<EventId>,
+    seeking: Task<()>,
     pub composer: Entity<TextareaState>,
     pub name_input: Entity<InputState>,
     pub editing: Option<EventId>,
@@ -146,7 +150,6 @@ pub const BACKED_UP: &str = "backed-up";
 /// The setting for GIFs that always play.
 const ALWAYS_MOVE: &str = "photos/always-move";
 
-/// When we last saw a channel, so later messages count as unread.
 fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
     let note = if full {
         let text =
@@ -158,6 +161,7 @@ fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
     window.push_notification(note, cx);
 }
 
+/// When we last saw a channel, so later messages count as unread.
 fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
     let stored = |key: String| node.setting(&key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     stored(format!("read/{}", hex(channel))).max(stored(format!("joined/{}", hex(server))))
@@ -295,6 +299,8 @@ impl Earlybird {
             rows: Vec::new(),
             list,
             limit: PAGE,
+            sought: None,
+            seeking: Task::ready(()),
             composer,
             name_input,
             editing: None,
@@ -880,6 +886,51 @@ impl Earlybird {
         self.refresh(window, cx);
     }
 
+    /// Goes to a message, wherever it is, and makes it stand out for a moment.
+    pub fn show_message(
+        &mut self,
+        (server, channel): (ServerId, EventId),
+        id: EventId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        /// Messages before it that are shown too.
+        const BEFORE: usize = 30;
+        const STANDS_OUT: Duration = Duration::from_secs(3);
+        if (self.server, self.channel) != (Some(server), Some(channel)) || self.pages.is_some() {
+            if self.in_main(cx, move |app, window, cx| app.show_message((server, channel), id, window, cx)) {
+                return;
+            }
+            self.open_channel(server, channel, window, cx);
+        }
+        let later = {
+            let node = self.client.node();
+            node.server(&server).and_then(|s| s.messages(&channel).iter().rev().position(|m| m.id == id))
+        };
+        let Some(later) = later else { return };
+        self.limit = self.limit.max(later + BEFORE);
+        self.refresh(window, cx);
+        let is_it = |row: &Row| matches!(row, Row::Message(message) if message.id == id);
+        let Some(at) = self.rows.iter().position(is_it) else { return };
+        // With what was said just before it.
+        self.list.scroll_to(ListOffset { item_ix: at.saturating_sub(2), offset_in_item: px(0.) });
+        self.sought = Some(id);
+        self.seeking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STANDS_OUT).await;
+            let _ = this.update(cx, |app, cx| {
+                app.sought = None;
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn pin(&mut self, id: EventId, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.server else { return };
+        let result = self.client.act(server, |node| node.pin(server, id, on));
+        self.report(result, window, cx);
+    }
+
     pub fn save_first_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name_input.read(cx).value().to_string();
         let result = self.client.set_display_name(&name);
@@ -1057,6 +1108,7 @@ impl Render for Earlybird {
             // A click on nothing in particular leaves the keyboard where it is: mostly in the message box.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| dialogs::quick_switch(this, window, cx)))
+            .on_action(cx.listener(|_, _: &SearchMessages, window, cx| search::open(window, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_page(Place::App(Section::You), window, cx)),
             )

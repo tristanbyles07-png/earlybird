@@ -6,7 +6,9 @@
 
 - While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
   window. It pauses while another window is in front, and you can minimize it to save the work
-
+- Search what was said, on every server and in every conversation, with Ctrl+F. A click takes you to the message
+- Pin messages, so that everyone in a channel finds them again behind the pin at its top. On a server, whoever looks after
+  messages can do that. Friends on older versions do not see what is pinned
 - On your profile page in Settings, you choose whether closing the window closes Earlybird or keeps it running in the
   background
 

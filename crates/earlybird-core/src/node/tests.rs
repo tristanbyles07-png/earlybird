@@ -537,6 +537,54 @@ fn a_restored_identity_gets_its_pictures_back() {
     assert_eq!(fresh.missing_pictures(), [(photo, vec![ada.me()])], "the picture itself comes from a friend");
 }
 
+#[test]
+fn messages_are_pinned_by_those_who_look_after_them() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let channel = general(&ada, server);
+    let pinned = |node: &Node| -> Vec<String> {
+        node.server(&server).unwrap().pinned(&channel).map(|message| message.text.clone()).collect()
+    };
+    let first = ada.post(server, channel, "the address", None).unwrap().id();
+    let second = ada.post(server, channel, "the time", None).unwrap().id();
+    both(&mut ada, &mut bo, server);
+    assert!(bo.pin(server, first, true).is_err(), "Bo is only a member");
+    for id in [first, second, first] {
+        ada.pin(server, id, true).unwrap();
+    }
+    both(&mut ada, &mut bo, server);
+    assert_eq!(pinned(&bo), ["the address", "the time"], "each once, the last one first");
+    ada.edit(server, second, "another time").unwrap();
+    ada.pin(server, first, false).unwrap();
+    both(&mut ada, &mut bo, server);
+    assert_eq!(pinned(&bo), ["another time"]);
+    ada.delete(server, second).unwrap();
+    both(&mut ada, &mut bo, server);
+    assert!(pinned(&bo).is_empty() && !bo.server(&server).unwrap().is_pinned(&second));
+    assert!(ada.pin(server, second, true).is_err(), "it is gone");
+
+    // So many, and no more. What takes the place of another needs no room.
+    let ids: Vec<_> = (0..51).map(|n| ada.post(server, channel, &format!("{n}"), None).unwrap().id()).collect();
+    ids[..50].iter().for_each(|id| drop(ada.pin(server, *id, true).unwrap()));
+    assert!(ada.pin(server, ids[50], true).is_err());
+    ada.pin(server, ids[3], true).unwrap();
+    ada.delete(server, ids[7]).unwrap();
+    ada.pin(server, ids[50], true).unwrap();
+}
+
+#[test]
+fn anyone_in_a_private_conversation_may_pin() {
+    let (_a, mut ada, _b, mut bo, _) = two_members();
+    let talk = ada.open_talk(bo.me()).unwrap();
+    ada.post(talk, talk, "the key is under the mat", None).unwrap();
+    let b = bo.me();
+    hand_over(&mut ada, &mut bo, &[b]);
+    let id = bo.server(&talk).unwrap().messages(&talk)[0].id;
+    bo.pin(talk, id, true).unwrap();
+    let a = ada.me();
+    hand_over(&mut bo, &mut ada, &[a]);
+    assert!(ada.server(&talk).unwrap().is_pinned(&id));
+}
+
 /// Whatever is quicker than starting over must come to the same. Events of every kind arrive one by one, shuffled a
 /// little or a lot.
 #[test]
@@ -587,6 +635,7 @@ fn late_events_come_to_the_same_as_a_full_replay() {
             (7, _) if chosen == 0 && random(2) == 0 => who.give_role(server, helper, bo_key, None).map(drop),
             (7, _) if chosen == 0 => who.take_role(server, helper, bo_key).map(drop),
             (8, _) if n % 5 == 0 => who.create_channel(server, &format!("Room {n}")).map(|e| places.push(e.id())),
+            (10, Some(id)) => who.pin(server, id, random(3) > 0).map(drop),
             (9, Some(id)) => who.post(server, place, &format!("answer {n}"), Some(id)).map(|e| said.push(e.id())),
             _ => who.post(server, place, &format!("say {n}"), None).map(|e| said.push(e.id())),
         };

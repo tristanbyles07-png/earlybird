@@ -163,6 +163,11 @@ pub enum Action {
     SetView {
         view: u8,
     },
+    /// Keeps a message at hand for everyone in its channel, or no longer.
+    Pin {
+        target: EventId,
+        on: bool,
+    },
 }
 
 /// Someone being put out of a server: see `Action::Remove`.
@@ -178,7 +183,10 @@ impl Action {
     /// The message that this does something to.
     pub(crate) fn target(&self) -> Option<&EventId> {
         match self {
-            Self::Edit { target, .. } | Self::Delete { target } | Self::React { target, .. } => Some(target),
+            Self::Edit { target, .. }
+            | Self::Delete { target }
+            | Self::React { target, .. }
+            | Self::Pin { target, .. } => Some(target),
             Self::OpenThread { message, .. } => Some(message),
             _ => None,
         }
@@ -198,7 +206,7 @@ impl Action {
 }
 
 /// How many kinds of action this version knows.
-const KNOWN_ACTIONS: u32 = 34;
+const KNOWN_ACTIONS: u32 = 35;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
@@ -338,7 +346,7 @@ mod tests {
     fn what_a_newer_version_made_is_kept_unread() {
         let secret = SecretKey::generate();
         let author = *secret.public().as_bytes();
-        let last = Action::SetView { view: 0 };
+        let last = Action::Pin { target: [0; 32], on: true };
         assert_eq!(postcard::to_stdvec(&last).unwrap()[0] as u32, KNOWN_ACTIONS - 1, "count the new kind");
         let mut bytes = postcard::to_stdvec(&(Some([3u8; 32]), author, 5u64, 9u64)).unwrap();
         bytes.extend([KNOWN_ACTIONS as u8, 1, 2, 3]);

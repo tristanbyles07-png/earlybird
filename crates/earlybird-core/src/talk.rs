@@ -484,6 +484,7 @@ fn may_say(action: &Action) -> bool {
             | Action::Edit { .. }
             | Action::Delete { .. }
             | Action::React { .. }
+            | Action::Pin { .. }
     )
 }
 

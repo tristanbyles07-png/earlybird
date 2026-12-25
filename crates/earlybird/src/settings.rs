@@ -51,8 +51,9 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 11] = [
+const SHORTCUTS: [(&str, &str); 12] = [
     ("Ctrl+K", "Find a server, channel, person or setting"),
+    ("Ctrl+F", "Search what was said"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),

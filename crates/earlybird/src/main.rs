@@ -35,6 +35,7 @@ mod popout;
 mod profile;
 mod roles;
 mod screen;
+mod search;
 mod server;
 mod settings;
 mod sidebar;
@@ -76,6 +77,7 @@ actions!(
     earlybird,
     [
         QuickSwitch,
+        SearchMessages,
         NextChannel,
         PreviousChannel,
         ToggleMembers,
@@ -142,6 +144,7 @@ fn main() {
         cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
+            KeyBinding::new("ctrl-f", SearchMessages, None),
             KeyBinding::new("alt-down", NextChannel, None),
             KeyBinding::new("alt-up", PreviousChannel, None),
             KeyBinding::new("ctrl-u", ToggleMembers, None),

@@ -13,8 +13,7 @@ What may come, what is there, and what was left out on purpose. What each versio
 Not promised, and not in order. [Open an issue](https://github.com/tristanbyles07-png/earlybird/issues) to say what you would
 use.
 
-- **In the chat:** pictures and videos shown in the conversation, pasting them from the clipboard, searching messages,
-  pinned messages
+- **In the chat:** pictures and videos shown in the conversation, pasting them from the clipboard
 - **In calls:** cameras, push-to-talk, and viewers who pass a stream on, so that one person's upload no longer sets how many
   can watch
 - **Files:** whoever has a file helps to pass it on. [Why not yet](decisions/0004-files-come-from-the-sharer.md)
@@ -30,6 +29,7 @@ use.
 - [x] End-to-end encrypted private and group messages. For a friend who is offline, mutual friends hold a locked copy
 - [x] Messages and files up to 100 MB reach friends who were away, through a [mailbox](mailbox.md)
 - [x] Threads and a list of all of them, replies to several messages at once, and tags with `@` and `@everyone`
+- [x] Searching everything that was said, and pinned messages
 - [x] Friends with short codes, and short invites such as `Earlybird/KJEvSVbhk`
 - [x] Files and folders of any size, at full speed, that make room for calls and streams
 - [x] Windows notifications, and running by the clock while the window is closed

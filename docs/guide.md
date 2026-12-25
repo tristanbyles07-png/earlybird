@@ -35,6 +35,12 @@ thing on a page of its own. Everybody can read the roles, the people and the rul
 **Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
 page of the settings.
 
+**Ctrl+F** searches what was said, on every server and in every conversation you are in.
+What was said where you are comes first. It only looks on your PC.
+
+To keep a message at hand, point at it and click the **pin**. Everyone in the channel
+finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
+
 While you are in a call, a bar at the bottom has all of it at hand, wherever you go.
 
 Leave a page with changes you have not saved, and they are kept until you are back or
@@ -265,6 +271,7 @@ installed apps: your identity, servers and messages stay on the PC.
 | Keys | Does |
 |---|---|
 | Ctrl+K | Find a server, channel, person or setting |
+| Ctrl+F | Search what was said |
 | Alt+Up, Alt+Down | Previous or next channel |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |

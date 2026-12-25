@@ -74,6 +74,11 @@ impl Node {
         self.append(server, Action::React { target, emoji: emoji.to_owned(), on })
     }
 
+    /// Keeps a message at hand for everyone in its channel, or no longer.
+    pub fn pin(&mut self, server: ServerId, target: EventId, on: bool) -> Result<SignedEvent> {
+        self.append(server, Action::Pin { target, on })
+    }
+
     /// `why` is told to everyone, them included.
     pub fn remove_member(&mut self, server: ServerId, member: Key, ban: bool, why: &str) -> Result<SignedEvent> {
         let after_seq = self.servers.get(&server).map_or(0, |d| d.last_number(&member));

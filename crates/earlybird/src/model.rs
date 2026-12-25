@@ -84,6 +84,8 @@ pub struct MessageRow {
     pub grouped: bool,
     pub mine: bool,
     pub can_delete: bool,
+    pub pinned: bool,
+    pub can_pin: bool,
 }
 
 /// A message in words alone, with the names of the emoji and stickers in it, and of whoever it tags.
@@ -118,6 +120,8 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
         rows.push(Row::Start(c.name.clone().into()));
     }
     let may_delete = roles::may(node, sight, &state.id, Power::Messages);
+    // Everyone may in private.
+    let may_pin = may_delete || *channel == state.id;
     let mut previous: Option<(Key, u64, NaiveDate)> = None;
     for message in &messages[hidden..] {
         let day = local(message.ts).date_naive();
@@ -153,6 +157,8 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
             grouped,
             mine: message.author == *me,
             can_delete: message.author == *me || may_delete,
+            pinned: state.is_pinned(&message.id),
+            can_pin: may_pin,
         })));
     }
     rows
