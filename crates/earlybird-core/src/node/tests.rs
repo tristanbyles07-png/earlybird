@@ -10,6 +10,7 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 mod compat;
 mod limits;
+mod locking;
 mod mail;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -252,6 +253,8 @@ fn how_a_long_history_opens() {
     });
     let mut events = bo.missing_for(&server, &ada.vector(&server));
     events.extend(side_by_side(more.collect(), |body| SignedEvent::sign(&body, &bo.secret).ok()));
+    // Nobody says that much in a day.
+    ada.gate.limits.a_day = u64::MAX / DAY;
     let start = Instant::now();
     ada.ingest(server, Checked::all(events), true).unwrap();
     println!("{MESSAGES} messages taken in: {:.0?}", start.elapsed());

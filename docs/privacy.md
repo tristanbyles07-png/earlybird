@@ -52,10 +52,13 @@ does not.
   backup.
 - **A backup** is you, for anyone who has both it and its passphrase. There is no
   way to cancel a backup or replace a stolen key.
-- **Other things on disk** are not encrypted, including the messages of servers,
-  the pictures you have and the files friends shared. Anyone who copies your data folder can read them. Private
-  messages are stored locked, and need your identity key to open. So is what you
-  have half written, wherever that was.
+- **What is stored** on your disk is locked: messages, pictures, names, settings and
+  what you have half written. The key to it is kept by Windows in the same way as
+  your identity key, with the same limits. Whoever copies your data folder can see
+  how much there is and the ids it is filed under, but not what was said. Two
+  things are not locked: files friends shared, which are ordinary files in
+  Earlybird's folder, and a server you save as a file yourself.
+  [How it works](decisions/0012-what-is-stored-is-locked.md).
 - **Windows notifications** show what was written, also in private conversations.
   Windows keeps them in a list of its own, on this PC, until you have read the
   message or quit Earlybird. In Settings, under While you are away, you can leave
@@ -67,15 +70,15 @@ does not.
 - **Updates** come from GitHub. When it opens and every four hours, the app asks
   there for the newest version, so GitHub sees your IP address. You can turn that
   off in Settings, under Updates. Nothing is downloaded until you choose to. A
-  download is checked to have arrived whole, but not signed: whoever controls this
-  project's GitHub account decides what everyone is offered.
+  download is checked to have arrived whole, but not signed yet: whoever controls
+  this project's GitHub account decides what everyone is offered.
+  [Signing is ready to be turned on](decisions/0013-releases-can-be-signed.md).
 - **Roles** can open private channels. Someone who may look after roles can let
   people into them, themselves included.
 - **Invites** work for 7 days for anyone who has one. Send them only to people you
   trust. A short code is the key to a locked note in iroh's public address book.
   Whoever runs the book sees that a note was left and from where, not what it says.
-- **Profile photos and banners** are kept, unencrypted, by everyone you share a
-  server with. Each is re-made from your file before it is sent, so notes hidden in
+- **Profile photos and banners** are kept by everyone you share a server with. Each is re-made from your file before it is sent, so notes hidden in
   the file, such as where a photo was taken, stay with you.
 - **Copies stay made:** deleting, kicking or banning stops well-behaved copies
   from showing or sending things. It cannot erase what someone already received.

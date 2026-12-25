@@ -46,11 +46,11 @@ use crate::{
 
 /// Where the identity key is stored. Versions before key locking kept it here in the clear, as 32 bytes. They refuse
 /// to start on the longer, locked form, rather than making a new identity.
-const SECRET_KEY: &str = "secret_key";
+pub(crate) const SECRET_KEY: &str = "secret_key";
 /// The setting for the order of our servers.
 const ORDER: &str = "servers/order";
 /// Set while traces of a key in the clear may be left in the file.
-const TRACES: &str = "secret_key_traces";
+pub(crate) const TRACES: &str = "secret_key_traces";
 
 fn half_key(channel: &EventId) -> String {
     format!("half/{}", HEXLOWER.encode(channel))

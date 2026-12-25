@@ -7,14 +7,14 @@ use std::path::PathBuf;
 
 use super::*;
 
-const FILE: &str = "earlybird.db";
+pub(super) const FILE: &str = "earlybird.db";
 
-fn samples() -> PathBuf {
+pub(super) fn samples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compat")
 }
 
 /// Opens a copy, as opening changes it.
-fn open_copy(of: &Path) -> (TempDir, Node) {
+pub(super) fn open_copy(of: &Path) -> (TempDir, Node) {
     let dir = TempDir::new().unwrap();
     std::fs::copy(of, dir.path().join(FILE)).unwrap();
     let node = Node::open(dir.path()).unwrap();
@@ -87,6 +87,7 @@ fn leave(folder: &Path) {
     meet(&mut ada, &mut bo);
 
     ada.store.set_meta(SECRET_KEY, &ada.secret_key().to_bytes()).unwrap();
+    ada.store.show_key().unwrap();
     drop(ada);
     std::fs::create_dir_all(folder).unwrap();
     std::fs::copy(a.path().join(FILE), folder.join(FILE)).unwrap();

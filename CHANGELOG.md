@@ -14,6 +14,9 @@
 
 - Nobody can fill your disk any more: there is a limit to what one person can make you keep, and nothing is taken in while
   your disk is nearly full. What you miss that way arrives later
+- Your messages, pictures and settings are locked on your disk now, so that a copy of your data folder shows nobody what was
+  said. What you have already is locked the first time you open this version, which may take a moment. **Older versions
+  cannot open the folder after that**
 - Someone with a very slow connection no longer makes Earlybird use more and more memory
 - In Skies, a screen you watch has round corners, like the rest of the app
 
