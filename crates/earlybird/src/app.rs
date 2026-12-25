@@ -28,6 +28,7 @@ use crate::pages::{Inside, Open, Place};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
 use crate::profile::Pointed;
+use crate::replies::Answers;
 use crate::roles::Sight;
 use crate::settings::Section;
 use crate::skies::moves::Moves;
@@ -118,6 +119,8 @@ pub struct Earlybird {
     pub parts: Parts,
     pub moves: Moves,
     pub friends: friends::Page,
+    /// The boxes at home, to answer each server from there.
+    pub answers: Answers,
     /// The picture of our profile, while it is made.
     pub making_card: Option<Task<()>>,
     /// In a window with one conversation: the main window.
@@ -335,6 +338,7 @@ impl Earlybird {
             parts: Parts::new(&cx.entity(), cx),
             moves: Moves::default(),
             friends: friends::Page::new(window, cx),
+            answers: Answers::new(),
             making_card: None,
             main,
             outside: Vec::new(),
@@ -516,6 +520,7 @@ impl Earlybird {
             }
         }
         self.keep_page();
+        self.keep_answers(window, cx);
         self.see_rooms();
         self.turn_page(window, cx);
         self.note_place();
@@ -751,7 +756,7 @@ impl Earlybird {
         }
         // Tags first: a name may have what looks like an emoji in it.
         let text = tags::encode(&text, &tags::people(&self.client.node(), &server));
-        let text = emoji::encode(&text, &self.typed_emoji());
+        let text = emoji::encode(&text, &self.typed_emoji(self.server));
         let (editing, replying) = (self.editing, self.replying.clone());
         let result = self.client.act(server, |node| match editing {
             Some(target) => node.edit(server, target, &text),
@@ -793,7 +798,7 @@ impl Earlybird {
         let text = self.server.and_then(|s| Some(self.client.node().server(&s)?.message(&id)?.text.clone()));
         if let Some(text) = text {
             let people = self.server.map_or_else(Vec::new, |server| tags::people(&self.client.node(), &server));
-            let text = emoji::decode(&text, &self.typed_emoji(), &people);
+            let text = emoji::decode(&text, &self.typed_emoji(self.server), &people);
             self.keep_half_written(cx);
             self.editing = Some(id);
             self.replying.clear();

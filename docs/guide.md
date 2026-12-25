@@ -20,9 +20,11 @@ This is how it goes in Skies, the usual look. In [Simple](#two-looks) your serve
 strip down the left side instead, and the rest is much the same.
 
 **Home** has a panel for each of your servers: who is in voice, what is new, and
-what was said last. The last panel has your private conversations and friends. The
-crow at the top left always brings you back here. Drag a panel to put your servers in
-another order, which is yours alone.
+what was said last, with a box to answer it from there. If something newer is said
+while you write, your answer still goes to what you began to answer. In Simple, this is
+on the page with your friends. The last panel has your private conversations and
+friends. The crow at the top left always brings you back here. Drag a panel to put your
+servers in another order, which is yours alone.
 
 Click a server and it fills the window: voice and chat channels on the left, the
 conversation in the middle, people on the right. Whoever is in a voice channel sits

@@ -22,7 +22,7 @@ use crate::notices::{Notice, Target};
 use crate::profile::{self, Pointed, face, light, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
-use crate::{chat, home, skies};
+use crate::{chat, home, replies, skies};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -631,6 +631,7 @@ pub fn view(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).text_color(p.bright).child("Friends"))
         .child(div().mx_2().w(px(1.)).h(px(22.)).bg(p.border))
         .children([Tab::Online, Tab::All, Tab::Pending, Tab::Add].map(|tab| tab_button(app, tab, waiting, cx)));
+    let said = (app.friends.tab == Tab::Online).then(|| replies::on_servers(app, cx)).flatten();
     let body = match app.friends.tab {
         Tab::Online => list_of_friends(app, false, cx),
         Tab::All => list_of_friends(app, true, cx),
@@ -645,7 +646,17 @@ pub fn view(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .bg(p.bg)
         .child(chat::header(title, None, cx))
         .child(
-            div().id("friends-page").flex_1().min_h_0().overflow_y_scroll().px_4().pb_4().flex().flex_col().child(body),
+            div()
+                .id("friends-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_4()
+                .pb_4()
+                .flex()
+                .flex_col()
+                .children(said)
+                .child(body),
         )
         .into_any_element()
 }

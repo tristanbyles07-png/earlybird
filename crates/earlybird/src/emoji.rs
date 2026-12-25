@@ -437,9 +437,9 @@ impl Earlybird {
         (here, equipped)
     }
 
-    /// Emoji by the names they are typed with. The server's come first, if two share one.
-    pub fn typed_emoji(&self) -> Vec<Custom> {
-        let (mut here, equipped) = self.customs(self.server, AssetKind::Emoji);
+    /// Emoji by the names they are typed with on a server. The server's come first, if two share one.
+    pub fn typed_emoji(&self, server: Option<ServerId>) -> Vec<Custom> {
+        let (mut here, equipped) = self.customs(server, AssetKind::Emoji);
         here.extend(equipped);
         here
     }
