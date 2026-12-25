@@ -3,12 +3,15 @@
 
 mod desk;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use desk::{Desk, pause, until};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_CLOSE, WM_COMMAND,
 };
@@ -83,13 +86,7 @@ fn it_goes_on_without_a_window() {
     ada.meet(&bo);
     keep_running(&ada);
 
-    // The first time, it says what closing does.
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some() && ada.part("quit-instead").is_some());
-    pause(300);
-    ada.picture("explained");
-    assert!(!is_hidden(&ada));
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
     assert!(!ada.ended());
 
@@ -108,6 +105,7 @@ fn it_goes_on_without_a_window() {
     // Bo calls.
     bo.click("Voice channel Lounge");
     until("Ada hears of the call", || ada.said("notice: Bo is in Lounge | There is a call on Friends."));
+    bo.click("Channel general");
 
     // A click on it leads there.
     click_notice(&ada);
@@ -143,6 +141,66 @@ fn it_goes_on_without_a_window() {
     let start = Instant::now();
     until("Bo sees her leave", || bo.sees_away("Ada", "Bo"));
     assert!(start.elapsed() < Duration::from_secs(2), "she left without a word");
+}
+
+/// The files that a program has loaded.
+fn loaded(process: u32) -> Vec<PathBuf> {
+    let mut one = MODULEENTRY32W { dwSize: size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+    let mut all = Vec::new();
+    unsafe {
+        // Refused while it is loading more.
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, process) else { return all };
+        let mut more = Module32FirstW(list, &mut one);
+        while more.is_ok() {
+            let end = one.szExePath.iter().position(|c| *c == 0).unwrap_or(one.szExePath.len());
+            all.push(String::from_utf16_lossy(&one.szExePath[..end]).into());
+            more = Module32NextW(list, &mut one);
+        }
+        CloseHandle(list).unwrap();
+    }
+    all
+}
+
+/// Friends send files, and they end up in the folder that people start the program from. Were one of them called like a
+/// part of Windows, it must not run with us.
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn nothing_beside_it_is_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("earlybird.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_earlybird"), &program).unwrap();
+    // Windows' own, and so harmless, but in the wrong place.
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let mut planted = 0;
+    for name in "winmm dxgi d3d11 mfplat mfreadwrite userenv dwmapi iphlpapi dwrite d2d1 dcomp uxtheme bcrypt mmdevapi \
+                 uiautomationcore icuuc version cryptbase cryptsp profapi propsys wintypes umpdc windowscodecs \
+                 coremessaging textinputframework secur32 sspicli mswsock dnsapi powrprof dbghelp wtsapi32 avrt"
+        .split_whitespace()
+    {
+        planted += u32::from(
+            std::fs::copy(windows.join(format!("{name}.dll")), dir.path().join(format!("{name}.dll"))).is_ok(),
+        );
+    }
+    assert!(planted > 25, "only {planted} files to be fooled by");
+    let mut started = Command::new(&program);
+    started.env("EARLYBIRD_DATA_DIR", dir.path().join("data")).env("EARLYBIRD_LOCAL_ONLY", "1").current_dir(dir.path());
+    let mut started = started.arg("--hidden").spawn().unwrap();
+    let is_up = || behind_the_icon(started.id()).is_some();
+    until("it is up", is_up);
+    pause(2000);
+    let all = loaded(started.id());
+    started.kill().unwrap();
+    started.wait().unwrap();
+    assert!(all.len() > 50, "only {} files seen", all.len());
+    let beside: Vec<_> = all
+        .iter()
+        .filter(|path| path.extension().is_some_and(|end| end.eq_ignore_ascii_case("dll")))
+        .filter(|path| {
+            !path.starts_with(windows.parent().unwrap())
+                && path.parent().is_some_and(|at| at.ends_with(dir.path().file_name().unwrap()))
+        })
+        .collect();
+    assert!(beside.is_empty(), "{beside:?}");
 }
 
 /// What the card of the only file in the chat says about it.
@@ -184,8 +242,6 @@ fn quitting_asks_while_a_file_is_on_its_way() {
     ada.key("enter");
     until("it is on its way", || card(&ada).contains("leaving it for Bo"));
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some());
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
 
     by_the_clock(&ada, WM_COMMAND, QUIT);
@@ -225,8 +281,6 @@ fn a_second_start_brings_the_first_forward() {
     ada.go_by("Cy");
     keep_running(&ada);
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some());
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
 
     // Windows starting it changes nothing.
@@ -265,19 +319,39 @@ fn a_second_start_brings_the_first_forward() {
 
 #[test]
 #[ignore = "opens windows on this desktop"]
-fn it_can_quit_instead() {
-    let ada = Desk::open("background", "di", SIZE, &[("EARLYBIRD_TEST_HELD_BACK", "yes".into())]);
+fn the_cross_closes_it_unless_one_chooses_otherwise() {
+    let ada = Desk::open("background", "di", SIZE, &[]);
     ada.go_by("Di");
-    keep_running(&ada);
+    let choose = |desk: &Desk, way: &str| {
+        desk.key("ctrl-,");
+        until("the profile is open", || desk.shows("Keep it running in the background"));
+        pause(300);
+        desk.picture("profile");
+        desk.click(way);
+        pause(300);
+    };
+    choose(&ada, "Keep it running in the background");
+    until("there is a crow by the clock", || ada.said("tray: Earlybird"));
     close(&ada);
-    until("it explains", || ada.part("quit-instead").is_some());
-    // It is gone before it can say that it was clicked.
-    ada.try_press("quit-instead");
+    until("it is only hidden", || is_hidden(&ada));
+    ada_comes_back(&ada);
+    choose(&ada, "Close Earlybird");
+    close(&ada);
     until("it ends", || ada.ended());
-    // And from now on, closing does that.
-    let ada = Desk::open_with(ada.close(), "background", "di-again", SIZE, &[]);
-    until("Di is still Di", || ada.shows("Create a server"));
-    pause(500);
+
+    // Started by Windows, it still waits out of sight, with a way in.
+    let ada = Desk::open_hidden(ada.close(), "background", "di-hidden", SIZE);
+    until("there is a crow", || ada.said("tray: Earlybird"));
+    pause(1000);
+    assert!(is_hidden(&ada));
+    ada_comes_back(&ada);
+    until("the crow goes, as closing ends it", || ada.said("tray: nothing"));
     close(&ada);
-    until("it ends at once", || ada.ended());
+    until("it ends as well", || ada.ended());
+
+    // Nobody who never chose is left with a program they cannot see.
+    let new = Desk::open("background", "new", SIZE, &[("EARLYBIRD_TEST_HELD_BACK", "yes".into())]);
+    new.go_by("New");
+    close(&new);
+    until("it ends at once", || new.ended());
 }

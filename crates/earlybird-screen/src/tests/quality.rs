@@ -113,13 +113,8 @@ impl World {
 /// The brightness of every point, a row after the other.
 fn brightness(gpu: &Gpu, picture: &ID3D11Texture2D, (width, height): (u32, u32)) -> Vec<u8> {
     let (width, height) = (width as usize, height as usize);
-    let rows = |data: *const u8, pitch: usize| {
-        (0..height)
-            .flat_map(|row| unsafe { std::slice::from_raw_parts(data.add(row * pitch), width) })
-            .copied()
-            .collect()
-    };
-    gpu.read(picture, rows).unwrap()
+    gpu.read(picture, |data, pitch| (0..height).flat_map(|row| &data[row * pitch..][..width]).copied().collect())
+        .unwrap()
 }
 
 /// Peak signal to noise, in decibels: half a point more is about to be seen, 40 looks the same.

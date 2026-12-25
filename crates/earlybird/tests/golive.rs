@@ -7,7 +7,7 @@ mod desk;
 
 use std::thread::JoinHandle;
 
-use desk::{Desk, alike, pause, until};
+use desk::{Desk, Found, alike, pause, until};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, PAINTSTRUCT,
@@ -110,13 +110,81 @@ fn previews(desk: &Desk, name: &str, wanted: [u8; 3]) -> bool {
     alike(desk.picture(name).at(&preview, 0.5, 0.5), wanted)
 }
 
+/// Whether the preview of her own stream shows the test pattern: yellow, green and red of its bars.
+fn mirrors(desk: &Desk, name: &str) -> bool {
+    let Some(preview) = desk.part("own-picture") else { return false };
+    let shot = desk.picture(name);
+    let bars = [(1.5, [255, 255, 0]), (3.5, [0, 255, 0]), (5.5, [255, 0, 0])];
+    bars.into_iter().all(|(bar, colour)| alike(shot.at(&preview, bar / 8., 0.75), colour))
+}
+
+/// Ada is live, and sees so herself.
+fn follows_her_through_the_app(ada: &Desk) {
+    until("she sees her own stream", || mirrors(ada, "own"));
+    let (width, _) = ada.shape();
+    let own = ada.part("own-stream").unwrap();
+    assert!(own.left > width / 2. && own.left + own.width < width, "it is not in the corner");
+    ada.go_home();
+    until("it comes along", || mirrors(ada, "own-home"));
+    ada.key("ctrl-,");
+    pause(500);
+    until("to the settings too", || mirrors(ada, "own-settings"));
+    ada.go_to("Friends");
+    until("and back", || mirrors(ada, "own-back"));
+
+    println!("it can be dragged");
+    let own = || ada.part("own-stream").unwrap();
+    let shape = ada.shape();
+    let inside = |own: &Found| {
+        own.left >= 0. && own.top >= 0. && own.left + own.width <= shape.0 && own.top + own.height <= shape.1
+    };
+    // It is held near its left side, so that most of it would be outside with the pointer at the edge of the window.
+    let drag = |to: (f64, f64)| {
+        let from = own();
+        ada.tell(&format!("drag {} {} {} {} steps=8", from.left + 60., from.top + 90., to.0, to.1));
+        pause(200);
+        (from, own())
+    };
+    let (from, to) = drag((420., 400.));
+    let off = (to.left - 360., to.top - 310.);
+    assert!(off.0.abs() < 2. && off.1.abs() < 2., "it does not follow the pointer: {off:?}");
+    assert!(from.left > to.left);
+    until("it still shows the stream", || mirrors(ada, "own-dragged"));
+    for (to, name) in [((1., 1.), "own-top-left"), ((shape.0 - 1., shape.1 - 1.), "own-bottom-right")] {
+        let (_, to) = drag(to);
+        assert!(inside(&to), "it left the window: {} {}", to.left, to.top);
+        until("it stops at the edge", || mirrors(ada, name));
+    }
+    let last = own();
+    assert!(last.left > shape.0 / 2. && last.top > shape.1 / 2., "it did not go there: {} {}", last.left, last.top);
+    // It is let go of: the pointer moves on alone.
+    ada.tell("move 200 300");
+    ada.go_to("Friends");
+    assert_eq!(own().left, last.left, "it is still being dragged");
+
+    ada.click("Minimize the preview");
+    until("it can be put away", || ada.part("own-stream").is_none());
+    ada.picture("own-away");
+    assert!(ada.shows("Sharing Test pattern, 1 watching"), "that ended the stream");
+    ada.click("Show the preview of your stream");
+    until("and brought back", || mirrors(ada, "own-again"));
+    assert_eq!((own().left, own().top), (last.left, last.top), "it forgot where it was");
+    ada.click("Minimize the preview");
+    until("it is away once more", || ada.part("own-stream").is_none());
+}
+
 #[test]
 #[ignore = "opens two copies of the app and two windows of its own on the desktop"]
 fn going_live_shows_what_will_be_shared() {
     let game = Plain::open("Test game", 40, (640, 360), GREEN);
     let notes = Plain::open("Test notes, with a name that goes on for longer than fits", 700, (300, 420), BLUE);
     let windows = format!("{}:{};{}:{}", game.window, game.title, notes.window, notes.title);
-    let mut ada = Desk::open("golive", "ada", (1200, 780), &[("EARLYBIRD_TEST_WINDOWS", windows)]);
+    let mut ada = Desk::open(
+        "golive",
+        "ada",
+        (1200, 780),
+        &[("EARLYBIRD_TEST_WINDOWS", windows), ("EARLYBIRD_TEST_CAMERA", "Test camera".into())],
+    );
     let bo = Desk::open("golive", "bo", (1200, 780), &[]);
     ada.go_by("Ada");
     bo.go_by("Bo");
@@ -151,6 +219,11 @@ fn going_live_shows_what_will_be_shared() {
     until("a window that closes is no longer shown", || ada.part("preview").is_none());
     ada.picture("closed");
 
+    ada.click("Test camera");
+    until("a camera that does not start says so", || ada.part("preview").is_none());
+    pause(2800);
+    ada.picture("camera");
+
     ada.click("Test pattern");
     ada.click("720p");
     ada.click("30 fps");
@@ -161,8 +234,9 @@ fn going_live_shows_what_will_be_shared() {
     until("Bo watches", || ada.shows("Sharing Test pattern, 1 watching"));
     pause(1500);
     ada.picture("live");
+    follows_her_through_the_app(&ada);
     ada.key("ctrl-shift-s");
-    until("Ada has stopped", || ada.shows("Share screen (Ctrl+Shift+S)"));
+    until("Ada has stopped", || !ada.shows("Stop sharing (Ctrl+Shift+S)"));
 
     // Opened and closed again and again, as someone who cannot choose would.
     for _ in 0..8 {
@@ -178,4 +252,6 @@ fn going_live_shows_what_will_be_shared() {
     ada.picture("remembered");
     ada.key("enter");
     until("Enter goes live too", || ada.shows("Sharing Test pattern, nobody watching"));
+    until("the preview stays away, as she left it", || ada.shows("Show the preview of your stream"));
+    assert!(ada.part("own-stream").is_none());
 }

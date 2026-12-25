@@ -16,16 +16,19 @@ use windows::Win32::Graphics::Gdi::{
     StretchDIBits,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_CLOSE, WM_DESTROY, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassW, SM_CXSCREEN, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_CLOSE, WM_DESTROY,
+    WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 use windows::core::w;
 
 const SIZE: (u32, u32) = (1280, 800);
 
-/// How large the made-up film is.
-const FILM: (i32, i32) = (1280, 720);
+/// How large the made-up film is. Without a monitor that is on, the screen is small, and what lies outside it is black.
+static FILM: LazyLock<(i32, i32)> = LazyLock::new(|| {
+    // SAFETY: a plain call.
+    if unsafe { GetSystemMetrics(SM_CXSCREEN) } < 1400 { (960, 540) } else { (1280, 720) }
+});
 /// How far its waves go to either side.
 const WAVES: i32 = 12;
 
@@ -135,7 +138,7 @@ impl Film {
         let thread = std::thread::spawn(move || unsafe {
             let class = w!("EarlybirdFilmTestWindow");
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(draw_film), lpszClassName: class, ..Default::default() });
-            let (name, (width, height)) = (w!("Film night"), FILM);
+            let (name, (width, height)) = (w!("Film night"), *FILM);
             let window =
                 CreateWindowExW(WS_EX_NOACTIVATE, class, name, WS_POPUP, 40, 40, width, height, None, None, None, None)
                     .unwrap();
@@ -191,6 +194,23 @@ fn settings(desk: &Desk, page: &str) {
     desk.click(page);
     until("the page is open", || desk.shows(&format!("Settings: {page}")));
     pause(600);
+}
+
+/// Makes them another bird.
+fn be(desk: &Desk, kind: &str, hat: &str) {
+    settings(desk, "Your bird");
+    until("there are birds", || desk.shows("Bird: Crow, chosen"));
+    let bird = format!("Bird: {kind}");
+    if kind != "Crow" {
+        desk.click(&bird);
+    }
+    until("it is one", || desk.shows(&format!("{bird}, chosen")));
+    desk.scroll(&format!("{bird}, chosen"), 300);
+    pause(400);
+    desk.click(&format!("Hat: {hat}"));
+    until("it wears it", || desk.shows(&format!("Hat: {hat}, chosen")));
+    desk.press("save-bird");
+    until("it is saved", || desk.part("save-bird").is_some_and(|save| save.label == "Saved"));
 }
 
 #[test]
@@ -274,6 +294,15 @@ fn pictures_for_the_readme() {
         desk.click("Channel general");
     }
     pause(400);
+    be(&bo, "Owl", "Beanie");
+    be(&cleo, "Cardinal", "Top hat");
+    be(&ada, "Crow", "Crown");
+    pause(800);
+    ada.picture("bird");
+    for desk in everyone {
+        desk.key("escape");
+    }
+    pause(400);
     say(&ada, "Ada", "Morning! Who is up for a film on Friday?", &everyone);
     say(&bo, "Bo", "Me. I vote for something with subtitles", &everyone);
     say(&cleo, "Cleo", "In, as long as it is not three hours again", &everyone);
@@ -324,12 +353,17 @@ fn pictures_for_the_readme() {
     ada.picture("menu");
     ada.key("escape");
     pause(300);
-    ada.click("Home");
+    ada.go_home();
     pause(1000);
     ada.picture("home");
     ada.click("Join Lounge");
     until("in the call", || ada.shows(calling));
     ada.go_to("Friends");
+    ada.click("Voice channel Lounge");
+    until("she is on the page of the call", || ada.part("lounge").is_some());
+    ada.tell("move 400 20");
+    pause(1500);
+    ada.picture("lounge");
     ada.press("share");
     until("the film can be chosen", || ada.shows("Film night"));
     ada.click("Film night");
@@ -340,22 +374,25 @@ fn pictures_for_the_readme() {
     bo.click("Watch Ada's screen");
     cleo.click("Watch Ada's screen");
     until("both watch", || ada.shows("Sharing Film night, 2 watching"));
+    // It would cover what the pictures are about.
+    ada.click("Minimize the preview");
+    until("it is away", || ada.part("own-stream").is_none());
     ada.tell("move 400 20");
     pause(2500);
-    ada.picture("call");
+    ada.click("Channel general");
+    ada.tell("move 400 20");
     ada.press("light");
     pause(1500);
     ada.picture("day");
     ada.press("light");
-    // As Windows shows it, because the graphics card draws the stream into the window by itself.
-    let stage = bo.part("stage").unwrap();
-    for part in [0.4, 0.45] {
-        bo.tell(&format!("move {} {}", stage.left + stage.width * part, stage.top + stage.height * part));
-    }
-    until("there are controls", || bo.shows("Full screen (F11)"));
+    // As Windows shows it, because the graphics card draws the stream into the window by itself. The pointer is
+    // elsewhere, so nothing is over the film.
+    bo.tell("move 400 20");
+    pause(4000);
     bo.photo(bo.window("Earlybird"), "watching");
 
     // The other design, with the same server open.
+    ada.click("Stop sharing (Ctrl+Shift+S)");
     ada.key("ctrl-,");
     until("the settings are open", || ada.shows("Look"));
     ada.click("Look");

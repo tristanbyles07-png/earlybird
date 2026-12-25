@@ -15,7 +15,7 @@ use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::model::Who;
-use crate::profile::{face, light, small_heading};
+use crate::profile::{face, face_and_sign, small_heading};
 use crate::roles::Sight;
 use crate::sidebar::{count_badge, tag_badge, tool};
 use crate::theme::palette;
@@ -176,10 +176,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         round.bg(p.accent).child(Icon::new(icon).size(px(18.)).text_color(p.on_accent))
     };
     let picture = match &with {
-        Some(who) => {
-            let online = app.client.is_online(&who.key);
-            face(app, who, 32., false, cx).relative().child(light(online, 32., p.sidebar, cx))
-        }
+        Some(who) => face_and_sign(app, who, 32., false, p.sidebar, cx),
         None if people == 1 => round(IconName::Pencil),
         None => round(IconName::Users),
     };

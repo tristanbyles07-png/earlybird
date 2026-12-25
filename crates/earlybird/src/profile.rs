@@ -15,13 +15,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::birds::{Being, Shown, sign};
 use crate::design::{Design, corner, label, style};
-use crate::format::{colour, initials};
+use crate::format::colour;
 use crate::gallery::{Reel, Spot, draw};
 use crate::model::Who;
+use crate::pages::Place;
 use crate::roles::{self, tinted};
+use crate::settings::Section;
 use crate::theme::palette;
-use crate::{dialogs, friends, volume, you};
+use crate::{birds, dialogs, friends, mood, volume, you};
 
 /// The parts of a profile: how high the banner is, and the gap cut around the photo.
 pub const BANNER: f32 = 120.;
@@ -41,7 +44,7 @@ pub enum Pointed {
 pub fn known(client: &Client, node: &Node, server: Option<ServerId>, key: &Key) -> Option<Who> {
     Who::find(node, server, key).or_else(|| {
         let name = client.guest_name(key)?.into();
-        Some(Who { key: *key, name, pictures: Pictures::default(), tint: None })
+        Some(Who { key: *key, name, pictures: Pictures::default(), bird: None, tint: None })
     })
 }
 
@@ -61,61 +64,34 @@ impl Earlybird {
     }
 }
 
-fn circle(picture: Option<Arc<Reel>>, who: &Who, size: f32, moving: bool, cx: &App) -> Div {
-    let circle = div().flex_none().size(px(size)).rounded_full();
-    match picture {
-        Some(picture) => circle.children(draw(&picture, moving, |image| image.rounded_full(), cx)),
-        None => circle
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(colour(&who.key))
-            .text_color(rgb(0xFFFFFF))
-            .text_size(px(size * 0.4))
-            .line_height(px(size))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(initials(&who.name)),
-    }
-}
-
-/// Someone's photo, or their initials until they have one.
+/// Someone's face: the head of their bird, or their photo for those who went by one before there were birds.
 pub fn face(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Context<Earlybird>) -> Div {
+    let photo = who.pictures.photo.filter(|_| who.bird.is_none());
+    let Some(id) = photo else { return birds::head(app, who, size, moving, cx) };
     let spot = if size > Spot::Row.width() { Spot::Photo } else { Spot::Row };
-    let picture = who.pictures.photo.and_then(|id| app.picture(id, spot, cx));
-    circle(picture, who, size, moving || app.always_move, cx)
+    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
+    app.only_photo(who, app.picture(id, spot, cx), shown, cx)
 }
 
-/// Someone who is away: only the outline of their photo.
-pub fn outline(app: &Earlybird, who: &Who, size: f32, cx: &mut Context<Earlybird>) -> Div {
-    let soft = style(cx).soft;
-    let around = div().flex_none().size(px(size)).rounded_full().border(px(1.5)).border_color(soft.opacity(0.7));
-    let around = around.flex().items_center().justify_center();
-    if who.pictures.photo.is_some() {
-        return around.child(face(app, who, size - 7., false, cx).opacity(0.45));
-    }
-    around
-        .text_size(px(size * 0.36))
-        .line_height(px(size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(soft)
-        .child(initials(&who.name))
+/// A photo, and nothing else.
+pub fn circle(app: &Earlybird, photo: Option<Arc<Reel>>, size: f32, moving: bool, cx: &App) -> Div {
+    let photo = photo.and_then(|picture| draw(&picture, moving || app.always_move, |image| image.rounded_full(), cx));
+    div().flex_none().relative().size(px(size)).rounded_full().children(photo)
 }
 
-/// Whether someone is here, on the edge of their photo. `behind` is the colour around it.
-pub fn light(online: bool, size: f32, behind: Hsla, cx: &App) -> Div {
-    let p = palette(cx);
-    let (dot, ring, inset) = if size > Spot::Row.width() { (16., 6., 4.) } else { (10., 3., 0.) };
-    let hole = div().size(px(dot / 2.)).rounded_full().bg(behind);
-    div().absolute().bottom(px(inset - ring)).right(px(inset - ring)).p(px(ring)).rounded_full().bg(behind).child(
-        div()
-            .size(px(dot))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(if online { p.online } else { p.muted })
-            .when(!online, |this| this.child(hole)),
-    )
+/// The same, with a sign for whether they can be reached. `behind` is the colour around that. Those who are gone are
+/// pale.
+pub fn face_and_sign(
+    app: &Earlybird,
+    who: &Who,
+    size: f32,
+    moving: bool,
+    behind: Hsla,
+    cx: &mut Context<Earlybird>,
+) -> Div {
+    let being = app.being(&who.key);
+    let face = face(app, who, size, moving && being.is_here(), cx);
+    if being == Being::Gone { face.opacity(0.5) } else { face.child(sign(being, size, behind)) }
 }
 
 /// The owner's crown or an admin's shield. Goes inside something with an id of its own.
@@ -141,15 +117,8 @@ pub fn cover(picture: &Reel, cx: &App) -> Option<AnyElement> {
     draw(picture, true, |image| image.rounded_t(corner(8., cx)), cx)
 }
 
-/// The top of a profile: what is behind it, the photo over its edge, and the name.
-pub fn portrait(
-    who: &Who,
-    photo: Option<Arc<Reel>>,
-    behind: Option<AnyElement>,
-    online: bool,
-    rank: Option<Rank>,
-    cx: &App,
-) -> Div {
+/// The top of a profile: what is behind it, the face over its edge as large as a photo, and the name.
+pub fn portrait(who: &Who, face: Div, behind: Option<AnyElement>, rank: Option<Rank>, cx: &App) -> Div {
     let p = palette(cx);
     let size = Spot::Photo.width();
     let cover = div().relative().w_full().h(px(BANNER)).rounded_t(corner(8., cx)).overflow_hidden();
@@ -171,7 +140,7 @@ pub fn portrait(
                 .p(px(RING))
                 .rounded_full()
                 .bg(p.panel)
-                .child(circle(photo, who, size, true, cx).relative().child(light(online, size, p.panel, cx))),
+                .child(face),
         )
         .child(
             div()
@@ -205,8 +174,11 @@ pub fn show(app: &Earlybird, key: Key, server: Option<ServerId>, window: &mut Wi
     let who = known(&app.client, &app.client.node(), server, &key);
     let volumes = who.and_then(|who| volume::panel(app, key, &who.name, cx));
     let app = cx.entity();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let card = app.update(cx, |app, cx| card(app, key, server, volumes.clone(), cx));
+        // It begins a tenth of the way down. A low window may not have room for all of it.
+        let most = window.viewport_size().height * 0.9 - px(12.);
+        let card = div().id("profile-card").max_h(most).overflow_y_scroll().child(card);
         dialog.p_0().w(px(Spot::Banner.width())).border_0().bg(palette(cx).panel).close_button(false).child(card)
     });
 }
@@ -244,12 +216,13 @@ pub fn card(
     let Some(who) = who else {
         return div().p_4().text_color(p.secondary).child("You are no longer in touch.").into_any_element();
     };
-    let online = mine || app.client.is_online(&key);
-    let photo = who.pictures.photo.and_then(|id| app.picture(id, Spot::Photo, cx));
+    let face = face_and_sign(app, &who, Spot::Photo.width(), true, p.panel, cx);
     let banner = who.pictures.banner.and_then(|id| app.picture(id, Spot::Banner, cx));
 
     let status = app.client.status_of(&key);
     let doing = [
+        // Ours is chosen right there.
+        app.being(&key).words().filter(|_| !mine).map(str::to_owned),
         Some(status.words).filter(|words| !words.is_empty()),
         status.playing.map(|game| format!("Playing {game}")),
         status.listening.map(|song| format!("Listening to {song}")),
@@ -265,6 +238,12 @@ pub fn card(
                 }),
             ),
         );
+        actions.push(Button::new("change-bird").icon(Icon::new(IconName::Bird)).label("Your bird").on_click(
+            cx.listener(|app, _, window, cx| {
+                window.close_dialog(cx);
+                app.open_page(Place::App(Section::Bird), window, cx);
+            }),
+        ));
         actions.push(Button::new("set-status").label("Set status").on_click(cx.listener(|app, _, window, cx| {
             window.close_dialog(cx);
             you::open(app, true, window, cx);
@@ -409,7 +388,8 @@ pub fn card(
         .aria_label(format!("Profile of {}", who.name))
         .test_support()
         .w_full()
-        .child(portrait(&who, photo, banner.and_then(|banner| cover(&banner, cx)), online, rank, cx))
+        .child(portrait(&who, face, banner.and_then(|banner| cover(&banner, cx)), rank, cx))
+        .children(mine.then(|| mood::picker(app, cx).px(px(6.)).pt_3()))
         .child(
             details(cx)
                 .children(doing)

@@ -83,8 +83,9 @@ would. Leave the mouse and keyboard alone until they are done:
 cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
 
-To run one group, add `--test` and its name: `background`, `calls`, `files`, `friends`, `golive`,
-`looks`, `memory`, `popouts`, `servers`, `skies`, `tags`, `updates` or `watching`.
+To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `files`, `friends`,
+`golive`, `looks`, `memory`, `popouts`, `replies`, `search`, `servers`, `skies`, `tags`, `updates`
+or `watching`.
 
 They run in Skies, the usual look. Run them once more in the other one, as all of them have
 to pass in both:
@@ -146,7 +147,7 @@ Everything ran on that PC, so this shows what the app can do, not what your inte
 | 1080p at 60 a second, 10 Mbit/s, to five watchers | 60.00 pictures a second for each over 30 seconds, none lost. From encoder to arrival: median 4 ms, 99th percentile 8 ms |
 | A file of 6 GB | 331 MB a second |
 | Sharing a file of 50 GB | 12 ms, as nothing is read or uploaded first |
-| Opening a server with 100,000 messages | 0.16 seconds, 129 MB of memory |
+| Opening a server with 100,000 messages | 0.16 seconds, 129 MB of memory. Since everything is locked on disk: 0.18 seconds, 131 MB |
 
 On made-up home connections, with a call, a screen at 8 Mbit/s and a large file all going to one friend at once:
 
@@ -171,7 +172,32 @@ the slow line got about 15 pictures a second, more than a second late.
    `cargo test -p earlybird-net leave_the_messages -- --ignored`.
 5. Take new pictures if the look changed, and say what is new in `README.md`.
 6. Merge into `main` once CI passes, then push a tag such as `v0.2.0`.
+7. If releases are signed, [sign the draft](#sign-a-release) before publishing it.
 
 GitHub then builds `earlybird.exe` and leaves a **draft** release with that
 changelog section. Try the file, then press **Publish release**. Nobody sees it
 before that. From then on, every copy offers it to whoever uses it, so try it well.
+
+## Sign a release
+
+With a key of its own, a release can only come from whoever has that key, and not from anyone who gets into the GitHub
+account. Copies that know the key take nothing else, so there are two rules: **never lose it, and never put it on GitHub.**
+
+Make it once, on your own PC, in a folder outside this repository. It asks for a passphrase, and prints a line for
+`crates/earlybird-net/src/release.pub`:
+
+```powershell
+cargo run -p earlybird-net --example release_key -- new "$HOME\earlybird-release.key"
+```
+
+Commit that line, and keep a copy of the key file somewhere else, such as on a USB stick. The first version with that line in
+it is still taken by every older copy. From the one after, copies want a signature.
+
+For each release, fetch `earlybird.exe` from the draft, try it, and sign it with its version. This leaves
+`earlybird.exe.sig` beside it:
+
+```powershell
+cargo run -p earlybird-net --example release_key -- sign "$HOME\earlybird-release.key" earlybird.exe 0.3.0
+```
+
+Add that file to the draft, then publish it. Without it, copies say that the new version is not signed yet, and wait.

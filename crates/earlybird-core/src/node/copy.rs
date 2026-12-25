@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::limits::weight;
 use crate::history::{History, Place};
 use crate::state::{either_way, replay};
 use crate::{Action, Body, EventId, Key, ServerId, ServerState, SignedEvent};
@@ -13,6 +14,8 @@ pub(super) struct Numbers {
     pub top: u64,
     /// And these, with others missing before them.
     beyond: BTreeSet<u64>,
+    /// What all of theirs takes, for the limits.
+    pub size: u64,
 }
 
 impl Numbers {
@@ -48,7 +51,9 @@ pub(super) struct ServerData {
 impl ServerData {
     pub fn add(&mut self, id: EventId, body: Body, event: SignedEvent) {
         let place = (body.ts, id);
-        self.numbers.entry(body.author).or_default().add(body.seq);
+        let numbers = self.numbers.entry(body.author).or_default();
+        numbers.add(body.seq);
+        numbers.size += weight(&event);
         if matches!(body.action, Action::Join { .. }) {
             let last = self.joins.entry(body.author).or_insert(place);
             *last = place.max(*last);

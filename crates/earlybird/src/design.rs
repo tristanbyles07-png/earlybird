@@ -2,6 +2,7 @@
 //! heights and letters. Parts take these from here. What a design puts together differently asks `is_skies`.
 
 use earlybird_core::Node;
+use gpui_kit::base::{ScrollbarStyles, ScrollbarThumbStyle, ScrollbarTrackStyle};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Theme, WindowExt};
 use gpui_kit::prelude::*;
@@ -76,13 +77,16 @@ pub struct Style {
     pub code: f32,
     /// The letters of headings.
     pub heading: SharedString,
-    /// Behind messages. In Skies some of the view is seen through it.
+    /// Behind messages. In Skies hardly any of the view is seen through it.
     pub sheet: Hsla,
+    /// Behind a channel in the list, and one pointed at.
+    pub row: Hsla,
+    pub row_pointed: Hsla,
     /// Words right on the sky, quieter ones, and what lies between them and it.
     pub ink: Hsla,
     pub soft: Hsla,
     pub over_sky: Hsla,
-    /// Around whoever is talking.
+    /// The sign of whoever is talking.
     pub talking: Hsla,
     /// Behind a number that says how much is new, and the number itself.
     pub badge: Hsla,
@@ -126,6 +130,8 @@ fn simple(look: &Look) -> Style {
         code: 4.,
         heading: SYSTEM.into(),
         sheet: p.bg,
+        row: p.sidebar,
+        row_pointed: p.hover,
         ink: p.bright,
         soft: p.muted,
         over_sky: p.hover,
@@ -150,7 +156,9 @@ pub fn skies(night: bool) -> Style {
         said: 16.,
         code: 12.,
         heading: HEADINGS.into(),
-        sheet: of(0x0B0B1DD6, 0xFFFFFFE6),
+        sheet: of(0x0B0B1DF7, 0xFFFFFFF7),
+        row: of(0x1C1B38E0, 0xFFFFFFB8),
+        row_pointed: of(0x2A2950E8, 0xFFFFFFDB),
         ink: of(0xFFFFFFFF, 0x1B1C3BFF),
         soft: of(0xE9E6F5FF, 0x3D3F63FF),
         over_sky: of(0x0405184D, 0xFFFFFF80),
@@ -185,6 +193,43 @@ pub fn apply(design: Design, night: bool, look: &Look, cx: &mut App) {
             theme.notification.margins.top = px(skies::frame::TOP + 8.);
         }
     });
+    scroll_bars(design, night, cx);
+}
+
+/// How wide a scroll bar is, and how far from the edge.
+const BAR: f32 = 6.;
+const BAR_EDGE: f32 = 4.;
+
+/// Scroll bars are slim and round, with nothing behind them. In Skies the one that is held is of the same gold as
+/// everything else that is on.
+fn scroll_bars(design: Design, night: bool, cx: &mut App) {
+    let p = palette(cx);
+    let (still, pointed, held) = match (design, night) {
+        (Design::Skies, true) => (rgba(0xFFFFFF57).into(), rgba(0xFFFFFF94).into(), rgb(skies::GOLD).into()),
+        (Design::Skies, false) => (rgba(0x1D18366B).into(), rgba(0x1D1836A8).into(), rgb(0xE08A2C).into()),
+        (Design::Simple, _) => (p.muted.opacity(0.45), p.muted.opacity(0.75), p.accent),
+    };
+    Theme::update(cx, |theme| {
+        theme.colors.scrollbar = transparent_black();
+        theme.colors.scrollbar_thumb = still;
+        theme.colors.scrollbar_thumb_hover = pointed;
+    });
+    // The toolkit has no colour for the one that is held, nor a width. It forgets these with every update of the theme.
+    let thumb = move |colour: Hsla| {
+        move |style: ScrollbarThumbStyle| {
+            style.bg(colour).width(px(BAR)).inset(px(BAR_EDGE)).radius(px(BAR / 2.)).min_length(px(48.))
+        }
+    };
+    let nothing = |style: ScrollbarTrackStyle| style.bg(transparent_black()).border_color(transparent_black());
+    let styles = ScrollbarStyles::default()
+        .track(nothing)
+        .track_hover(nothing)
+        .track_active(nothing)
+        .thumb(thumb(still))
+        .thumb_hover(thumb(pointed))
+        .thumb_active(thumb(held));
+    let theme = cx.global_mut::<gpui_kit::base::Theme>();
+    theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
 }
 
 /// Whether Windows shows its own apps dark.

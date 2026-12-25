@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use earlybird_core::share::gather;
 use earlybird_core::{
-    Archive, AssetKind, Backup, FriendNews, PictureId, Pictures, RoleInfo, ServerId, Shared, Standing, VideoFrame,
-    now_ms,
+    Archive, AssetKind, Backup, Bird, FriendNews, Part, PictureId, Pictures, RoleInfo, ServerId, Shared, Standing,
+    VideoFrame, now_ms,
 };
-use earlybird_net::{Ask, Client, DownloadState, Status, Update};
+use earlybird_net::{Ask, Client, DownloadState, Mood, Status, Update};
 use people::{channel, friends, join, key, lounge, members, open, person, say, texts, wait};
 use tempfile::TempDir;
 
@@ -396,8 +396,13 @@ fn friends_see_what_someone_is_doing_until_they_leave() {
     assert!(seen.words.starts_with("teaee") && seen.words.chars().count() == 100 && seen.playing.is_none());
     ada.set_status(Status { playing: Some("Chess".into()), ..Default::default() });
     wait("Bo to see the game", || bo.status_of(&ada_key).line().as_deref() == Some("Playing Chess"));
+    // Whether they can be reached goes with it.
+    assert_eq!(bo.mood_of(&ada_key), Mood::Here);
+    ada.set_mood(Mood::Busy);
+    assert_eq!(ada.mood_of(&ada_key), Mood::Busy);
+    wait("Bo to see that Ada is busy", || bo.mood_of(&ada_key) == Mood::Busy);
     drop(ada);
-    wait("it to be gone", || bo.status_of(&ada_key) == Status::default());
+    wait("it to be gone", || bo.status_of(&ada_key) == Status::default() && bo.mood_of(&ada_key) == Mood::Here);
 }
 
 #[test]
@@ -496,6 +501,9 @@ fn a_friend_code_is_enough_to_become_friends() {
     wait("the message", || bo.node().server(&talk).is_some_and(|s| s.messages(&talk).len() == 1));
     ada.set_status(Status { words: "baking".into(), ..Status::default() });
     wait("the status", || bo.status_of(&ada_key).words == "baking");
+    let owl = Bird::default().with(Part::Kind, 1);
+    ada.set_my_bird(owl).unwrap();
+    wait("the bird", || bo.node().bird_of_friend(&ada_key) == Some(owl));
     ada.set_display_name("Ada L").unwrap();
     let photo = go_by(&ada, b"a photo of Ada");
     wait("the new name", || bo.node().friend(&ada_key).unwrap().look.name == "Ada L");

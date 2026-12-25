@@ -10,7 +10,7 @@ use crate::automod::{FLOOD_COUNT, FLOOD_MS};
 use crate::event::Removal;
 use crate::role::MAX_ROLES;
 use crate::{
-    Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
+    Action, Asset, AssetKind, AutoMod, Bird, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
     RoleInfo, ServerId, Tag, valid_asset_name,
 };
 
@@ -25,6 +25,8 @@ pub const MAX_WHY_CHARS: usize = 200;
 pub const MAX_RULES_CHARS: usize = 4000;
 /// Most messages one can answer at once.
 pub const MAX_REPLIES: usize = 5;
+/// Pinned messages in one channel.
+const MAX_PINS: usize = 50;
 /// How long before the start of something its channel opens, for whoever is early.
 pub const EARLY_MS: u64 = 15 * 60 * 1000;
 
@@ -101,6 +103,8 @@ pub struct ServerState {
     pub names: BTreeMap<Key, String>,
     /// The pictures of everyone who has ever chosen any.
     pub pictures: BTreeMap<Key, Pictures>,
+    /// The bird of everyone who has ever chosen one.
+    pub birds: BTreeMap<Key, Bird>,
     /// Emoji, stickers and sounds, oldest first.
     pub assets: Vec<Asset>,
     /// What is planned, and what was.
@@ -112,6 +116,8 @@ pub struct ServerState {
     pub rules: String,
     /// The number of the view that was chosen for it, as it was sent.
     pub view: Option<u8>,
+    /// The channel and id of each pinned message, the one pinned last at the end.
+    pinned: Vec<(EventId, EventId)>,
     /// Files that messages and reactions show.
     shown: BTreeSet<PictureId>,
     messages: BTreeMap<EventId, Vec<Message>>,
@@ -146,6 +152,21 @@ impl ServerState {
         self.messages(&channel).get(at)
     }
 
+    /// What is pinned in a channel, the one pinned last first.
+    pub fn pinned(&self, channel: &EventId) -> impl Iterator<Item = &Message> {
+        let here = self.pinned.iter().rev().filter(move |(there, _)| there == channel);
+        here.filter_map(|(_, id)| self.message(id))
+    }
+
+    pub fn is_pinned(&self, message: &EventId) -> bool {
+        self.pinned.iter().any(|(_, id)| id == message)
+    }
+
+    /// In a private conversation everyone may pin, on a server those who look after messages.
+    pub fn may_pin(&self, who: &Key, channel: &EventId, at_ms: u64) -> bool {
+        *channel == self.id || self.may(who, Power::Messages, at_ms)
+    }
+
     /// Which channel a message is in, and where in it.
     fn find(&self, id: &EventId) -> Option<(EventId, usize)> {
         let (channel, ts) = *self.placed.get(id)?;
@@ -167,6 +188,11 @@ impl ServerState {
 
     pub fn pictures_of(&self, key: &Key) -> Pictures {
         self.pictures.get(key).copied().unwrap_or_default()
+    }
+
+    /// None, if they never chose one.
+    pub fn bird_of(&self, key: &Key) -> Option<Bird> {
+        self.birds.get(key).copied()
     }
 
     pub fn assets_of(&self, kind: AssetKind) -> impl Iterator<Item = &Asset> {
@@ -318,7 +344,7 @@ impl ServerState {
             Action::Leave => {
                 ensure!(rank != Rank::Owner || self.owners() > 1, "make someone else an owner before you leave");
             }
-            Action::SetPictures(_) | Action::Later => {}
+            Action::SetPictures(_) | Action::SetBird(_) | Action::Later => {}
             Action::AddAsset { kind, name, .. } => {
                 ensure!(self.may(author, Power::Extras, body.ts), "you may not add those");
                 valid_asset_name(name)?;
@@ -406,6 +432,13 @@ impl ServerState {
             Action::SetView { .. } => {
                 ensure!(self.may(author, Power::Rules, body.ts), "you may not change this server's view");
             }
+            Action::Pin { target, on } => {
+                let Some((channel, _)) = self.placed.get(target) else { bail!("no such message") };
+                ensure!(self.may_pin(author, channel, body.ts), "you may not pin messages");
+                let here = self.pinned.iter().filter(|(there, _)| there == channel).count();
+                let room = here < MAX_PINS || self.is_pinned(target);
+                ensure!(!on || room, "{MAX_PINS} messages are pinned here already");
+            }
         }
         Ok(())
     }
@@ -458,6 +491,7 @@ impl ServerState {
                 if let Some((channel, at)) = self.find(target) {
                     self.messages.entry(channel).or_default().remove(at);
                     self.placed.remove(target);
+                    self.pinned.retain(|(_, id)| id != target);
                 }
             }
             Action::React { target, emoji, on } => {
@@ -505,6 +539,9 @@ impl ServerState {
             Action::Leave => self.part_with(&author),
             Action::SetPictures(pictures) => {
                 self.pictures.insert(author, *pictures);
+            }
+            Action::SetBird(bird) => {
+                self.birds.insert(author, *bird);
             }
             Action::Later => {}
             Action::AddAsset { kind, name, file } => {
@@ -566,6 +603,7 @@ impl ServerState {
                 for id in ids {
                     self.messages.remove(&id);
                     self.placed.retain(|_, (channel, _)| *channel != id);
+                    self.pinned.retain(|(channel, _)| *channel != id);
                 }
             }
             Action::OpenFor { gathering, name, voice } => {
@@ -590,6 +628,11 @@ impl ServerState {
             }
             Action::RenameServer { name } => name.trim().clone_into(&mut self.name),
             Action::SetView { view } => self.view = Some(*view),
+            Action::Pin { target, on } => {
+                self.pinned.retain(|(_, id)| id != target);
+                let channel = self.placed.get(target).filter(|_| *on).map(|(channel, _)| *channel);
+                self.pinned.extend(channel.map(|channel| (channel, *target)));
+            }
         }
     }
 
@@ -711,11 +754,11 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
         }
         (Action::React { .. }, Action::Edit { .. } | Action::OpenThread { .. })
         | (Action::Edit { .. }, Action::React { .. } | Action::OpenThread { .. }) => true,
-        // A role may be what lets someone delete.
-        (Action::Delete { .. }, Action::SetRole { .. } | Action::GiveRole { .. }) => false,
-        (Action::SetName { .. }, Action::SetName { .. }) | (Action::SetPictures(_), Action::SetPictures(_)) => {
-            !same_person
-        }
+        // A role may be what lets someone delete, and what is deleted makes room for another pin.
+        (Action::Delete { .. }, Action::SetRole { .. } | Action::GiveRole { .. } | Action::Pin { .. }) => false,
+        (Action::SetName { .. }, Action::SetName { .. })
+        | (Action::SetPictures(_), Action::SetPictures(_))
+        | (Action::SetBird(_), Action::SetBird(_)) => !same_person,
         (Action::Attend { gathering, .. }, Action::Attend { gathering: theirs, .. }) => {
             !same_person || gathering != theirs
         }
@@ -728,6 +771,7 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::React { .. }
             | Action::SetName { .. }
             | Action::SetPictures(_)
+            | Action::SetBird(_)
             | Action::Attend { .. },
             Action::Post { .. }
             | Action::PostTo { .. }
@@ -736,6 +780,7 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::React { .. }
             | Action::SetName { .. }
             | Action::SetPictures(_)
+            | Action::SetBird(_)
             | Action::Attend { .. }
             | Action::Schedule { change: None, .. }
             | Action::CreateChannel { .. }
@@ -747,7 +792,8 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::OrderRoles(_)
             | Action::SetAbout { .. }
             | Action::RenameServer { .. }
-            | Action::SetView { .. },
+            | Action::SetView { .. }
+            | Action::Pin { .. },
         ) => !same_message,
         _ => false,
     }

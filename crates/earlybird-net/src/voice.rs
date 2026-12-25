@@ -55,6 +55,18 @@ pub(crate) enum Datagram {
     },
     /// What its sender wants others to know they are doing. Sent to everyone connected, now and then.
     Status(Status),
+    /// Whether its sender can be reached. Sent with `Status`; copies from before it ignore this.
+    Mood(Mood),
+}
+
+/// Whether someone can be reached. Those who never say are taken to be there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Mood {
+    #[default]
+    Here,
+    Away,
+    /// They do not want to be disturbed.
+    Busy,
 }
 
 /// What someone says they are doing. It is never stored, and gone soon after they are.
@@ -96,7 +108,16 @@ pub(crate) const STATUS_LIFETIME: Duration = Duration::from_secs(25);
 #[derive(Default)]
 pub(crate) struct StatusBoard {
     pub mine: Status,
+    pub mood: Mood,
+    pub moods: BTreeMap<Key, (Mood, Instant)>,
     pub others: BTreeMap<Key, (Status, Instant)>,
+}
+
+impl StatusBoard {
+    pub fn forget(&mut self, key: &Key) {
+        self.others.remove(key);
+        self.moods.remove(key);
+    }
 }
 
 /// Where someone is talking, and whether they can be heard or hear.

@@ -17,6 +17,7 @@ use crate::app::Earlybird;
 use crate::files;
 use crate::format::{colour, initials};
 use crate::model::Who;
+use crate::pictures;
 use crate::theme::{Palette, palette};
 
 /// Twice as large as on screen, so that it stays sharp.
@@ -78,7 +79,7 @@ fn write(on: &mut RgbaImage, words: &Words, (x, y): (u32, u32), width: Option<u3
 
 /// The first frame of a picture, cut to fill a box.
 fn cut(data: &[u8], width: u32, height: u32) -> Option<RgbaImage> {
-    let picture = image::load_from_memory(data).ok()?;
+    let picture = pictures::first(data).ok()?;
     Some(picture.resize_to_fill(width, height, FilterType::Lanczos3).into_rgba8())
 }
 

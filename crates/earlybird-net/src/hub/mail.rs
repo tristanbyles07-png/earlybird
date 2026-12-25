@@ -226,7 +226,8 @@ impl Hub {
             }
             let (listed, mut done, mut later, mut files) = (parcels.len(), Vec::new(), Vec::new(), Vec::new());
             for one in parcels {
-                if self.post.stopping.load(Ordering::Relaxed) {
+                // On a full disk there is no room for it: it can wait there.
+                if self.post.stopping.load(Ordering::Relaxed) || lock(&self.shared.node).is_full() {
                     break;
                 }
                 if round.odd.contains(&one.id) || lock(&self.post.spoiled).contains(&one.id) {

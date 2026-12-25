@@ -25,11 +25,11 @@ pub struct Backup {
 }
 
 impl Backup {
-    pub(crate) fn new(secret: &SecretKey, name: Option<String>) -> Self {
+    pub fn new(secret: &SecretKey, name: Option<String>) -> Self {
         Self { secret: secret.to_bytes(), name }
     }
 
-    pub(crate) fn secret(&self) -> SecretKey {
+    pub fn secret(&self) -> SecretKey {
         SecretKey::from_bytes(&self.secret)
     }
 

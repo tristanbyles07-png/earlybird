@@ -1,8 +1,10 @@
 //! The window's state and what the person can do in it.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use earlybird_core::{
@@ -16,6 +18,7 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::birds::Moods;
 use crate::chimes::Chimes;
 use crate::design::{self, Design, Light};
 use crate::format::hex;
@@ -27,9 +30,12 @@ use crate::pages::{Inside, Open, Place};
 use crate::part::Parts;
 use crate::popout::{Main, Outside};
 use crate::profile::Pointed;
+use crate::replies::Answers;
 use crate::roles::Sight;
 use crate::settings::Section;
 use crate::skies::moves::Moves;
+use crate::skies::ours::Ours;
+use crate::skies::rail::Rail;
 use crate::sounds::Kept;
 use crate::stage::{self, Stage};
 use crate::tagging::Tagging;
@@ -37,10 +43,10 @@ use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
-    ToggleMembers, ToggleMute, ToggleShare,
+    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, SearchMessages,
+    ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, dialogs, emoji, friends, looks, simple, skies, sounds, tags, talks, theme};
+use crate::{channels, dialogs, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -61,6 +67,9 @@ pub struct Earlybird {
     pub rows: Vec<Row>,
     pub list: ListState,
     limit: usize,
+    /// The message that was looked for, which stands out for a moment.
+    pub sought: Option<EventId>,
+    seeking: Task<()>,
     pub composer: Entity<TextareaState>,
     pub name_input: Entity<InputState>,
     pub editing: Option<EventId>,
@@ -77,6 +86,10 @@ pub struct Earlybird {
     pub room: Size<Pixels>,
     /// Whether what the server's name opens is open. Skies only.
     pub menu_open: bool,
+    /// The servers beside the crow. Skies only.
+    pub rail: Rail,
+    /// Whether the page of the voice channel we are in is open, if there is one: see `at_lounge`.
+    pub lounge: bool,
     /// What is shown in place of the conversation, if anything is.
     pub pages: Option<Open>,
     /// Pages one has left with something on them that is not saved yet.
@@ -86,6 +99,9 @@ pub struct Earlybird {
     pub looks: Vec<Look>,
     /// Whether photos that are GIFs play all the time, or only when pointed at.
     pub always_move: bool,
+    /// What lies behind our own messages in Skies, and what writes it down.
+    pub ours: Ours,
+    pub keeping_ours: Option<Task<()>>,
     /// What the pointer is on.
     pub pointed: Option<Pointed>,
     /// Whether there is anything in the message box.
@@ -113,7 +129,11 @@ pub struct Earlybird {
     pub gallery: Gallery,
     pub parts: Parts,
     pub moves: Moves,
+    /// What everybody was when they were last drawn.
+    pub moods: RefCell<Moods>,
     pub friends: friends::Page,
+    /// The boxes at home, to answer each server from there.
+    pub answers: Answers,
     /// The picture of our profile, while it is made.
     pub making_card: Option<Task<()>>,
     /// In a window with one conversation: the main window.
@@ -127,6 +147,8 @@ pub struct Earlybird {
     _listen: Task<()>,
     /// What happens now and then: see `keep_time`.
     pub clockwork: Task<()>,
+    /// Looks at whether we are awake.
+    minding: Task<()>,
     /// Newer versions, and looking for them.
     pub updates: Entity<Updates>,
     watching: Task<()>,
@@ -145,6 +167,17 @@ pub struct Earlybird {
 pub const BACKED_UP: &str = "backed-up";
 /// The setting for GIFs that always play.
 const ALWAYS_MOVE: &str = "photos/always-move";
+
+fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
+    let note = if full {
+        let text =
+            "Your disk is nearly full. What others write arrives once there is room again, half a gigabyte at least.";
+        Notification::warning(text).autohide(false)
+    } else {
+        Notification::info("There is room on your disk again. What you missed is on its way.")
+    };
+    window.push_notification(note, cx);
+}
 
 /// When we last saw a channel, so later messages count as unread.
 fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
@@ -201,6 +234,7 @@ impl Earlybird {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.remind_to_back_up(window, cx);
                 this.clockwork = Self::keep_time(window, cx);
+                this.minding = Self::mind_mood(window, cx);
                 this.say_if_updated(window, cx);
                 this.say_what_is_new(window, cx);
                 this.watching = Self::watch_for_updates(window, cx);
@@ -241,6 +275,7 @@ impl Earlybird {
         let (look, looks) = looks::kept(&client.node());
         // They play unless someone chose otherwise: a GIF that stays still looks broken to whoever picked it.
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() != Some("off");
+        let ours = Ours::kept(&client.node());
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
@@ -273,6 +308,7 @@ impl Earlybird {
         ];
         let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
+        let stage = Stage::of(&client.node());
         Self {
             client,
             data_dir,
@@ -284,6 +320,8 @@ impl Earlybird {
             rows: Vec::new(),
             list,
             limit: PAGE,
+            sought: None,
+            seeking: Task::ready(()),
             composer,
             name_input,
             editing: None,
@@ -295,11 +333,15 @@ impl Earlybird {
             light,
             room: window.viewport_size(),
             menu_open: false,
+            rail: Rail::default(),
+            lounge: false,
             pages: None,
             drafts: Vec::new(),
             look,
             looks,
             always_move,
+            ours,
+            keeping_ours: None,
             pointed: None,
             writing: false,
             tagging: None,
@@ -309,7 +351,7 @@ impl Earlybird {
             remembering: Task::ready(()),
             call: None,
             sound_check: None,
-            stage: Stage::default(),
+            stage,
             muted: false,
             deafened: false,
             chimes: Chimes::default(),
@@ -317,7 +359,9 @@ impl Earlybird {
             gallery: Gallery::default(),
             parts: Parts::new(&cx.entity(), cx),
             moves: Moves::default(),
+            moods: RefCell::default(),
             friends: friends::Page::new(window, cx),
+            answers: Answers::new(),
             making_card: None,
             main,
             outside: Vec::new(),
@@ -326,6 +370,7 @@ impl Earlybird {
             subscriptions,
             _listen: Task::ready(()),
             clockwork: Task::ready(()),
+            minding: Task::ready(()),
             updates: cx.new(|_| Updates::new(reach)),
             watching: Task::ready(()),
             hidden: false,
@@ -344,6 +389,7 @@ impl Earlybird {
                 // Take everything waiting, then redraw once.
                 let (mut joined, mut sounds, mut friends) = (Vec::new(), Vec::new(), Vec::new());
                 let (mut changed, mut files, mut put_out) = (false, false, false);
+                let (mut full, mut too_much) = (None, Vec::new());
                 let mut next = Some(first);
                 while let Some(update) = next {
                     match update {
@@ -355,6 +401,8 @@ impl Earlybird {
                         Update::Sound(sound) => sounds.push(sound),
                         Update::Friend(key, news) => friends.push((key, news)),
                         Update::VisitOver => put_out = true,
+                        Update::DiskFull(is) => full = Some(is),
+                        Update::TooMuch(server, key) => too_much.push((server, key)),
                         Update::Changed => changed = true,
                     }
                     next = updates.try_recv().ok();
@@ -372,6 +420,12 @@ impl Earlybird {
                             let text = "You were put out of the call, or your invitation has run out.";
                             window.push_notification((NotificationType::Info, text), cx);
                         }
+                        if let Some(full) = full {
+                            on_disk_full(full, window, cx);
+                        }
+                        for (server, who) in too_much {
+                            this.on_too_much(server, &who, window, cx);
+                        }
                         if changed {
                             this.on_updates(joined, window, cx);
                         }
@@ -382,6 +436,17 @@ impl Earlybird {
                 }
             }
         })
+    }
+
+    fn on_too_much(&self, server: ServerId, who: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.client.node();
+        let Some(state) = node.server(&server).filter(|state| state.names.contains_key(who)) else { return };
+        let text = format!(
+            "{} is sending more on {} than Earlybird takes in at once. The rest comes later.",
+            state.name_of(who),
+            state.name
+        );
+        window.push_notification(Notification::warning(text), cx);
     }
 
     /// Said at each start, until there is a backup, to anyone with something to lose.
@@ -479,6 +544,7 @@ impl Earlybird {
             }
         }
         self.keep_page();
+        self.keep_answers(window, cx);
         self.see_rooms();
         self.turn_page(window, cx);
         self.note_place();
@@ -561,7 +627,8 @@ impl Earlybird {
 
     /// The channel whose messages are on screen.
     pub fn reading(&self) -> Option<EventId> {
-        self.channel.filter(|_| self.pages.is_none() && (!self.on_stage() || self.chat_beside()))
+        let elsewhere = self.on_stage() || self.at_lounge();
+        self.channel.filter(|_| self.pages.is_none() && (!elsewhere || self.chat_beside()))
     }
 
     /// Whether there is room for columns on both sides of a conversation, and for one beside a screen.
@@ -569,10 +636,16 @@ impl Earlybird {
         self.room.width >= px(skies::ROOMY)
     }
 
-    /// Whether the conversation is beside the screen we watch, instead of making way for it.
+    /// Whether the voice channel we are in has the window, with whoever is there and the screen we watch. In Simple there
+    /// is only that screen.
+    pub fn at_lounge(&self) -> bool {
+        let open = self.call.is_some() && self.pages.is_none() && (self.lounge || self.on_stage());
+        open && self.design == Design::Skies && self.main.is_none()
+    }
+
+    /// Whether the conversation is beside that, instead of making way for it.
     pub fn chat_beside(&self) -> bool {
-        let shown = self.on_stage() && !self.stage_is_full() && !self.stage.bigger;
-        shown && self.design == Design::Skies && self.is_roomy() && self.server.is_some()
+        self.at_lounge() && self.stage.chat && !self.stage_is_full() && self.is_roomy() && self.server.is_some()
     }
 
     /// Whether the people on this server are listed.
@@ -619,6 +692,7 @@ impl Earlybird {
         self.moves.stop();
         self.leave_page(None, window, cx);
         (self.friends.open, self.menu_open) = (false, false);
+        self.rail.close();
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -630,14 +704,13 @@ impl Earlybird {
         }
         let from_home = self.at_panels();
         self.leave_page(None, window, cx);
-        let before = self.beside();
         let to = {
             let node = self.client.node();
             if node.talk(&server).is_some() { talks::home_of(&node, &server) } else { Some(server) }
         };
-        if !self.chat_beside() || before != to {
-            self.clear_stage();
-        }
+        // What somebody shows is for the page of their voice channel, and nowhere else.
+        self.clear_stage();
+        self.rail.close();
         (self.friends.open, self.menu_open, self.members_over) = (false, false, false);
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
@@ -669,9 +742,7 @@ impl Earlybird {
             return;
         }
         self.leave_page(None, window, cx);
-        if !self.chat_beside() {
-            self.clear_stage();
-        }
+        self.clear_stage();
         self.channel = Some(channel);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -714,7 +785,7 @@ impl Earlybird {
         }
         // Tags first: a name may have what looks like an emoji in it.
         let text = tags::encode(&text, &tags::people(&self.client.node(), &server));
-        let text = emoji::encode(&text, &self.typed_emoji());
+        let text = emoji::encode(&text, &self.typed_emoji(self.server));
         let (editing, replying) = (self.editing, self.replying.clone());
         let result = self.client.act(server, |node| match editing {
             Some(target) => node.edit(server, target, &text),
@@ -756,7 +827,7 @@ impl Earlybird {
         let text = self.server.and_then(|s| Some(self.client.node().server(&s)?.message(&id)?.text.clone()));
         if let Some(text) = text {
             let people = self.server.map_or_else(Vec::new, |server| tags::people(&self.client.node(), &server));
-            let text = emoji::decode(&text, &self.typed_emoji(), &people);
+            let text = emoji::decode(&text, &self.typed_emoji(self.server), &people);
             self.keep_half_written(cx);
             self.editing = Some(id);
             self.replying.clear();
@@ -824,7 +895,7 @@ impl Earlybird {
 
     /// Closes what lies over the rest of the window. False if nothing did.
     fn close_something(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let menu = std::mem::take(&mut self.menu_open);
+        let menu = std::mem::take(&mut self.menu_open) || self.rail.slide(false);
         let over = !menu && !self.is_roomy() && std::mem::take(&mut self.members_over);
         if menu || over {
             cx.notify();
@@ -847,6 +918,51 @@ impl Earlybird {
     pub fn load_earlier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.limit += PAGE;
         self.refresh(window, cx);
+    }
+
+    /// Goes to a message, wherever it is, and makes it stand out for a moment.
+    pub fn show_message(
+        &mut self,
+        (server, channel): (ServerId, EventId),
+        id: EventId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        /// Messages before it that are shown too.
+        const BEFORE: usize = 30;
+        const STANDS_OUT: Duration = Duration::from_secs(3);
+        if (self.server, self.channel) != (Some(server), Some(channel)) || self.pages.is_some() {
+            if self.in_main(cx, move |app, window, cx| app.show_message((server, channel), id, window, cx)) {
+                return;
+            }
+            self.open_channel(server, channel, window, cx);
+        }
+        let later = {
+            let node = self.client.node();
+            node.server(&server).and_then(|s| s.messages(&channel).iter().rev().position(|m| m.id == id))
+        };
+        let Some(later) = later else { return };
+        self.limit = self.limit.max(later + BEFORE);
+        self.refresh(window, cx);
+        let is_it = |row: &Row| matches!(row, Row::Message(message) if message.id == id);
+        let Some(at) = self.rows.iter().position(is_it) else { return };
+        // With what was said just before it.
+        self.list.scroll_to(ListOffset { item_ix: at.saturating_sub(2), offset_in_item: px(0.) });
+        self.sought = Some(id);
+        self.seeking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STANDS_OUT).await;
+            let _ = this.update(cx, |app, cx| {
+                app.sought = None;
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn pin(&mut self, id: EventId, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.server else { return };
+        let result = self.client.act(server, |node| node.pin(server, id, on));
+        self.report(result, window, cx);
     }
 
     pub fn save_first_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1026,6 +1142,7 @@ impl Render for Earlybird {
             // A click on nothing in particular leaves the keyboard where it is: mostly in the message box.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| dialogs::quick_switch(this, window, cx)))
+            .on_action(cx.listener(|_, _: &SearchMessages, window, cx| search::open(window, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_page(Place::App(Section::You), window, cx)),
             )
@@ -1049,9 +1166,13 @@ impl Render for Earlybird {
             .text_color(p.text)
             .text_size(px(14.))
             .child(frame)
+            .children(mirror::view(self))
+            .children((window.has_active_dialog(cx) && !window.is_fullscreen()).then(skies::frame::over_dialog))
             .child(crate::files::notice_files_held());
         #[cfg(feature = "driver")]
-        let page = page.on_key_down(crate::files::stand_in_for_a_hand);
+        let page = page
+            .on_key_down(crate::files::stand_in_for_a_hand)
+            .on_key_down(cx.listener(crate::shown::stand_in_for_hands));
         page
     }
 }

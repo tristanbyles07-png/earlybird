@@ -23,12 +23,16 @@ use crate::app::Earlybird;
 use crate::design::corner;
 use crate::dialogs;
 use crate::format::hex;
+use crate::gallery::{Reel, draw, reel};
 use crate::model::Who;
+use crate::pictures::open_file;
 use crate::sidebar::tool;
-use crate::talks;
 use crate::theme::palette;
+use crate::{shown, talks};
 
 const WIDTH: f32 = 440.;
+/// The room for a picture that is about to be shared.
+const OFFERED: (f32, f32) = (412., 260.);
 /// What the icon and the name have at least, before the buttons go below them.
 const NAME: f32 = 200.;
 
@@ -302,7 +306,7 @@ pub fn card(app: &Earlybird, what: &Shared, from: Key, cx: &mut Context<Earlybir
 }
 
 /// Where downloads go when nothing else is said. Tests have a place of their own.
-fn downloads() -> Result<PathBuf> {
+pub fn downloads() -> Result<PathBuf> {
     match std::env::var_os("EARLYBIRD_TEST_DOWNLOADS").filter(|_| cfg!(feature = "driver")) {
         Some(folder) => Ok(folder.into()),
         None => downloads_folder(),
@@ -556,13 +560,36 @@ struct Offer {
     /// Who will be able to fetch it.
     who: SharedString,
     listing: StopListing,
+    /// What it looks like, if it is a picture.
+    look: Option<Arc<Reel>>,
+    /// A file made for this alone, which goes away again if it is not shared.
+    made: Option<PathBuf>,
     found: Option<Result<Gathered>>,
     focus: FocusHandle,
     _work: Task<()>,
 }
 
+impl Drop for Offer {
+    fn drop(&mut self) {
+        if let Some(made) = self.made.take() {
+            let _ = std::fs::remove_file(made);
+        }
+    }
+}
+
 /// Looks through these and asks whether to share them here.
 pub fn offer(app: &mut Earlybird, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Earlybird>) {
+    offer_made(app, paths, None, window, cx);
+}
+
+/// The same. `made` is a file that was only made to be shared.
+pub fn offer_made(
+    app: &mut Earlybird,
+    paths: Vec<PathBuf>,
+    made: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut Context<Earlybird>,
+) {
     let Some((place, channel)) = app.server.zip(app.channel) else { return };
     let who = {
         let node = app.client.node();
@@ -575,6 +602,11 @@ pub fn offer(app: &mut Earlybird, paths: Vec<PathBuf>, window: &mut Window, cx: 
         }
     };
     let keep_out = app.data_dir.clone();
+    let picture = match paths.as_slice() {
+        [one] if shown::is_picture_file(one) => Some(one.clone()),
+        _ => None,
+    };
+    let room = (app.gallery.pixels(OFFERED.0), app.gallery.pixels(OFFERED.1));
     let app = cx.entity();
     let listing = Arc::new(Listing::default());
     let offer = cx.new(|cx| {
@@ -588,6 +620,17 @@ pub fn offer(app: &mut Earlybird, paths: Vec<PathBuf>, window: &mut Window, cx: 
                 })
             }
         });
+        if let Some(picture) = picture {
+            let opened = cx.background_executor().spawn(async move { open_file(&picture, room).map(reel) });
+            cx.spawn(async move |this, cx| {
+                let look = opened.await.ok();
+                let _ = this.update(cx, |this: &mut Offer, cx| {
+                    this.look = look;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let work = cx.spawn(async move |this, cx| {
             let counting = cx.spawn({
                 let this = this.clone();
@@ -605,7 +648,7 @@ pub fn offer(app: &mut Earlybird, paths: Vec<PathBuf>, window: &mut Window, cx: 
             });
         });
         let (who, listing, focus) = (who.into(), StopListing(listing), cx.focus_handle());
-        Offer { app, place, channel, who, listing, found: None, focus, _work: work }
+        Offer { app, place, channel, who, listing, look: None, made, found: None, focus, _work: work }
     });
     // The keyboard comes along once the pop-up is open, so that Enter shares it.
     let focus = offer.read(cx).focus.clone();
@@ -667,6 +710,7 @@ impl Offer {
         self.app.update(cx, |app, cx| {
             let result = app.client.act(place, |node| node.share_files(place, channel, found));
             if app.report(result, window, cx) {
+                self.made = None;
                 app.list.scroll_to_end();
                 window.close_dialog(cx);
             }
@@ -676,7 +720,7 @@ impl Offer {
 }
 
 impl Render for Offer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let line = |text: String| div().text_color(p.secondary).child(text);
         let body = match &self.found {
@@ -738,7 +782,12 @@ impl Render for Offer {
                                 .when(more > 0, |this| this.child(format!("and {more} more"))),
                         )
                 });
-                div().flex().flex_col().gap_3().child(title).child(line(about)).children(left_out)
+                let look = self.look.as_ref().and_then(|look| {
+                    let (w, h) = shown::laid_out(look, window.scale_factor());
+                    let picture = draw(look, true, |image| image.rounded(corner(8., cx)), cx)?;
+                    Some(div().flex().justify_center().child(div().w(w).h(h).child(picture)))
+                });
+                div().flex().flex_col().gap_3().children(look).child(title).child(line(about)).children(left_out)
             }
         };
         let ready = matches!(self.found, Some(Ok(_)));
@@ -772,8 +821,9 @@ pub fn overview(app: &Earlybird, cx: &mut Context<Earlybird>) -> [Vec<AnyElement
 }
 
 /// The cards in a message.
-pub fn cards(app: &Earlybird, text: &str, from: Key, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
-    files_shared_in(text).map(|what| card(app, &what, from, cx)).collect()
+pub fn cards(app: &Earlybird, text: &str, from: Key, pointed: bool, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
+    let one = |what| shown::view(app, &what, from, pointed, cx).unwrap_or_else(|| card(app, &what, from, cx));
+    files_shared_in(text).map(one).collect()
 }
 
 #[cfg(test)]

@@ -39,10 +39,10 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
 
-      # Setting RUSTFLAGS replaces the flags in .cargo/config.toml, so the C runtime flag is repeated.
+      # Setting RUSTFLAGS replaces the flags in .cargo/config.toml, so those are repeated.
       - name: Build
         run: |
-          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=~"
+          $env:RUSTFLAGS = "-C target-feature=+crt-static -C control-flow-guard --remap-path-prefix=$env:USERPROFILE=~"
           cargo build --release --locked -p earlybird
 
       - name: Draft the release

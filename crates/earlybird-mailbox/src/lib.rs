@@ -2,6 +2,7 @@
 //! when, and nothing of what is in it.
 //!
 //! The rules are here once. They run on this PC for tests (`local`), and in a Worker at Cloudflare (`worker/`).
+#![forbid(unsafe_code)]
 
 mod ask;
 #[cfg(feature = "local")]

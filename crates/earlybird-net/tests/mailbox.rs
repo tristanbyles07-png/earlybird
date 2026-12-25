@@ -555,7 +555,8 @@ fn a_deleted_message_takes_its_file_along() {
     ada.act(server, |node| node.delete(server, posted[1])).unwrap();
     wait("the first to go", || !at[0].exists() && bo.download_of(&first.id).is_none());
     assert!(saved.exists() && at[2].exists());
-    // Also out of the mailbox.
+    // Also out of the mailbox. Without word that Bo has the third, that would be left there as well.
+    wait("Ada to know who has it", || ada.node().lacks_file(&third.id, earlybird_core::now_ms()).is_empty());
     part(bo, &ada);
     let path = files.path().join("4.bin");
     std::fs::write(&path, data(MB, 10)).unwrap();

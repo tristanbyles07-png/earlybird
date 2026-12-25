@@ -115,7 +115,7 @@ fn two_people_become_friends() {
     assert!(button.left + button.width <= 900., "it does not fit");
     bo.resize(SIZE);
 
-    ada.click("Home");
+    ada.go_home();
     turn_to(&ada, "All");
     until("Ada finds Bo's profile", || ada.shows("Profile of Bo"));
     ada.click("Profile of Bo");
@@ -130,14 +130,14 @@ fn two_people_become_friends() {
 
     // People on the same server need no code.
     ada.meet(&bo);
-    ada.click("Home");
+    ada.go_home();
     turn_to(&ada, "Add friend");
     until("Ada is offered Bo", || ada.shows("Add Bo"));
     pause(300);
     ada.picture("known");
     ada.click("Add Bo");
     until("Ada has asked", || !ada.shows("Add Bo"));
-    bo.click("Home");
+    bo.go_home();
     bo.click("Friends");
     until("Bo is asked again", || bo.shows("Accept Ada"));
     bo.click("Accept Ada");

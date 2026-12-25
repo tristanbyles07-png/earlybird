@@ -24,12 +24,25 @@ pub struct Ingested {
     pub ours: Vec<SignedEvent>,
     /// Whether we belong to the server now and did not before.
     pub joined: bool,
+    /// Who sent more than we take in for now: see `limits`.
+    pub over: BTreeSet<Key>,
 }
 
 impl Node {
     /// Takes events from a peer. Anything new should be passed on to others. `caught_up` says that whoever invited us
     /// has now sent all they have, which is when a waiting invite is used.
     pub fn ingest(&mut self, server: ServerId, events: Vec<Checked>, caught_up: bool) -> Result<Ingested> {
+        self.take_in(server, events, caught_up, true)
+    }
+
+    /// The same. What the person themself opened has no limits.
+    pub(super) fn take_in(
+        &mut self,
+        server: ServerId,
+        events: Vec<Checked>,
+        caught_up: bool,
+        limited: bool,
+    ) -> Result<Ingested> {
         ensure!(self.servers.contains_key(&server), "we are not in that server");
         let was_ours = self.my_servers().contains(&server);
         let latest_allowed = now_ms() + MAX_CLOCK_SKEW_MS;
@@ -41,6 +54,9 @@ impl Node {
             let belongs = body.server.map_or(*id == server, |s| s == server);
             belongs && body.ts <= latest_allowed && !known.contains(id) && seen.insert(*id)
         });
+        // Without room for the history, this is no time to join.
+        let caught_up = caught_up && (fresh.is_empty() || !limited || !self.is_full());
+        let over = if limited { self.limit(&server, &mut fresh) } else { BTreeSet::new() };
         let new: Vec<SignedEvent> = fresh.iter().map(|e| e.event.clone()).collect();
         if !fresh.is_empty()
             && let Some(data) = self.servers.get_mut(&server)
@@ -85,11 +101,14 @@ impl Node {
                 if self.my_pictures() == Pictures::default() && theirs != Pictures::default() {
                     self.store.set_meta(PICTURES, &postcard::to_stdvec(&theirs)?)?;
                 }
-                ours.extend(self.settle_pictures(server)?);
+                if let Some(theirs) = self.servers[&server].state.bird_of(&me).filter(|_| self.my_bird().is_none()) {
+                    self.keep_my_bird(theirs)?;
+                }
+                ours.extend(self.settle_looks(server)?);
             }
         }
         let joined = !was_ours && self.my_servers().contains(&server);
-        Ok(Ingested { new, ours, joined })
+        Ok(Ingested { new, ours, joined, over })
     }
 
     /// For someone who has been removed: the history up to their removal, so

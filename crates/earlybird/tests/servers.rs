@@ -263,7 +263,7 @@ fn a_server_has_all_its_settings_in_one_place() {
     until("the view is chosen", || ada.shows(&format!("{view}, chosen")));
     pause(400);
     ada.picture("name-and-view");
-    bo.click("Home");
+    bo.go_home();
     until("Bo has the new name", || bo.shows("Server Night shift"));
     bo.go_to("Night shift");
 
@@ -532,7 +532,7 @@ fn a_server_is_kept_in_order() {
     pause(400);
     say(&ada, "which film");
     say(&ada, "and when");
-    bo.click("Home");
+    bo.go_home();
     until("Bo has both", || bo.shows("Conversation Ada"));
     bo.click("Conversation Ada");
     until("Bo sees both", || bo.shows("Ada: which film") && bo.shows("Ada: and when"));
@@ -603,7 +603,7 @@ fn servers_are_dragged_into_order() {
     let ada = Desk::open("dragging", "ada", (1280, 800), &[]);
     ada.go_by("Ada");
     for name in ["Climbing", "Family", "Friends"] {
-        ada.click("Home");
+        ada.go_home();
         ada.add("add-create");
         ada.write(name);
         ada.key("enter");
@@ -627,7 +627,7 @@ fn servers_are_dragged_into_order() {
         // Where a panel would say what it is.
         desk.tell("move 640 10");
     };
-    ada.click("Home");
+    ada.go_home();
     until("by name, at first", || order(&ada) == "Climbing Family Friends");
     drag(&ada, "Friends", "Climbing");
     until("the last one is first", || order(&ada) == "Friends Climbing Family");
@@ -639,8 +639,8 @@ fn servers_are_dragged_into_order() {
 
     let data = ada.close();
     let ada = Desk::open_with(data, "dragging", "ada", (1280, 800), &[]);
-    until("it is open again", || ada.shows("Home"));
-    ada.click("Home");
+    until("it is open again", || ada.part("home").is_some());
+    ada.go_home();
     until("it stays that way", || order(&ada) == "Friends Family Climbing");
     ada.click("Server Family");
     until("a click still opens one", || ada.shows("Channel general"));

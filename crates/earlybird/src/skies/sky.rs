@@ -158,6 +158,22 @@ pub const LOOK: Crop = Crop {
     ground: 14.,
     sun: (0.74, Most(70., ALL), 50.),
 };
+/// Behind the bird that somebody makes.
+pub const STAND: Crop = Crop {
+    land: Most(190., 0.42),
+    sky: [0.4, 0.76],
+    tall: Most(170., 0.42),
+    ground: 84.,
+    sun: (0.74, Most(180., 0.45), 64.),
+};
+/// Behind everybody in a voice channel.
+pub const WIRE: Crop = Crop {
+    land: Most(210., 0.36),
+    sky: [0.36, 0.74],
+    tall: Most(210., 0.38),
+    ground: 96.,
+    sun: (0.78, Most(230., 0.42), 88.),
+};
 /// The whole window, before there is anything else in it.
 pub const FIRST: Crop = Crop {
     land: Most(f32::MAX, 0.24),
@@ -397,13 +413,6 @@ impl Render for Sky {
             Scenery::Band(view) => sky.child(band(view)),
         }
     }
-}
-
-/// Behind what we said ourselves.
-pub fn ours(view: View) -> Background {
-    let [_, one, other] = view.colours().night.sky;
-    linear_gradient(100., linear_color_stop(rgb(one), 0.), linear_color_stop(rgb(other), 1.))
-        .color_space(ColorSpace::Oklab)
 }
 
 #[cfg(test)]

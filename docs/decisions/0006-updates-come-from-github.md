@@ -1,6 +1,6 @@
 # 6. Updates come from GitHub
 
-Status: chosen
+Status: chosen. [13](0013-releases-can-be-signed.md) adds a signature to this.
 
 ## What for
 

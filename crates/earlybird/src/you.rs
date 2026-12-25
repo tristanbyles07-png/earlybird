@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use earlybird_net::Mood;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -16,21 +17,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
-use crate::design::corner;
+use crate::birds::{self, sign};
+use crate::design::{corner, style};
 use crate::dialogs::focus_later;
 use crate::format::colour;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
 use crate::pages::{Draft, Inside, Place, boxed, foot, head, note, part, warning};
 use crate::pictures::{self, Kind};
-use crate::profile::{BANNER, cover, pick_file, portrait};
+use crate::profile::{BANNER, circle, cover, pick_file, portrait};
 use crate::server::view_card;
-use crate::settings::Section;
+use crate::settings::{Section, choice};
 use crate::skies::sky::{self, Scenery};
 use crate::skies::view::View;
 use crate::status::{self, Shown};
 use crate::theme::palette;
-use crate::{card, friends};
+use crate::{card, friends, tray};
 
 /// Which of the views is behind our photo, if it is one of them.
 const VIEW: &str = "profile/view";
@@ -244,6 +246,13 @@ impl You {
         };
         self.app.update(cx, |app, cx| {
             app.change_profile(&name, photo.as_ref().map(Option::as_deref), banner.as_ref().map(Option::as_deref))?;
+            // Whoever made a bird would not see their new photo otherwise, nor the bird once the photo is gone.
+            let bird = Who::me(&app.client.node()).bird;
+            if let Some((bird, photo)) = bird.zip(photo.as_ref())
+                && bird.picture != photo.is_some()
+            {
+                app.client.set_my_bird(bird.with_picture(photo.is_some()))?;
+            }
             if let Some(view) = view {
                 app.client.node().set_setting(VIEW, &view)?;
             }
@@ -308,10 +317,20 @@ impl You {
             };
             button.on_click(cx.listener(move |this, _, _, cx| this.set(kind, Choice::Remove, cx)))
         });
+        let bird = (kind == Kind::Photo).then(|| {
+            let bird = Button::new("your-bird").icon(Icon::new(IconName::Bird));
+            bird.tooltip("Change your bird").accessibility_label("Change your bird").on_click(cx.listener(
+                |this, _, window, cx| {
+                    let place = Place::App(Section::Bird);
+                    this.app.update(cx, |app, cx| app.open_page(place, window, cx));
+                },
+            ))
+        });
         div()
             .flex()
             .flex_wrap()
             .gap_2()
+            .children(bird)
             .child(picture.on_click(cx.listener(move |this, _, _, cx| this.choose(kind, cx))))
             .children(take_away)
     }
@@ -378,6 +397,18 @@ impl You {
         let words = self.written(cx).1.words;
         let doing = if words.is_empty() { "Here now".to_owned() } else { words };
         let (size, has_photo) = (Spot::Photo.width(), photo.is_some());
+        let face = self.app.update(cx, |app, cx| {
+            let face = match who.bird {
+                // Before there were birds, a photo was all of it.
+                None if has_photo => circle(app, photo, size, true, cx),
+                _ => {
+                    let bird = birds::bird_of(who);
+                    let shown = birds::Shown { size, whole: false, moving: true, ink: style(cx).ink, sun: None };
+                    app.tried(bird, photo.filter(|_| bird.picture), Mood::Here, shown, cx)
+                }
+            };
+            face.child(sign(app.being(&who.key), size, p.panel))
+        });
         // Under the photo, so that pointing at one of the two leaves the other as it is.
         let over_banner = self.over(Kind::Banner, cx).inset_0().rounded_t(round).test_support();
         let behind = div()
@@ -393,7 +424,7 @@ impl You {
             .w_full()
             .rounded(round)
             .bg(p.panel)
-            .child(portrait(who, photo, Some(behind.into_any_element()), true, None, cx))
+            .child(portrait(who, face, Some(behind.into_any_element()), None, cx))
             .child(div().px_4().pt_1().pb_4().text_color(p.secondary).child(doing))
             .child(over_photo.rounded_full().block_mouse_except_scroll().test_support())
             .child(div().absolute().top(px(BANNER + 12.)).right(px(12.)).child(self.controls(
@@ -413,6 +444,30 @@ impl You {
                 "Whoever has it can ask to be your friend. The picture is of your profile, with the code on it.",
                 cx,
             ))
+    }
+
+    /// What the cross in the corner of the window does. This counts at once.
+    fn closing(&self, cx: &mut Context<Self>) -> Div {
+        let stays = tray::stays(&self.app.read(cx).client.node());
+        let ways = [(false, "Close Earlybird"), (true, "Keep it running in the background")];
+        let ways = ways.map(|(way, label)| {
+            choice(("closing", usize::from(way)), label, way == stays, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.app.update(cx, |app, cx| app.choose_stays(way, window, cx));
+                    cx.notify();
+                },
+            ))
+        });
+        let about = match stays {
+            false => "Nothing reaches you until you open it again. Friends' messages wait for you.",
+            true => {
+                "It waits by the clock as a small crow, and messages and files still reach you. Click the crow to come \
+                 back, or right-click it to quit. A call ends when you close the window."
+            }
+        };
+        part("WHEN YOU CLOSE THE WINDOW", cx)
+            .child(div().flex().flex_wrap().gap_2().children(ways))
+            .child(note(about, cx))
     }
 
     /// What stays in sight below the page.
@@ -469,6 +524,7 @@ impl Render for You {
             .child(part("NAME", cx).child(Input::new(&self.name)))
             .child(part("WHAT YOU ARE UP TO, IN YOUR OWN WORDS", cx).child(Input::new(&self.words)))
             .child(div().flex().flex_col().gap_2().child(game).child(music))
+            .child(self.closing(cx))
             .child(part("BEHIND YOUR PHOTO", cx).child(self.views(view, cx)).child(self.controls(
                 Kind::Banner,
                 has_banner,

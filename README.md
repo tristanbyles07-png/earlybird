@@ -15,7 +15,7 @@ No account. No subscription. Nothing to rent or host.
 
 One file. Run it, pick a name, invite a friend.
 
-[New in 0.2.0](#new-in-020) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
+[New in 0.3.0](#new-in-030) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
 [Guide](docs/guide.md) · [Privacy](docs/privacy.md)
 
 <img src="docs/images/home.png" width="860" alt="Home: a tall panel for each of three servers, each with a view of its own. In the one called Friends, two people sit on a wire at sunrise, because they are in voice">
@@ -30,62 +30,64 @@ picture. Only what a friend missed while they were away waits online, locked so 
 > This is an early version, made for small groups of friends. It has not had an independent security review.
 > [What is protected, and what is not](docs/privacy.md).
 
-## New in 0.2.0
+## New in 0.3.0
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/day.png" alt="A server called Friends by day: a pale sky over hills, three people in voice on a wire, and a conversation in the middle">
-<h3>A look of its own</h3>
-Every server has a view and fills the window. Whoever is in voice sits on a wire across it. By night or by day, or as
-Windows is set. Prefer it plain? <a href="docs/images/simple.png">Simple</a> is one switch away.
+<img src="docs/images/bird.png" alt="Settings called Your bird: a bird on a wire at sunrise, with kinds, colours and hats to choose from">
+<h3>You are a bird</h3>
+Eight kinds, with colours, eyes, beaks, hats and glasses to choose from. It sleeps while you are away, and covers its eyes
+when you do not want to be disturbed. Rather show a photo? You can.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/watching.png" alt="A friend's shared screen in the middle of the window, showing a film, with the chat beside it">
-<h3>Watch together, in the app</h3>
-A friend's screen opens where the chat is. F11 fills yours with it, and one button gives it a window of its own. Its
-sound leaves calls out: yours, and those in Discord and other apps for calls.
+<img src="docs/images/lounge.png" alt="A voice channel: three birds on a wire over hills at sunrise, each with a name and whether they talk">
+<h3>A place to talk</h3>
+A voice channel has a page of its own, with everybody on a wire. That is also where you watch and share screens, with the
+chat beside it if you like.
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
-<img src="docs/images/sound.png" alt="Settings for voice: noise cancelling set to Strong, a sound test that says Friends hear this, and a gauge in decibels">
-<h3>Your voice, not your keyboard</h3>
-AI on your own PC takes out typing, clicks and fans. Test your sound and hear it the way your friends do, with a gauge
-that sets what is too quiet to send.
-</td>
 <td width="50%" valign="top">
 <img src="docs/images/chat.png" alt="A conversation about a film night. A message that tags Ada has a golden edge">
-<h3>Tag someone</h3>
-Type <code>@</code> and a name, or <code>@everyone</code>. They get a notification, the message stands out for them, and
-the channel is marked until they have read it.
+<h3>See it in the chat</h3>
+Pictures show in the conversation, and GIFs play. Paste a screenshot with Ctrl+V. Search all that was said with Ctrl+F,
+and pin what everyone should find again.
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/go-live.png" alt="A window to choose what to share: a film, a screen, and how sharp and smooth">
+<h3>Your screen, or your camera</h3>
+A small preview shows what others see while you share. And your voice can wait for a key, whichever program is in front.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/away.png" alt="Settings called While you are away: keep running when the window is closed, and which messages Windows notifies about">
-<h3>There when you are not looking</h3>
-Close the window and Earlybird waits by the clock. Windows tells you about messages, calls that start, friend requests and
-events. You choose which ones.
+<img src="docs/images/watching.png" alt="A friend's shared screen in the middle of the window, showing a film">
+<h3>Watch together, in the app</h3>
+A friend's screen opens where the call is. F11 fills yours with it, and one button gives it a window of its own. Its
+sound leaves calls out: yours, and those in Discord and other apps for calls.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/menu.png" alt="The menu under a server's name: invite friends, server settings, events, and other servers to go to">
-<h3>Everything in its place</h3>
-One click on a server's name has all of it: invite, plan, or go somewhere else. Server settings have a page for each
-thing, and Ctrl+K finds any server, channel, person or setting.
+<img src="docs/images/day.png" alt="A server called Friends by day: a pale sky over hills, and a conversation in the middle">
+<h3>A look of its own</h3>
+Every server has a view and fills the window, by night or by day, or as Windows is set. Prefer it plain?
+<a href="docs/images/simple.png">Simple</a> is one switch away.
 </td>
 </tr>
 </table>
+
+**Locked on your disk.** Messages, pictures and settings are locked now, so that a copy of your data folder shows nobody what
+was said. The first start locks what you have. Older versions cannot open the folder after that.
 
 **Nobody misses anything.** What you say now reaches friends who were away, even if you have left by the time they come back,
 and so do files up to 100 MB. They wait in a [mailbox](docs/mailbox.md), locked on your PC before they leave it, and are
 deleted there once your friends have them, or after 30 days. The mailbox is for the people around whoever publishes
 Earlybird: friends, friends of friends, and people on the same servers. For anyone else, things arrive once both are online.
 
-It also closes at once, plays friends' GIF photos, and lets you put your servers in your own order. All of it is in the
-[changelog](CHANGELOG.md).
+All that is new is in the [changelog](CHANGELOG.md).
 
-<sub>This page is about 0.2.1. The download badge at the top says which version you get. 0.2.1, 0.2.0 and 0.1.1 work together.</sub>
+<sub>This page is about 0.3.0. The download badge at the top says which version you get. 0.3.0, 0.2.1, 0.2.0 and 0.1.1 work
+together.</sub>
 
 ## Everything it does
 
@@ -94,7 +96,7 @@ It also closes at once, plays friends' GIF photos, and lets you put your servers
 | **Servers and channels** | Replies, reactions, threads, tags, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a locked mailbox |
 | **Files and folders** | [Any size](docs/images/files.png), dragged into the chat and sent straight from your PC. Up to 100 MB also waits, locked, for friends who are away. A download that stops goes on where it was |
-| **Voice** | [Click a channel to join](docs/images/call.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
+| **Voice** | [Click a channel to join](docs/images/lounge.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
 | **Screen sharing** | [A screen or one window](docs/images/go-live.png), with its sound, at up to 1440p and 60 frames a second. It uses your graphics card, and adapts when a connection cannot keep up |
 | **All at once** | Files make room for calls and streams on the same connection. On five made-up home connections, streams kept 59 to 60 pictures a second meanwhile. [Measurements](docs/development.md#measured) |
 | **Roles** | [A name, a colour or two](docs/images/role.png), what its people may do, and a place of its own in the member list |
@@ -156,8 +158,8 @@ Already have it? It offers you the new version by itself.
 
 Ideas, not promises. [Say which one you want](https://github.com/tristanbyles07-png/earlybird/issues), or bring your own.
 
-- **In the chat:** pictures and videos shown in the conversation, pasting from the clipboard, searching messages
-- **In calls:** cameras, push-to-talk, and passing a stream on so that more people can watch
+- **In the chat:** videos that play in the conversation itself
+- **In calls:** a camera and a screen at the same time, and passing a stream on so that more people can watch
 - **Files:** friends who already have a file help to pass it on
 - **Add-ons:** small extras anyone can write and share, each allowed only what you agree to
 - **Trust:** updates signed with a key kept off GitHub, and an independent security review

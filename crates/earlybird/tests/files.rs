@@ -129,3 +129,58 @@ fn what_is_said_and_shared_waits_for_someone_who_is_away() {
     pause(300);
     bo.picture("settings");
 }
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn a_picture_is_pasted_and_seen_by_both() {
+    let files = tempfile::tempdir().unwrap();
+    let (sky, downloads) = (files.path().join("copied.png"), files.path().join("Downloads"));
+    std::fs::create_dir(&downloads).unwrap();
+    let picture = image::RgbImage::from_fn(1600, 900, |x, y| image::Rgb([(x / 7) as u8, (y / 4) as u8, 180]));
+    picture.save(&sky).unwrap();
+    let settings = [
+        ("EARLYBIRD_TEST_SHARE", sky.display().to_string()),
+        ("EARLYBIRD_TEST_DOWNLOADS", downloads.display().to_string()),
+    ];
+    let ada = Desk::open("pasted", "ada", SIZE, &settings);
+    let bo = Desk::open("pasted", "bo", SIZE, &settings[1..]);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    ada.key("escape");
+    ada.click("Channel general");
+    pause(300);
+
+    let made = || std::fs::read_dir(&downloads).unwrap().count();
+    ada.key("f8");
+    until("she is asked", || ada.part("share").is_some());
+    pause(600);
+    ada.picture("asked");
+    assert_eq!(made(), 1, "it has become a file");
+    ada.key("escape");
+    until("she changes her mind", || ada.part("share").is_none());
+    until("nothing is left of it", || made() == 0);
+    pause(300);
+    ada.key("f8");
+    until("she is asked again", || ada.part("share").is_some());
+    pause(300);
+    ada.key("enter");
+
+    let shown = |desk: &Desk| {
+        let all = std::fs::read_dir(&downloads).unwrap().flatten();
+        all.map(|file| format!("Picture {}", file.file_name().to_string_lossy())).find(|name| desk.shows(name))
+    };
+    until("Ada sees it", || shown(&ada).is_some());
+    assert_eq!(made(), 1);
+    if bo.part("download").is_some() {
+        bo.press("download");
+    }
+    until("Bo sees it", || shown(&bo).is_some());
+    pause(300);
+    ada.picture("shared");
+    bo.picture("seen");
+    bo.click(&shown(&bo).unwrap());
+    until("it is large", || bo.part("large-picture").is_some());
+    pause(700);
+    bo.picture("large");
+}

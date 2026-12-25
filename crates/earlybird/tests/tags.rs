@@ -139,8 +139,6 @@ fn someone_away_is_told_by_windows() {
     // SAFETY: a message without pointers.
     let close = || unsafe { PostMessageW(Some(ada.window("Earlybird")), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
     close();
-    until("it explains", || ada.part("keep-running").is_some());
-    ada.press("keep-running");
     until("the window has gone", || ada.windows_called(|called| called == "Earlybird").is_empty());
 
     say(&bo, "nothing much");

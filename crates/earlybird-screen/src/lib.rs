@@ -2,7 +2,9 @@
 //! can), and showing someone else's stream in its own window.
 
 mod activity;
+mod camera;
 mod capture;
+mod corners;
 mod d3d;
 mod decoder;
 mod encoder;
@@ -24,6 +26,8 @@ mod words;
 mod tests;
 
 pub use activity::{game, music};
+pub use camera::cameras;
+pub use corners::Corners;
 pub use earlybird_core::VideoFrame;
 pub use pace::Eased;
 pub use preview::{Picture, Preview, glimpses};

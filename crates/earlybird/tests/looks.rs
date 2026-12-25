@@ -245,8 +245,11 @@ fn a_name_a_status_and_a_view_are_changed_on_one_page() {
     // What is typed goes where it was asked for.
     ada.write("Down by the sea");
     ada.press("show-game");
+    ada.scroll("Show the game I'm playing", 2000);
+    pause(300);
     ada.click("Rooftops at dusk");
     until("it is chosen", || ada.shows("Rooftops at dusk, chosen"));
+    ada.scroll("Rooftops at dusk, chosen", -2000);
     pause(300);
     let card = ada.part("banner-here").unwrap();
     assert!(is_dusk(&ada.picture("changed"), &card), "the card does not show it");
@@ -438,7 +441,7 @@ fn those_who_had_it_before_are_told_once() {
     pause(300);
     ada.picture("simple-again");
     let ada = Desk::open_with(ada.close(), "told", "ada", SIZE, &nothing);
-    until("it is open again", || ada.shows("Home"));
+    until("it is open again", || ada.part("home").is_some());
     pause(700);
     assert!(!ada.in_skies() && !ada.shows("Use Simple"));
 
@@ -446,7 +449,7 @@ fn those_who_had_it_before_are_told_once() {
     let bo = Desk::open("told", "bo", SIZE, &nothing);
     bo.go_by("Bo");
     let bo = Desk::open_with(bo.close(), "told", "bo", SIZE, &nothing);
-    until("it is open again", || bo.shows("Home"));
+    until("it is open again", || bo.part("home").is_some());
     pause(700);
     assert!(bo.in_skies() && !bo.shows("Use Simple"));
 }

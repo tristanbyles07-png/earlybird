@@ -42,8 +42,22 @@ does not.
   stutter or not arrive.
 - Incoming sound is decoded by a machine translation of the Opus library into
   Rust that uses `unsafe` code. Only members in your channel can send it audio.
-  Pictures are decoded by Windows' own H.264 decoder, and only from the person
-  you chose to watch.
+  Streams are decoded by Windows' own H.264 decoder, and only from the person
+  you chose to watch. Pictures in the conversation are opened inside Earlybird, by
+  libraries written in Rust. A picture that is damaged, or made to keep your PC
+  busy, is not shown or shown in part. The still of a video is made by a helper of
+  Windows, outside Earlybird.
+- **What friends write is only ever text.** There are no links, formatting or
+  pictures from the internet in a conversation, so a message can neither run
+  anything nor tell someone your IP address.
+- **Files from friends can still be harmful**, as from anywhere else. Earlybird
+  never opens them, refuses names that hide how they end, and marks them as coming
+  from someone else, so that Windows asks before it runs a program. It does not
+  scan them. Only open what you trust.
+- **Attacks we try ourselves:** damaged pictures and sound,
+  files beside the program that are called like parts of Windows, database
+  commands as messages, and a crowd of strangers who send nonsense. That shows
+  that these do nothing. It does not show that there is nothing else.
 - **Your identity key** is encrypted on disk by Windows (DPAPI) for your Windows
   account on this PC, so someone who copies your data folder cannot act as you.
   This does not stop a program running under your account, which can ask Windows
@@ -52,10 +66,14 @@ does not.
   backup.
 - **A backup** is you, for anyone who has both it and its passphrase. There is no
   way to cancel a backup or replace a stolen key.
-- **Other things on disk** are not encrypted, including the messages of servers,
-  the pictures you have and the files friends shared. Anyone who copies your data folder can read them. Private
-  messages are stored locked, and need your identity key to open. So is what you
-  have half written, wherever that was.
+- **What is stored** on your disk is locked: messages, pictures, names, settings and
+  what you have half written. The key to it is kept by Windows in the same way as
+  your identity key, with the same limits. Whoever copies your data folder can see
+  how much there is and the ids it is filed under, but not what was said. Three
+  things are not locked: files friends shared, which are ordinary files in
+  Earlybird's folder, pictures you paste, which go to `Pictures\Earlybird`, and a
+  server you save as a file yourself.
+  [How it works](decisions/0012-what-is-stored-is-locked.md).
 - **Windows notifications** show what was written, also in private conversations.
   Windows keeps them in a list of its own, on this PC, until you have read the
   message or quit Earlybird. In Settings, under While you are away, you can leave
@@ -67,19 +85,23 @@ does not.
 - **Updates** come from GitHub. When it opens and every four hours, the app asks
   there for the newest version, so GitHub sees your IP address. You can turn that
   off in Settings, under Updates. Nothing is downloaded until you choose to. A
-  download is checked to have arrived whole, but not signed: whoever controls this
-  project's GitHub account decides what everyone is offered.
+  download is checked to have arrived whole, but not signed yet: whoever controls
+  this project's GitHub account decides what everyone is offered.
+  [Signing is ready to be turned on](decisions/0013-releases-can-be-signed.md).
 - **Roles** can open private channels. Someone who may look after roles can let
   people into them, themselves included.
 - **Invites** work for 7 days for anyone who has one. Send them only to people you
   trust. A short code is the key to a locked note in iroh's public address book.
   Whoever runs the book sees that a note was left and from where, not what it says.
-- **Profile photos and banners** are kept, unencrypted, by everyone you share a
-  server with. Each is re-made from your file before it is sent, so notes hidden in
+- **Profile photos and banners** are kept by everyone you share a server with. Each is re-made from your file before it is sent, so notes hidden in
   the file, such as where a photo was taken, stay with you.
 - **Copies stay made:** deleting, kicking or banning stops well-behaved copies
   from showing or sending things. It cannot erase what someone already received.
-- There are no limits yet on how much a member can send, so a hostile member
-  could fill your disk.
+- **What others can make you keep** has limits, so that a hostile member cannot
+  fill your disk. From one person that is 16 MB of a day's messages, and 128 MB on
+  one server in all. The pictures, emoji and sounds of one server get 256 MB. With
+  less than 512 MB free on your disk, nothing from others is taken in until there
+  is room, and Earlybird tells you. What is over a limit is not lost: it is asked
+  for again later.
 - The app may ask your router to open a port (UPnP) so friends can reach you
   directly.

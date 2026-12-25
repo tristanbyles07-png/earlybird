@@ -1,5 +1,77 @@
 # Changes
 
+## 0.3.0 - 2026-12-25
+
+Works together with 0.2.1, 0.2.0 and 0.1.1.
+
+### New
+
+- Everybody is a bird. Make your own in Settings, under Your bird: eight kinds, the colours of every part, eyes, beaks, feathers,
+  feet, hats, glasses and more. All start as the same one. If you would rather show a photo, choose "Your picture" there.
+  Friends on older versions see your photo, or your letters as before
+- Say whether you can be reached: online, away or do not disturb. Away lasts for as long as you choose, or begins by itself
+  once you have said and done nothing for 5, 10 or 20 minutes. With do not disturb you get no notifications, and it stays
+  until you change it. Your bird shows which it is
+- In Skies, each voice channel has a page of its own, with everybody on a wire and what they do. That is where you watch a
+  screen, share yours and leave, so that your chats stay free of it. Everywhere else, the top of the window says which one
+  you are in. If you like to chat beside a stream, there is a button for that
+- In Skies, your servers slide out of the crow with a click, with how much is new in each. A double-click goes home
+- In Skies, choose what your own messages look like: the two colours of the view as before, those of another view, or one
+  colour, which you can mix yourself. In Settings, under Look. Only you see it
+- While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
+  window. It pauses while another window is in front, and you can minimize it to save the work
+- Pictures you share are seen in the conversation, as soon as they have arrived, and large with a click. GIFs play. Videos
+  show a picture of what is in them, and a click plays them in the program you use for videos
+- Paste a picture or files with Ctrl+V to share them, such as a screenshot. What you paste is saved in `Pictures\Earlybird`
+- Push-to-talk: be heard only while you hold a key or a button of your mouse, whichever program is in front. In
+  Settings, under Voice and screen
+- Show your camera instead of a screen: it is in the same list. One at a time, for now
+- Home shows what was said last on each of your servers, also while people are talking there, and you can answer right from
+  there. A click on the message takes you to it. With five servers or more, the box makes room while somebody is in voice
+- Search what was said, on every server and in every conversation, with Ctrl+F. A click takes you to the message
+- Pin messages, so that everyone in a channel finds them again behind the pin at its top. On a server, whoever looks after
+  messages can do that. Friends on older versions do not see what is pinned
+- On your profile page in Settings, you choose whether closing the window closes Earlybird or keeps it running in the
+  background
+
+### Better
+
+- Nobody can fill your disk any more: there is a limit to what one person can make you keep, and nothing is taken in while
+  your disk is nearly full. What you miss that way arrives later
+- Your messages, pictures and settings are locked on your disk now, so that a copy of your data folder shows nobody what was
+  said. What you have already is locked the first time you open this version, which may take a moment. **Older versions
+  cannot open the folder after that**
+- Someone with a very slow connection no longer makes Earlybird use more and more memory
+- In Skies, a screen you watch has round corners, like the rest of the app
+- In Skies, every channel is a bubble of its own, clear of the conversation beside it
+- In Skies, conversations and channels are hardly see-through any more, so that the view behind them does not get in the way
+- Scroll bars are slim and round, in the colours of the app
+- In Skies, a small sign beside a bird shows that it is talking, instead of a golden circle behind it
+
+### Safer
+
+- A picture made to keep your PC busy no longer can. Before, one small GIF could stop all other pictures from opening for
+  many minutes
+- Should a picture ever trip up what opens it, it is not shown, and Earlybird goes on
+- Windows takes its own parts only from its own folder. Before, a file called like one of them, in the folder you start
+  Earlybird from, would have run with it
+- A file cannot hide how its name ends any more, such as a program that looks like a picture
+- A wrong date on a file no longer stops it from arriving
+- Strangers who connect in a crowd, or claim to send a lot, can no longer fill your memory
+- There is still no limit to how large a file you share may be
+
+### Fixed
+
+- In Skies, the three buttons in the corner of the window did nothing: minimize, maximize and close. They work again, and in
+  both looks they now also work while a dialog is open
+- Sometimes a friend had all of a file and your Earlybird did not hear of it. It then left another copy in the mailbox, and
+  asked before quitting for no reason
+
+### Changed
+
+- The cross in the corner closes Earlybird, unless you choose otherwise. Before, it went on by the clock, which was easy to
+  miss. If you want that, choose it again on your profile page
+
 ## 0.2.1 - 2026-12-25
 
 Works together with 0.2.0 and 0.1.1.

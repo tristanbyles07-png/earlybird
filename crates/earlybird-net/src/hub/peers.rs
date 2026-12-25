@@ -1,17 +1,18 @@
 //! Reaching the others, and keeping one connection to each.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use earlybird_core::Key;
-use iroh::endpoint::Connection;
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{EndpointAddr, PublicKey};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::Semaphore;
 
 use super::{ALPN, Dial, Hub, Peer, parse_address};
-use crate::wire::{Frame, read_frame, write_frame};
+use crate::outbox::Outbox;
+use crate::wire::{read_frame, write_frame};
 use crate::{files, lock, picture};
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -19,6 +20,8 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const AT_ONCE: Duration = Duration::from_secs(3);
 /// Most shared folders sent to one person at once.
 const MAX_SENDING: usize = 4;
+/// Most people connected to us whom we do not know.
+const MAX_STRANGERS: usize = 32;
 
 impl Hub {
     pub(super) fn dial_missing(self: &Arc<Self>) {
@@ -61,24 +64,29 @@ impl Hub {
                 dial.failed();
             }
         }
-        if let Some(connection) = connection {
-            self.serve(connection, true).await;
+        if let Some(connection) = connection
+            && let Ok(streams) = connection.open_bi().await
+        {
+            self.serve(connection, streams, true).await;
         }
     }
 
     /// Runs one connection until it closes.
-    pub(super) async fn serve(self: Arc<Self>, connection: Connection, we_dialed: bool) {
+    pub(super) async fn serve(
+        self: Arc<Self>,
+        connection: Connection,
+        (mut send, mut recv): (SendStream, RecvStream),
+        we_dialed: bool,
+    ) {
         let key = *connection.remote_id().as_bytes();
-        let streams = if we_dialed { connection.open_bi().await } else { connection.accept_bi().await };
-        let Ok((mut send, mut recv)) = streams else { return };
-        let (frames, mut queue) = mpsc::unbounded_channel();
+        let (frames, mut queue) = Outbox::new(Some(connection.clone()));
         let dialer = if we_dialed { self.me } else { key };
         let Some(serial) = self.register(key, frames, connection.clone(), dialer) else {
             connection.close(0u32.into(), b"already connected");
             return;
         };
         let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
+            while let Some(frame) = queue.next().await {
                 if write_frame(&mut send, &frame).await.is_err() {
                     break;
                 }
@@ -146,13 +154,7 @@ impl Hub {
     /// Keeps one connection per peer. When both sides dialed at once, both keep
     /// the one dialed by the smaller key. Someone who dials later than that has
     /// lost the old one, as when their PC died: we may not have noticed yet.
-    fn register(
-        &self,
-        key: Key,
-        frames: mpsc::UnboundedSender<Frame>,
-        connection: Connection,
-        dialer: Key,
-    ) -> Option<u64> {
+    fn register(&self, key: Key, frames: Outbox, connection: Connection, dialer: Key) -> Option<u64> {
         let mut peers = lock(&self.peers);
         if let Some(old) = peers.get(&key) {
             let at_once = old.dialer != dialer && old.since.elapsed() < AT_ONCE;
@@ -160,6 +162,9 @@ impl Hub {
                 return None;
             }
             old.connection.close(0u32.into(), b"replaced");
+        }
+        if dialer == key {
+            self.part_with_a_stranger(&mut peers, &key);
         }
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let peer = Peer {
@@ -181,6 +186,30 @@ impl Hub {
         Some(serial)
     }
 
+    /// Anyone may connect, as whoever holds an invite or our friend code is someone new. But if a crowd of strangers does,
+    /// the one who has been here longest goes: those who have business here are through with it in a moment.
+    fn part_with_a_stranger(&self, peers: &mut HashMap<Key, Peer>, new: &Key) {
+        let node = lock(&self.shared.node);
+        let mut known = node.to_reach();
+        {
+            let board = lock(&self.shared.guests);
+            known.extend(board.guests.keys());
+            known.extend(board.visit.iter().flat_map(|visit| visit.people.keys().chain([&visit.host.key])));
+        }
+        if known.contains(new) {
+            return;
+        }
+        let stranger = |(key, peer): &(&Key, &Peer)| !known.contains(*key) && peer.invites.is_empty();
+        let strangers: Vec<_> = peers.iter().filter(stranger).map(|(key, peer)| (peer.since, *key)).collect();
+        if strangers.len() >= MAX_STRANGERS
+            && let Some((_, key)) = strangers.into_iter().min()
+            && let Some(peer) = peers.get(&key)
+        {
+            // The end of its connection has it cleared away.
+            peer.connection.close(0u32.into(), b"too many strangers");
+        }
+    }
+
     fn unregister(&self, key: Key, serial: u64) {
         let mut peers = lock(&self.peers);
         if peers.get(&key).is_some_and(|p| p.serial == serial) {
@@ -190,7 +219,7 @@ impl Hub {
             lock(&self.shared.voice).others.remove(&key);
             // They show their pass again if they come back.
             lock(&self.shared.guests).guests.remove(&key);
-            lock(&self.shared.status).others.remove(&key);
+            lock(&self.shared.status).forget(&key);
             lock(&self.told).remove(&key);
             {
                 let mut screen = lock(&self.shared.screen);

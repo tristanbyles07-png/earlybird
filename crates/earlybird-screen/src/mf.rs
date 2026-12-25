@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize};
@@ -66,7 +66,10 @@ pub fn memory_sample(length: usize, fill: impl FnOnce(&mut [u8])) -> Result<IMFS
     unsafe {
         let buffer = MFCreateMemoryBuffer(length as u32)?;
         let mut data = std::ptr::null_mut();
-        buffer.Lock(&mut data, None, None)?;
+        let mut room = 0;
+        buffer.Lock(&mut data, Some(&mut room), None)?;
+        ensure!(!data.is_null() && room as usize >= length, "Windows gave too little memory");
+        // SAFETY: just checked, and nobody else has the buffer yet. What is in it from before are only bytes.
         fill(std::slice::from_raw_parts_mut(data, length));
         buffer.Unlock()?;
         buffer.SetCurrentLength(length as u32)?;
@@ -83,6 +86,8 @@ pub fn sample_bytes<T>(sample: &IMFSample, read: impl FnOnce(&[u8]) -> T) -> Res
         let mut data = std::ptr::null_mut();
         let mut length = 0;
         buffer.Lock(&mut data, None, Some(&mut length))?;
+        ensure!(!data.is_null(), "Windows gave nothing to read");
+        // SAFETY: Windows says that there is this much, and it stays as it is until `Unlock`.
         let value = read(std::slice::from_raw_parts(data, length as usize));
         buffer.Unlock()?;
         Ok(value)

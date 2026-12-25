@@ -2,14 +2,23 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use earlybird_core::PictureId;
+use anyhow::anyhow;
+use earlybird_core::{PictureId, ShareId};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, EntityId, Global, Img, ObjectFit, RenderImage, div, img, px};
+use gpui_kit::{
+    AnyElement, App, Context, DevicePixels, Div, EntityId, Global, Img, ObjectFit, RenderImage, SvgSize, div, img, px,
+    size,
+};
+
+use image::Frame;
 
 use crate::app::Earlybird;
+use crate::birds::drawing::{Drawing, SLEEP, sleeping};
 use crate::pictures::open;
 
 /// The crow, and a closer look at it for where it is tiny.
@@ -34,6 +43,12 @@ impl Reel {
         let time = Duration::from_nanos((time.as_nanos() % length) as u64);
         let (picture, end) = self.0.iter().find(|(_, end)| *end > time).or(self.0.last())?;
         Some((picture, end.saturating_sub(time)))
+    }
+
+    /// How many pixels wide and high it is.
+    pub fn size(&self) -> (u32, u32) {
+        let size = self.0.first().map(|(picture, _)| picture.size(0));
+        size.map_or((1, 1), |size| (size.width.0.max(1) as u32, size.height.0.max(1) as u32))
     }
 
     pub fn discard(&self, cx: &mut App) {
@@ -113,6 +128,8 @@ pub enum Spot {
     Row,
     /// The photo on a profile.
     Photo,
+    /// The same for a bird as large as in the bird maker.
+    Portrait,
     /// Across the top of a profile.
     Banner,
     /// In a line of text, alone on one, or in the list to pick from.
@@ -126,6 +143,7 @@ impl Spot {
         match self {
             Self::Row => 40.,
             Self::Photo => 80.,
+            Self::Portrait => 160.,
             Self::Banner => 340.,
             Self::Emoji => 48.,
             Self::Sticker => 160.,
@@ -136,8 +154,13 @@ impl Spot {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Person(PictureId),
+    /// A picture, or the still of a video, that someone shared.
+    Shared(ShareId),
     Crow,
     SmallCrow,
+    Bird(Drawing),
+    /// What rises from someone asleep, in this colour.
+    Sleeping(u32),
 }
 
 enum Slot {
@@ -192,14 +215,38 @@ impl Gallery {
     }
 }
 
+/// Opens something that someone else may have made. Should it ever trip up what opens it, that must not end the program.
+fn safely<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("it cannot be opened")))
+}
+
 /// Pictures as they are drawn, from the bytes of a file. Slow for a long GIF: keep it off the screen's thread.
 pub fn ready(data: &[u8], pixels: u32) -> anyhow::Result<Arc<Reel>> {
+    Ok(reel(open(data, pixels)?))
+}
+
+/// Frames as they are drawn.
+pub fn reel(frames: Vec<Frame>) -> Arc<Reel> {
     let mut end = Duration::ZERO;
-    let pictures = open(data, pixels)?.into_iter().map(|frame| {
+    let pictures = frames.into_iter().map(|frame| {
         end += Duration::from(frame.delay());
         (Arc::new(RenderImage::new(vec![frame])), end)
     });
-    Ok(Arc::new(Reel(pictures.collect())))
+    Arc::new(Reel(pictures.collect()))
+}
+
+/// Something that moves only once, from `since` on. Its last picture stays.
+pub fn draw_once(reel: &Reel, since: Instant, cx: &App) -> Option<AnyElement> {
+    let (last, end) = reel.0.last()?;
+    let time = since.elapsed();
+    let picture = if cx.reduce_motion() || time >= *end {
+        last
+    } else {
+        let (picture, left) = reel.at(time)?;
+        Clock::wake_in(left, cx);
+        picture
+    };
+    Some(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
 /// Fills the space it is given. `shape` rounds its corners; a GIF plays only if `moving`.
@@ -217,35 +264,108 @@ pub fn draw(reel: &Reel, moving: bool, shape: impl FnOnce(Img) -> Img, cx: &App)
 impl Earlybird {
     /// Someone's picture, if it is here and ready. Otherwise it is opened now, and the screen drawn again once it is.
     pub fn picture(&self, id: PictureId, spot: Spot, cx: &mut Context<Self>) -> Option<Arc<Reel>> {
+        let pixels = self.gallery.pixels(spot.width());
         // Not here yet: asked again when it arrives, as that draws the screen again.
-        self.open_once(Source::Person(id), spot.width(), || self.client.node().picture(&id), cx)
+        let data = || self.client.node().picture(&id).map(|data| move || ready(&data, pixels));
+        self.open_once(Source::Person(id), pixels, data, cx)
+    }
+
+    /// Something that was shared, once `open` has made a picture of the file at `path`, no wider than `pixels`.
+    pub fn shared_picture(
+        &self,
+        id: ShareId,
+        pixels: u32,
+        path: impl FnOnce() -> Option<PathBuf>,
+        open: impl FnOnce(&Path) -> anyhow::Result<Vec<Frame>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Reel>> {
+        /// One at a time: a large photo takes much memory while it is opened.
+        static TURN: Mutex<()> = Mutex::new(());
+        let work = || {
+            path().map(|path| {
+                move || {
+                    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+                    open(&path).map(reel)
+                }
+            })
+        };
+        self.open_once(Source::Shared(id), pixels, work, cx)
+    }
+
+    /// Whether that was tried and there is nothing to see.
+    pub fn cannot_be_shown(&self, id: ShareId, pixels: u32) -> bool {
+        matches!(self.gallery.slots.borrow().get(&(Source::Shared(id), pixels)), Some(Slot::Unusable))
+    }
+
+    /// A bird, this many pixels wide.
+    pub fn drawing(&self, drawing: Drawing, pixels: u32, cx: &mut Context<Self>) -> Option<Arc<Reel>> {
+        let steps = move || (drawing.steps(), drawing.high());
+        self.draw_steps(Source::Bird(drawing), pixels, steps, cx)
+    }
+
+    /// The same, if it has been drawn already.
+    pub fn drawn_before(&self, drawing: Drawing, pixels: u32) -> Option<Arc<Reel>> {
+        match self.gallery.slots.borrow().get(&(Source::Bird(drawing), pixels)) {
+            Some(Slot::Ready { picture, .. }) => Some(picture.clone()),
+            _ => None,
+        }
+    }
+
+    /// What rises from someone asleep.
+    pub fn sleeping(&self, colour: u32, pixels: u32, cx: &mut Context<Self>) -> Option<Arc<Reel>> {
+        let steps = move || (sleeping(colour), SLEEP[3] / SLEEP[2]);
+        self.draw_steps(Source::Sleeping(colour), pixels, steps, cx)
+    }
+
+    /// Makes pictures of drawings, and of how high they are for their width.
+    fn draw_steps(
+        &self,
+        source: Source,
+        pixels: u32,
+        steps: impl FnOnce() -> (Vec<(String, Duration)>, f32) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Reel>> {
+        let renderer = cx.svg_renderer();
+        let work = move || {
+            let (steps, high) = steps();
+            let size = size(DevicePixels(pixels as i32), DevicePixels((pixels as f32 * high).round() as i32));
+            let mut end = Duration::ZERO;
+            let pictures = steps.into_iter().map(|(svg, time)| {
+                end += time;
+                let parsed = renderer.parse_svg(svg.as_bytes())?;
+                Ok((renderer.render_parsed(&parsed, SvgSize::ExactSize(size))?, end))
+            });
+            Ok(Arc::new(Reel(pictures.collect::<anyhow::Result<_>>()?)))
+        };
+        self.open_once(source, pixels, || Some(work), cx)
     }
 
     /// Our logo.
     pub fn crow(&self, size: f32, cx: &mut Context<Self>) -> Div {
         let (source, data) = if size > 32. { (Source::Crow, CROW) } else { (Source::SmallCrow, SMALL_CROW) };
-        let picture = self.open_once(source, size, || Some(data.to_vec()), cx);
+        let pixels = self.gallery.pixels(size);
+        let picture = self.open_once(source, pixels, || Some(move || ready(data, pixels)), cx);
         div().flex_none().size(px(size)).children(picture.and_then(|picture| draw(&picture, false, |image| image, cx)))
     }
 
-    fn open_once(
+    /// `work` opens it, off the screen's thread. None, if there is nothing to open yet.
+    fn open_once<W: FnOnce() -> anyhow::Result<Arc<Reel>> + Send + 'static>(
         &self,
         source: Source,
-        width: f32,
-        data: impl FnOnce() -> Option<Vec<u8>>,
+        pixels: u32,
+        work: impl FnOnce() -> Option<W>,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Reel>> {
-        let pixels = self.gallery.pixels(width);
         let key = (source, pixels);
         if let Some(slot) = self.gallery.slots.borrow_mut().get_mut(&key) {
             let Slot::Ready { picture, used, .. } = slot else { return None };
             *used = Instant::now();
             return Some(picture.clone());
         }
-        let data = data()?;
+        let work = work()?;
         self.gallery.slots.borrow_mut().insert(key, Slot::Opening);
         cx.spawn(async move |this, cx| {
-            let opened = cx.background_executor().spawn(async move { ready(&data, pixels) }).await;
+            let opened = cx.background_executor().spawn(async move { safely(work) }).await;
             let _ = this.update(cx, |this, cx| {
                 let slot = match opened {
                     Ok(picture) => Slot::Ready {
@@ -272,7 +392,13 @@ mod tests {
     use gpui_kit::RenderImage;
     use image::{Delay, Frame, RgbaImage};
 
-    use super::{Arc, Reel};
+    use super::{Arc, Reel, safely};
+
+    #[test]
+    fn a_picture_that_trips_us_up_is_only_not_shown() {
+        assert_eq!(safely(|| Ok(1)).unwrap(), 1);
+        assert!(safely(|| Ok([1][std::hint::black_box(9)])).is_err());
+    }
 
     #[test]
     fn each_picture_shows_for_its_time_and_the_first_follows_the_last() {

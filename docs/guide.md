@@ -3,6 +3,7 @@
 How to do things, and what to expect. For who can see what, read [Privacy and security](privacy.md).
 
 - [Finding your way](#finding-your-way)
+- [Your bird](#your-bird)
 - [Two looks](#two-looks)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
@@ -20,13 +21,17 @@ This is how it goes in Skies, the usual look. In [Simple](#two-looks) your serve
 strip down the left side instead, and the rest is much the same.
 
 **Home** has a panel for each of your servers: who is in voice, what is new, and
-what was said last. The last panel has your private conversations and friends. The
-crow at the top left always brings you back here. Drag a panel to put your servers in
-another order, which is yours alone.
+what was said last, with a box to answer it from there. If something newer is said
+while you write, your answer still goes to what you began to answer. In Simple, this is
+on the page with your friends. The last panel has your private conversations and
+friends. Drag a panel to put your servers in another order, which is yours alone.
+
+The **crow** at the top left has your servers: a click slides them out, with how much is
+new in each. A double-click brings you Home.
 
 Click a server and it fills the window: voice and chat channels on the left, the
-conversation in the middle, people on the right. Whoever is in a voice channel sits
-on its wire. In a small window the people fold away behind the button at the top.
+conversation in the middle, people on the right. Below the name of a voice channel you
+see who is in it. In a small window the people fold away behind the button at the top.
 
 Click the **server's name** for its menu: invite friends, see what is planned, add a
 channel, or go straight to another server. **Server settings** has the rest, each
@@ -35,10 +40,34 @@ thing on a page of its own. Everybody can read the roles, the people and the rul
 **Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
 page of the settings.
 
-While you are in a call, a bar at the bottom has all of it at hand, wherever you go.
+**Ctrl+F** searches what was said, on every server and in every conversation you are in.
+What was said where you are comes first. It only looks on your PC.
+
+To keep a message at hand, point at it and click the **pin**. Everyone in the channel
+finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
+
+A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
+the call's buttons below. Anywhere else, the top of the window says which one you are in,
+with the microphone and **Leave**. A click there goes back. In Simple, a bar at the bottom
+has the call, wherever you go.
 
 Leave a page with changes you have not saved, and they are kept until you are back or
 close Earlybird. A dot marks the page.
+
+## Your bird
+
+Everybody is a bird, and all start as the same crow. In Settings, **Your bird** changes the
+kind, the colours, eyes, beak, feathers, feet, hats, glasses and more. *Surprise me* picks for
+you. Nobody sees it until you save. To show a photo instead, choose *Your picture*. In chats
+one sees only the head, and on a wire all of it. Friends on older versions see your photo, or
+your letters.
+
+Click yourself to say whether you can be reached:
+
+- **Online**, the usual one.
+- **Away** makes your bird sleep, for as long as you choose. It can also begin by itself once
+  you have said and done nothing for a while. You still get notifications.
+- **Do not disturb** makes it cover its eyes. You get no notifications until you change it.
 
 ## Two looks
 
@@ -51,6 +80,9 @@ which one you use. You can change at any time, also during a call.
   switches, or it follows Windows.
 - **Simple** has plain colours and small lists, with your servers down the side.
   Only here you can choose a theme, make your own, and send it to friends.
+
+In Settings, **Look** also has the colour of your own messages in Skies: as the view behind
+them, as another view, or one plain colour. Only you see it.
 
 The little that moves answers something: a server you open, or a friend who joins a call.
 If *Animation effects* are off in Windows, nothing does.
@@ -105,6 +137,13 @@ It stays on your computer, and the message holds a card with its name and size.
 However large it is, sharing it takes a moment. Friends fetch it straight from you, so
 keep it where it is and Earlybird open until they have. There is no size limit.
 
+Or copy a picture, such as a screenshot, and press **Ctrl+V** in the message box.
+Earlybird saves it in `Pictures\Earlybird`, as it has to be somewhere to be fetched from.
+
+Pictures are seen in the conversation once they have arrived. Click one to see it large,
+save it, or stop sharing it. A video shows a still, and a click opens it in the program
+you use for videos.
+
 Up to 100 MB, and 1,000 files, it also waits in the mailbox for friends who are away.
 The card says when it is there and you can close Earlybird, and quitting before that asks
 first. On your side, files of that
@@ -123,7 +162,8 @@ screens by themselves.
 
 A new server has a voice channel called Lounge. Owners and admins add more
 with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
-Ctrl+Shift+D deafens. There is no push-to-talk key: it sends when it hears you.
+Ctrl+Shift+D deafens. Your voice is sent when Earlybird hears you talk, or, if you
+like that better, while you hold a key.
 Pick your microphone and headphones in Settings, under Voice and screen.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
@@ -143,6 +183,10 @@ Pick your microphone and headphones in Settings, under Voice and screen.
   move the handle just past the thin line, which marks the loudest key. If they
   miss some of your words, move it to the left. The handle has a place of its own
   for each microphone, and on *Automatic* it moves by itself.
+- Rather open the microphone yourself? In Settings, under **Voice and screen**, choose *While
+  you hold a key*, and which key. A button on the side of your mouse works too. It works
+  whichever program is in front, except one that runs as administrator: Windows does not
+  tell Earlybird about keys then. Earlybird only ever asks Windows about that one key.
 - Once you speak, all of it is sent until you stop, so the gauge does not take a
   keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than
@@ -171,9 +215,17 @@ button beside your name.
 The picture opens in Earlybird, where the chat is. Move the pointer over it for
 its volume, full screen, a window of its own, and to stop. A double-click or F11
 fills your screen, and Esc goes back. Open any channel to read or write while the
-stream goes on: you still hear it, and **Show** in the call bar, or a click on
-the voice channel, brings the picture back. Closing its own window also does.
+stream goes on: you still hear it, and a click on the voice channel brings the
+picture back. In Skies, a button there puts the chat beside the stream. Closing its own window also does.
 
+While you share, a small preview shows what others see, wherever you go in the
+app. Drag it to where you like it in the window. It pauses while another window is
+in front. **Minimize** it to save the work of drawing it: your stream goes on, and
+**Show preview**, beside "Sharing your screen", brings it back. Earlybird remembers
+where you put it, and whether you minimized it.
+
+- **Your camera** is in the same list, below your screens. It turns on when you choose it
+  there, and off once you stop. You show either a screen or your camera, one at a time.
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
   connection cannot keep up skips ahead, without slowing the others.
@@ -194,15 +246,18 @@ the voice channel, brings the picture back. Closing its own window also does.
 - H.264 only (no AV1).
 
 Sharing has been tried between copies on one computer with a made-up picture.
+Cameras have been tried with a film in the place of one, never with a real one.
 Capturing a window, and capturing one program's sound, have been tested.
 Capturing a whole screen and its sound has not, and no real screen has crossed
 between two computers yet.
 
 ## While you are away
 
-Closing the window does not end Earlybird. It waits by the clock as a small crow, so
-messages and files still reach you. Windows may keep the crow behind the little arrow
-there. Drag it out to always see it.
+Closing the window closes Earlybird. What friends write meanwhile reaches you when you
+open it again. If you would rather have it at once, choose **Keep it running in the
+background** on your profile page in Settings. Earlybird then waits by the clock as a
+small crow, and messages and files still reach you. Windows may keep the crow behind the
+little arrow there. Drag it out to always see it.
 
 - **Click the crow** to open the window again. Opening Earlybird from its icon does the same.
 - **Right-click it** to quit.
@@ -257,6 +312,7 @@ installed apps: your identity, servers and messages stay on the PC.
 | Keys | Does |
 |---|---|
 | Ctrl+K | Find a server, channel, person or setting |
+| Ctrl+F | Search what was said |
 | Alt+Up, Alt+Down | Previous or next channel |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |

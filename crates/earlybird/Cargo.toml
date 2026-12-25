@@ -12,12 +12,12 @@ driver = ["gpui-kit/driver"]
 anyhow = "1.0.105"
 async-channel = "2.5.0"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
-earlybird-core = { version = "0.2.1", path = "../earlybird-core" }
-earlybird-net = { version = "0.2.1", path = "../earlybird-net" }
-earlybird-screen = { version = "0.2.1", path = "../earlybird-screen" }
-earlybird-voice = { version = "0.2.1", path = "../earlybird-voice" }
+earlybird-core = { version = "0.3.0", path = "../earlybird-core" }
+earlybird-net = { version = "0.3.0", path = "../earlybird-net" }
+earlybird-screen = { version = "0.3.0", path = "../earlybird-screen" }
+earlybird-voice = { version = "0.3.0", path = "../earlybird-voice" }
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 raw-window-handle = "0.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -32,7 +32,9 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
@@ -55,6 +57,14 @@ windows = { version = "0.62.2", features = [
 
 [[test]]
 name = "background"
+required-features = ["driver"]
+
+[[test]]
+name = "birds"
+required-features = ["driver"]
+
+[[test]]
+name = "buttons"
 required-features = ["driver"]
 
 [[test]]
@@ -95,4 +105,8 @@ required-features = ["driver"]
 
 [[test]]
 name = "watching"
+required-features = ["driver"]
+
+[[test]]
+name = "search"
 required-features = ["driver"]

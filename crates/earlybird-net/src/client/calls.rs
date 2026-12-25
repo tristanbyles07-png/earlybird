@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use earlybird_core::{ChannelKind, EventId, Key, PictureId, PutOut, ServerId, now_ms};
 
 use super::Client;
-use crate::voice::{self, Status, VoiceMember, VoiceSpot};
+use crate::voice::{self, Mood, Status, VoiceMember, VoiceSpot};
 use crate::{Command, Said, Visiting, guest, lock};
 
 impl Client {
@@ -107,6 +107,24 @@ impl Client {
             return board.mine.clone();
         }
         board.others.get(key).map(|(status, _)| status.clone()).unwrap_or_default()
+    }
+
+    /// Changes whether others see that we can be reached.
+    pub fn set_mood(&self, mood: Mood) {
+        if std::mem::replace(&mut lock(&self.shared.status).mood, mood) != mood {
+            self.send(Command::Status);
+        }
+    }
+
+    /// Whether someone says they can be reached, ourselves included.
+    pub fn mood_of(&self, key: &Key) -> Mood {
+        // Not both locks at once.
+        let me = self.node().me();
+        let board = lock(&self.shared.status);
+        if *key == me {
+            return board.mood;
+        }
+        board.moods.get(key).map(|(mood, _)| *mood).unwrap_or_default()
     }
 
     /// Plays a sound from the server's soundboard to everyone in our voice channel. `Update::Sound` comes for us too.

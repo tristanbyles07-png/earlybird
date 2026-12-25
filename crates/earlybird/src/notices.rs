@@ -395,7 +395,7 @@ impl Earlybird {
 
     /// The same as the window says, for someone who does not see it.
     pub fn tell_if_away(&self, notice: Notice, cx: &App) {
-        if self.is_away(cx) {
+        if self.is_away(cx) && !self.is_undisturbed() {
             show(notice);
         }
     }
@@ -454,6 +454,11 @@ impl Earlybird {
             }
         }
 
+        // It is still counted by the clock, and still there to be read later.
+        let undisturbed = self.is_undisturbed();
+        if undisturbed {
+            found.clear();
+        }
         if for_window {
             found.drain(..).for_each(|notice| self.pop_up(notice, window, cx));
         }
@@ -463,7 +468,7 @@ impl Earlybird {
             rooms.into_iter().filter(|spot| !client.voice_members(spot.0, spot.1).is_empty()).collect();
         let started = self.noticed.started(&talking, Instant::now());
         // Whoever is in a call does not need to hear about another.
-        if away && ours.is_none() && calls(&client.node()) {
+        if away && !undisturbed && ours.is_none() && calls(&client.node()) {
             for (server, room) in started {
                 let people = client.voice_members(server, room);
                 let node = client.node();

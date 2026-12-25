@@ -16,7 +16,8 @@ use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
+    DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
@@ -31,6 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, IUnknown, Interface, PCWSTR, w};
 
+use crate::corners::{Corners, Cutter};
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::decoder::{Decoder, Picture};
 use crate::mf::Media;
@@ -71,6 +73,8 @@ struct Shared {
     window: AtomicIsize,
     /// How large the picture in the app is, in real pixels: the width in the upper half, the height in the lower.
     size: AtomicU64,
+    /// And how round its corners are.
+    corners: Mutex<Corners>,
     /// Whether there has been a picture there yet.
     drawn: AtomicBool,
     stats: Mutex<ViewerStats>,
@@ -119,6 +123,7 @@ impl Viewer {
             focus: AtomicBool::default(),
             window: AtomicIsize::default(),
             size: AtomicU64::default(),
+            corners: Mutex::default(),
             drawn: AtomicBool::default(),
             stats: Mutex::default(),
             problem: Mutex::default(),
@@ -139,6 +144,11 @@ impl Viewer {
     /// How large to draw it for the app's window, in real pixels. Nothing is drawn there while either is zero.
     pub fn set_size(&self, width: u32, height: u32) {
         self.shared.size.store(u64::from(width) << 32 | u64::from(height), Ordering::Relaxed);
+    }
+
+    /// How round its corners are in the app's window.
+    pub fn set_corners(&self, corners: Corners) {
+        *lock(&self.shared.corners) = corners;
     }
 
     /// Goes on in a window of its own. With `focus`, that takes the keyboard, as a window someone asked for should.
@@ -290,15 +300,16 @@ fn watch(
             }
         }
         if let Some(picture) = decoder.picture() {
-            let (screen, size) = match &mut outside {
-                Some(Outside { screen, window }) => (screen, window.size()?),
+            let (screen, size, corners) = match &mut outside {
+                // Windows rounds that one itself.
+                Some(Outside { screen, window }) => (screen, window.size()?, Corners::default()),
                 None => {
                     let size = shared.size.load(Ordering::Relaxed);
-                    (&mut *inside, ((size >> 32) as u32, size as u32))
+                    (&mut *inside, ((size >> 32) as u32, size as u32), *lock(&shared.corners))
                 }
             };
-            if fresh || repaint || size != screen.size {
-                screen.draw(gpu, picture, size)?;
+            if fresh || repaint || size != screen.size || corners != screen.corners {
+                screen.draw(gpu, picture, size, corners)?;
                 if outside.is_none() && size.0 > 0 && size.1 > 0 {
                     shared.drawn.store(true, Ordering::Relaxed);
                 }
@@ -523,9 +534,16 @@ struct Screen {
     size: (u32, u32),
     /// The converter and the picture size it was made for.
     converter: Option<(Converter, (u32, u32))>,
+    corners: Corners,
+    /// Takes them off, unless they are square.
+    cutter: Option<Cutter>,
 }
 
 impl Screen {
+    fn new(chain: IDXGISwapChain1) -> Self {
+        Self { chain, size: (0, 0), converter: None, corners: Corners::default(), cutter: None }
+    }
+
     fn description() -> DXGI_SWAP_CHAIN_DESC1 {
         DXGI_SWAP_CHAIN_DESC1 {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -550,18 +568,21 @@ impl Screen {
             factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)?;
             chain
         };
-        Ok(Self { chain, size: (0, 0), converter: None })
+        Ok(Self::new(chain))
     }
 
     /// Belongs to no window: the app places it in its own.
     fn for_the_app(gpu: &Gpu) -> Result<Self> {
         // It needs a size from the start, and gets the right one with the first picture.
-        let description = DXGI_SWAP_CHAIN_DESC1 { Width: 16, Height: 9, ..Self::description() };
+        // What is behind it shows where its corners are cut off.
+        let alpha = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        let description = DXGI_SWAP_CHAIN_DESC1 { Width: 16, Height: 9, AlphaMode: alpha, ..Self::description() };
         let chain = unsafe { Self::factory(gpu)?.CreateSwapChainForComposition(&gpu.device, &description, None)? };
-        Ok(Self { chain, size: (0, 0), converter: None })
+        Ok(Self::new(chain))
     }
 
-    fn draw(&mut self, gpu: &Gpu, picture: Picture<'_>, size: (u32, u32)) -> Result<()> {
+    fn draw(&mut self, gpu: &Gpu, picture: Picture<'_>, size: (u32, u32), corners: Corners) -> Result<()> {
+        self.corners = corners;
         if size.0 == 0 || size.1 == 0 {
             self.size = size;
             return Ok(()); // Out of sight.
@@ -579,10 +600,16 @@ impl Screen {
         if self.converter.as_ref().is_none_or(|(_, input)| *input != stored) {
             self.converter = Some((Converter::new(gpu, stored, Colour::Video, size, Colour::Rgb)?, stored));
         }
+        if self.cutter.as_ref().is_none_or(|cutter| !cutter.fits(corners, size)) {
+            self.cutter = Cutter::new(gpu, corners, size)?;
+        }
         let (converter, _) = self.converter.as_ref().context("no converter")?;
         unsafe {
             let back: ID3D11Texture2D = self.chain.GetBuffer(0)?;
             converter.draw(gpu, picture.texture, 0, picture.visible, &back)?;
+            if let Some(cutter) = &self.cutter {
+                cutter.cut(&back)?;
+            }
             self.chain.Present(0, DXGI_PRESENT(0)).ok()?;
         }
         Ok(())

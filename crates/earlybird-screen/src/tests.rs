@@ -77,10 +77,7 @@ fn decode(gpu: &Gpu, frames: &[VideoFrame]) -> ((u32, u32), Vec<u8>) {
     converter.draw(gpu, picture.texture, 0, picture.visible, &shown).unwrap();
     let pixels = gpu
         .read(&shown, |data, pitch| {
-            (0..height as usize)
-                .flat_map(|row| unsafe { std::slice::from_raw_parts(data.add(row * pitch), width as usize * 4) })
-                .copied()
-                .collect()
+            (0..height as usize).flat_map(|row| &data[row * pitch..][..width as usize * 4]).copied().collect()
         })
         .unwrap();
     ((width, height), pixels)
@@ -269,6 +266,46 @@ fn the_test_pattern_can_be_previewed() {
         assert_pixel(&picture.pixels, 192, (12 + 3 * 24, 80), BARS[3]);
     }
     assert!(found.recv_blocking().is_err());
+}
+
+#[test]
+fn a_camera_is_shared_and_seen_in_a_preview() {
+    let folder = tempfile::tempdir().unwrap();
+    let film = folder.path().join("camera.mp4");
+    crate::camera::tests::write_film(&film, (640, 480)).unwrap();
+    let source = Source::Camera { id: format!("file:{}", film.display()), name: "Camera".into() };
+    // Both at once, as when we go live: most cameras could not be opened twice.
+    let (sender, pictures) = async_channel::bounded(1);
+    let _preview = Preview::start(source.clone(), (320, 240), 15, sender).unwrap();
+    let picture = pictures.recv_blocking().unwrap().unwrap();
+    assert_eq!((picture.width, picture.height), (320, 240));
+    let (red, blue, white) = ([0, 0, 255], [255, 0, 0], [255, 255, 255]);
+    for (at, colour) in [((80, 180), red), ((240, 180), blue), ((80, 20), white), ((240, 20), white)] {
+        assert_pixel(&picture.pixels, 320, at, colour);
+    }
+    let (sender, frames) = async_channel::bounded(64);
+    let (sound, heard) = async_channel::unbounded();
+    let settings = ShareSettings { fps: 30, quality: Quality::P1080 };
+    let share = Share::start(source, settings, sender, Some(sound)).unwrap();
+    let received = receive(&frames, Duration::from_millis(500));
+    assert!(received.len() > 5, "{} frames", received.len());
+    assert!(heard.is_closed() && share.sound_problem().is_none(), "a camera has no sound");
+    {
+        let _media = Media::start().unwrap();
+        let gpu = Gpu::new().unwrap();
+        let ((width, height), pixels) = decode(&gpu, &received);
+        assert_eq!((width, height), (640, 480));
+        for (at, colour) in [((160, 360), red), ((480, 360), blue), ((320, 40), white)] {
+            assert_pixel(&pixels, width, at, colour);
+        }
+    }
+    // The film is over soon, as if someone pulled the plug.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while share.problem().is_none() {
+        assert!(Instant::now() < deadline, "still going");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(share.problem().unwrap().contains("camera is gone"), "{:?}", share.problem());
 }
 
 #[test]

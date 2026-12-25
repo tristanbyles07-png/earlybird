@@ -4,6 +4,7 @@
 mod about;
 mod app;
 mod automod;
+mod birds;
 mod card;
 mod channels;
 mod chat;
@@ -19,12 +20,17 @@ mod format;
 mod friends;
 mod gallery;
 mod golive;
+mod guard;
 mod home;
 mod install;
+#[cfg(feature = "driver")]
+mod larger;
 mod looks;
 mod members;
 mod memory;
+mod mirror;
 mod model;
+mod mood;
 mod notices;
 mod order;
 mod pages;
@@ -32,10 +38,13 @@ mod part;
 mod pictures;
 mod popout;
 mod profile;
+mod replies;
 mod roles;
 mod screen;
+mod search;
 mod server;
 mod settings;
+mod shown;
 mod sidebar;
 mod simple;
 mod skies;
@@ -75,6 +84,7 @@ actions!(
     earlybird,
     [
         QuickSwitch,
+        SearchMessages,
         NextChannel,
         PreviousChannel,
         ToggleMembers,
@@ -116,6 +126,7 @@ impl Render for StartError {
 }
 
 fn main() {
+    guard::start();
     let dir = data_dir();
     let asked = |what: &str| std::env::args().nth(1).is_some_and(|word| word == what);
     if asked(install::REMOVE) {
@@ -141,6 +152,7 @@ fn main() {
         cx.set_global(gallery::Clock::default());
         cx.bind_keys([
             KeyBinding::new("ctrl-k", QuickSwitch, None),
+            KeyBinding::new("ctrl-f", SearchMessages, None),
             KeyBinding::new("alt-down", NextChannel, None),
             KeyBinding::new("alt-up", PreviousChannel, None),
             KeyBinding::new("ctrl-u", ToggleMembers, None),
@@ -163,7 +175,7 @@ fn main() {
         .detach();
         let (display_id, window_bounds) =
             memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
-        let ready = |client: &Client| client.node().display_name().is_some() && tray::stays(&client.node());
+        let ready = |client: &Client| client.node().display_name().is_some();
         let hidden = hidden && client.as_ref().is_ok_and(ready);
         let options = WindowOptions {
             show: !hidden,
@@ -177,6 +189,8 @@ fn main() {
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
                 main_window.set(Some(window.window_handle().window_id()));
+                #[cfg(feature = "driver")]
+                larger::than_the_screen(window);
                 cx.new(|cx| app::Earlybird::new(client, dir, reach, hidden, window, cx))
             })
             .detach_and_log_err(cx),

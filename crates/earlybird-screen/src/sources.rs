@@ -1,4 +1,4 @@
-//! What can be shared: each screen, and each open window of another program.
+//! What can be shared: each screen, and each open window of another program. Cameras are found elsewhere.
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -27,6 +27,11 @@ pub enum Source {
         title: String,
         minimized: bool,
     },
+    /// The id is what Windows calls it.
+    Camera {
+        id: String,
+        name: String,
+    },
     /// A made-up screen, for tests and test builds.
     Pattern,
 }
@@ -37,6 +42,7 @@ impl Source {
             Source::Screen { number, main: true, .. } => format!("Screen {number} (main)"),
             Source::Screen { number, .. } => format!("Screen {number}"),
             Source::Window { title, .. } => title.clone(),
+            Source::Camera { name, .. } => name.clone(),
             Source::Pattern => "Test pattern".into(),
         }
     }
@@ -51,6 +57,7 @@ pub fn sources() -> Vec<Source> {
 
 fn screens() -> Vec<Source> {
     unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
+        // SAFETY: it is the list below, which Windows hands back and nothing else touches until it has gone through all.
         let found = unsafe { &mut *(found.0 as *mut Vec<HMONITOR>) };
         found.push(monitor);
         true.into()
@@ -84,6 +91,7 @@ fn screens() -> Vec<Source> {
 
 fn windows() -> Vec<Source> {
     unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: as for the screens.
         let found = unsafe { &mut *(found.0 as *mut Vec<Source>) };
         if let Some(source) = describe(window) {
             found.push(source);
@@ -141,6 +149,7 @@ pub(crate) fn program_of(handle: isize) -> u32 {
         inside: u32,
     }
     unsafe extern "system" fn each(child: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: as for the screens.
         let search = unsafe { &mut *(search.0 as *mut Search) };
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(child, Some(&mut process)) };

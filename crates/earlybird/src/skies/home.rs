@@ -1,7 +1,7 @@
-//! Home in Skies: a tall panel for each server, with its view, who is in voice and what was said last; and one for our
-//! own conversations.
+//! Home in Skies: a tall panel for each server, with its view, who is in voice, and what was said last with a box to
+//! answer it; and one for our own conversations.
 
-use earlybird_core::{ChannelKind, EventId, ServerId};
+use earlybird_core::{EventId, ServerId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -15,8 +15,8 @@ use super::wire::{Seat, Wire, named, wire};
 use super::{GOLD, Ink, Kind, button, count, frame, link_on, side};
 use crate::app::{Earlybird, unread};
 use crate::friends::Tab;
-use crate::model;
 use crate::order::movable;
+use crate::replies::{self, LINE, Last, WHO};
 use crate::voice::occupants;
 use crate::{channels, dialogs, talks};
 
@@ -41,14 +41,14 @@ struct Panel {
     /// How much is new, and in which channel.
     new: usize,
     new_in: Option<String>,
-    /// Who said what last, if nobody is in voice.
-    said: Option<(String, String)>,
+    said: Option<Last>,
     rooms: Vec<(EventId, String)>,
 }
 
 fn gather(app: &Earlybird, server: ServerId) -> Option<Panel> {
     let here = frame::here(app, &server);
     let in_use = channels::rooms_in_use(app, server);
+    let said = app.last_on(&server);
     let node = app.client.node();
     let state = node.server(&server)?;
     let listed: Vec<_> = channels::listed(&node, state, None)
@@ -56,14 +56,6 @@ fn gather(app: &Earlybird, server: ServerId) -> Option<Panel> {
         .map(|channel| (unread(&node, &server, &channel.id), channel))
         .collect();
     let new_in = listed.iter().filter(|(new, _)| *new > 0).max_by_key(|(new, _)| *new);
-    let newest = state
-        .channels_of(ChannelKind::Text)
-        .filter_map(|channel| Some((state.messages(&channel.id).last()?, channel)))
-        .max_by_key(|(message, _)| message.ts);
-    let said = newest.map(|(message, channel)| {
-        let who = if message.author == node.me() { "You".to_owned() } else { state.name_of(&message.author) };
-        (format!("{who} in {}", channel.name), model::preview(state, &message.text))
-    });
     Some(Panel {
         server,
         name: state.name.clone(),
@@ -208,47 +200,78 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         start: None,
         names: false,
         ink: rgb(colours.open.near).into(),
+        sun: colours.sun,
         gold: rgb(GOLD).into(),
+        plates: false,
     };
     let seats = there.into_iter().map(Seat::in_voice).collect();
     let wire = wire(app, hang, seats, 1000 * (n + 1), cx);
     let wire = div().absolute().left_0().top(px(high - (0.388 * high).min(270.) - 100.)).child(wire);
 
-    let bold = |text: String| {
-        div().truncate().text_size(px(17.)).line_height(px(23.)).font_weight(FontWeight::BOLD).child(text)
+    // What there is room for on the land, below the wire: who is in voice, what was said, and a box to answer it.
+    let room_high = (0.388 * high).min(270.) - 24.;
+    let in_low = high < 400.;
+    let talking = room.map(|(id, room)| {
+        let joined = ours == Some((server, id));
+        let doing = match showing {
+            Some(name) if names.len() > 1 => format!("{name} shows their screen"),
+            Some(name) => format!("{name} shows their screen in {room}"),
+            None if names.len() > 1 => format!("{} are talking", named(&names)),
+            None => format!("{} is in {room}", named(&names)),
+        };
+        (id, room, joined, line(doing))
+    });
+    let box_high = if in_low { 40. } else { 44. };
+    let beside = wide >= 330.;
+    let voice_high = match &talking {
+        Some((_, _, false, _)) if !beside => LINE + 8. + 44.,
+        Some((_, _, false, _)) => 44.,
+        Some(_) => LINE,
+        None => 0.,
     };
-    let bottom = match room {
-        Some((id, room)) => {
-            let doing = match showing {
-                Some(name) if names.len() > 1 => format!("In {room}, {name} shows their screen"),
-                Some(_) => format!("Showing their screen in {room}"),
-                None if names.len() > 1 => format!("Talking in {room}"),
-                None => format!("In {room}"),
-            };
-            let words = div().child(bold(named(&names))).child(line(doing));
-            if ours == Some((server, id)) {
-                words
-            } else {
-                let join = button(("join", n), Kind::Main, cx)
-                    .mt(px(14.))
-                    .h(px(48.))
-                    .px(px(20.))
-                    .max_w_full()
-                    .label(format!("Join {room}"))
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        // Without leaving home.
-                        cx.stop_propagation();
-                        app.join_voice(server, id, window, cx);
-                    }));
-                words.child(div().flex().child(join))
-            }
+    let gap = if in_low { 6. } else { 10. };
+    let answer = said.as_ref().and_then(|last| replies::write(app, server, &name, last, box_high, cx));
+    let fits = |lines: f32, answer: bool, voice: f32| {
+        let below = [(answer, box_high), (voice > 0., voice)];
+        let below: f32 = below.iter().filter(|(there, _)| *there).map(|(_, high)| gap + high).sum();
+        WHO + lines * LINE + below <= room_high
+    };
+    // Whoever is in voice sits on the wire as well, so words about them give way first. Then the box does, as a click on
+    // what was said goes to where it can be answered. Once something is written in it, it stays, and the way in goes.
+    let both = fits(1., answer.is_some(), voice_high.min(44.));
+    let talking = talking.filter(|_| both || !app.is_answering(&server));
+    let voice_high = if talking.is_some() { voice_high } else { 0. };
+    let answer = answer.filter(|_| both || talking.is_none());
+    let words = fits(1., answer.is_some(), voice_high);
+    let lines = if fits(2., answer.is_some(), voice_high) { 2 } else { 1 };
+    let talking = talking.map(|(id, room, joined, doing)| {
+        let join = (!joined).then(|| {
+            button(("join", n), Kind::Main, cx).flex_none().max_w_full().label(format!("Join {room}")).on_click(
+                cx.listener(move |app, _, window, cx| {
+                    // Without leaving home.
+                    cx.stop_propagation();
+                    app.join_voice(server, id, window, cx);
+                }),
+            )
+        });
+        let doing = (words || beside).then(|| doing.min_w_0());
+        if beside {
+            div().flex().items_center().justify_between().gap_3().children(doing).children(join)
+        } else {
+            div().flex().flex_col().items_start().gap(px(8.)).children(doing.map(|this| this.w_full())).children(join)
         }
-        None => match said {
-            Some((who, text)) => div().child(bold(who)).child(line(text)),
-            None => div(),
-        },
-    };
-    let bottom = bottom.absolute().left(px(24.)).right(px(20.)).bottom(px(24.));
+    });
+    let bottom = div()
+        .absolute()
+        .left(px(24.))
+        .right(px(20.))
+        .bottom(px(24.))
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+        .children(said.map(|last| replies::said(server, &name, &last, lines, cx)))
+        .children(answer)
+        .children(talking);
     let panel = poster(app, Some(server), n, view, sky::PANEL, wide, high, cx)
         .child(top)
         .child(wire)

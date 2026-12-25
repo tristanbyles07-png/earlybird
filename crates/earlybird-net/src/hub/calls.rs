@@ -139,6 +139,15 @@ impl Hub {
                     self.changed();
                 }
             }
+            Datagram::Mood(mood) => {
+                if !lock(&self.shared.node).people().contains(&from) {
+                    return;
+                }
+                let before = lock(&self.shared.status).moods.insert(from, (mood, Instant::now()));
+                if before.map(|(mood, _)| mood).unwrap_or_default() != mood {
+                    self.changed();
+                }
+            }
             Datagram::Sound { channel, sound, number } => {
                 let Some(spot) = self.listening_to(&from, channel) else { return };
                 let node = lock(&self.shared.node);
@@ -212,19 +221,24 @@ impl Hub {
 
     /// Tells everyone connected what we are doing. Those who come later hear it the next time.
     pub(super) fn tell_status(&self) {
-        let status = encode(&Datagram::Status(lock(&self.shared.status).mine.clone()));
+        let (status, mood) = {
+            let board = lock(&self.shared.status);
+            (encode(&Datagram::Status(board.mine.clone())), encode(&Datagram::Mood(board.mood)))
+        };
         let peers = lock(&self.peers);
         let known = lock(&self.shared.node).people();
         for (_, peer) in peers.iter().filter(|(key, _)| known.contains(*key)) {
             let _ = peer.connection.send_datagram(status.clone());
+            let _ = peer.connection.send_datagram(mood.clone());
         }
     }
 
     pub(super) fn forget_statuses(&self) {
         let mut board = lock(&self.shared.status);
-        let before = board.others.len();
+        let before = board.others.len() + board.moods.len();
         board.others.retain(|_, (_, heard)| heard.elapsed() < STATUS_LIFETIME);
-        let changed = board.others.len() != before;
+        board.moods.retain(|_, (_, heard)| heard.elapsed() < STATUS_LIFETIME);
+        let changed = board.others.len() + board.moods.len() != before;
         drop(board);
         if changed {
             self.changed();

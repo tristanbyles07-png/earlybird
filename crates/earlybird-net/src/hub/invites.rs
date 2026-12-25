@@ -119,8 +119,12 @@ impl Hub {
     pub(super) fn tell_friend(&self, key: &Key) {
         let peers = lock(&self.peers);
         let Some(peer) = peers.get(key) else { return };
-        if let Some(said) = lock(&self.shared.node).friend_news_for(key) {
-            let _ = peer.frames.send(Frame::Friend(said));
+        let node = lock(&self.shared.node);
+        if let Some(said) = node.friend_news_for(key) {
+            peer.frames.send(Frame::Friend(said));
+        }
+        if let Some(bird) = node.bird_for(key) {
+            peer.frames.send(Frame::Bird(bird));
         }
     }
 

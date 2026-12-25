@@ -207,7 +207,9 @@ fn poster(app: &Earlybird, server: ServerId, n: usize, row: &Row, cx: &mut Conte
         start: None,
         names: false,
         ink: rgb(view.colours().open.near).into(),
+        sun: view.colours().sun,
         gold: rgb(GOLD).into(),
+        plates: false,
     };
     let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone()) };
     let wire = wire(app, hang, row.going.iter().map(coming).collect(), 30_000, cx);
@@ -520,6 +522,9 @@ impl Earlybird {
                 })
                 .collect()
         };
+        if self.is_undisturbed() {
+            return;
+        }
         for (server, title, when) in found {
             let app = cx.entity();
             let note = Notification::info(format!("{title}, {when}")).autohide(false).on_click(move |_, window, cx| {

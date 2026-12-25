@@ -69,8 +69,8 @@ impl Gpu {
         texture.context("Windows made no texture")
     }
 
-    /// Copies a texture back to ordinary memory and passes it, with its row length, to `read`.
-    pub fn read<T>(&self, texture: &ID3D11Texture2D, read: impl FnOnce(*const u8, usize) -> T) -> Result<T> {
+    /// Copies a texture back to ordinary memory and passes it, with how far apart its rows start, to `read`.
+    pub fn read<T>(&self, texture: &ID3D11Texture2D, read: impl FnOnce(&[u8], usize) -> T) -> Result<T> {
         let mut description = D3D11_TEXTURE2D_DESC::default();
         unsafe { texture.GetDesc(&mut description) };
         description.Usage = D3D11_USAGE_STAGING;
@@ -85,9 +85,20 @@ impl Gpu {
             self.context.CopyResource(&staging, texture);
             self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
         }
-        let value = read(mapped.pData as *const u8, mapped.RowPitch as usize);
+        let (width, height, apart) =
+            (description.Width as usize, description.Height as usize, mapped.RowPitch as usize);
+        let (row, rows) = match description.Format {
+            // The colours follow the brightness, in half as many rows.
+            DXGI_FORMAT_NV12 => (width, height + height / 2),
+            _ => (width * 4, height),
+        };
+        let value = (!mapped.pData.is_null() && apart >= row && rows > 0).then(|| {
+            // SAFETY: Windows has `rows` rows there until `Unmap`, each `apart` after the one before. The last ends with
+            // what is in it. Nobody else has this texture, so nothing changes meanwhile.
+            read(unsafe { std::slice::from_raw_parts(mapped.pData.cast(), apart * (rows - 1) + row) }, apart)
+        });
         unsafe { self.context.Unmap(&staging, 0) };
-        Ok(value)
+        value.context("Windows gave nothing to read")
     }
 }
 

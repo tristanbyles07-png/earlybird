@@ -74,7 +74,7 @@ impl Capture {
                 unsafe { interop.CreateForWindow(HWND(handle as *mut _)) }
                     .context("that window cannot be captured (it may have closed, or belong to an administrator)")?
             }
-            Source::Pattern => bail!("the test pattern is not captured"),
+            Source::Camera { .. } | Source::Pattern => bail!("Windows does not capture that"),
         };
         let dxgi: IDXGIDevice = gpu.device.cast()?;
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }?.cast()?;

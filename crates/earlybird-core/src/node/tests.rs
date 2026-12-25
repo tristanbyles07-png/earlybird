@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AssetKind, AutoMod, ChannelKind, Checked, Custom, EventId, Gathering, MAX_PICTURE_BYTES, Pictures, Power, Rank,
-    RoleInfo, Talk, TalkId, TicketProof, picture_id,
+    AssetKind, AutoMod, Bird, ChannelKind, Checked, Custom, EventId, Gathering, MAX_PICTURE_BYTES, Part, Pictures,
+    Power, Rank, RoleInfo, Talk, TalkId, TicketProof, picture_id,
 };
 use std::time::Instant;
 use tempfile::TempDir;
@@ -9,6 +9,8 @@ use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 mod compat;
+mod limits;
+mod locking;
 mod mail;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -251,6 +253,8 @@ fn how_a_long_history_opens() {
     });
     let mut events = bo.missing_for(&server, &ada.vector(&server));
     events.extend(side_by_side(more.collect(), |body| SignedEvent::sign(&body, &bo.secret).ok()));
+    // Nobody says that much in a day.
+    ada.gate.limits.a_day = u64::MAX / DAY;
     let start = Instant::now();
     ada.ingest(server, Checked::all(events), true).unwrap();
     println!("{MESSAGES} messages taken in: {:.0?}", start.elapsed());
@@ -533,6 +537,100 @@ fn a_restored_identity_gets_its_pictures_back() {
     assert_eq!(fresh.missing_pictures(), [(photo, vec![ada.me()])], "the picture itself comes from a friend");
 }
 
+#[test]
+fn birds_are_known_on_servers_and_to_friends() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let owl = Bird::default().with(Part::Kind, 1).with(Part::Hat, 4);
+    assert_eq!((ada.my_bird(), ada.server(&server).unwrap().bird_of(&ada.me())), (None, None));
+    assert_eq!(ada.set_my_bird(owl).unwrap().len(), 1);
+    assert!(ada.set_my_bird(owl).unwrap().is_empty(), "nothing changed, so there is nothing to say");
+    both(&mut ada, &mut bo, server);
+    assert_eq!(bo.server(&server).unwrap().bird_of(&ada.me()), Some(owl));
+
+    // Someone who joins with one says so, and an identity that is restored gets its own back.
+    let (_c, mut cy) = person("Cy");
+    cy.set_my_bird(owl.with(Part::Hat, 0)).unwrap();
+    cy.join(ada.invite(server, DAY).unwrap()).unwrap();
+    both(&mut ada, &mut cy, server);
+    assert_eq!(ada.server(&server).unwrap().bird_of(&cy.me()), Some(owl.with(Part::Hat, 0)));
+    let dir = TempDir::new().unwrap();
+    let mut fresh = Node::open(dir.path()).unwrap();
+    fresh.restore(&ada.backup()).unwrap();
+    fresh.join(bo.invite(server, DAY).unwrap()).unwrap();
+    both(&mut bo, &mut fresh, server);
+    assert_eq!(fresh.my_bird(), Some(owl));
+}
+
+#[test]
+fn friends_know_each_others_birds_without_a_server() {
+    let (_a, mut ada, b, mut bo) = two_strangers();
+    let (at_ada, at_bo) = (ada.me(), bo.me());
+    let owl = Bird::default().with(Part::Kind, 1);
+    ada.set_my_bird(owl).unwrap();
+    assert!(ada.bird_for(&at_bo).is_none() && !bo.take_bird(at_ada, owl).unwrap(), "they are strangers");
+    ada.ask_friend(at_bo, "Bo", Some(CODE), "").unwrap();
+    meet(&mut ada, &mut bo);
+    assert_eq!(ada.bird_for(&at_bo), Some(owl));
+    assert!(bo.take_bird(at_ada, owl).unwrap() && !bo.take_bird(at_ada, owl).unwrap());
+    bo.answer_friend(at_ada, true).unwrap();
+    meet(&mut ada, &mut bo);
+    let talk = ada.open_talk(at_bo).unwrap();
+    ada.post(talk, talk, "hello", None).unwrap();
+    hand_over(&mut ada, &mut bo, &[]);
+    assert_eq!(bo.server(&talk).unwrap().bird_of(&at_ada), Some(owl));
+    drop(bo);
+    let bo = Node::open(b.path()).unwrap();
+    assert_eq!(bo.bird_of_friend(&at_ada), Some(owl));
+}
+
+#[test]
+fn messages_are_pinned_by_those_who_look_after_them() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let channel = general(&ada, server);
+    let pinned = |node: &Node| -> Vec<String> {
+        node.server(&server).unwrap().pinned(&channel).map(|message| message.text.clone()).collect()
+    };
+    let first = ada.post(server, channel, "the address", None).unwrap().id();
+    let second = ada.post(server, channel, "the time", None).unwrap().id();
+    both(&mut ada, &mut bo, server);
+    assert!(bo.pin(server, first, true).is_err(), "Bo is only a member");
+    for id in [first, second, first] {
+        ada.pin(server, id, true).unwrap();
+    }
+    both(&mut ada, &mut bo, server);
+    assert_eq!(pinned(&bo), ["the address", "the time"], "each once, the last one first");
+    ada.edit(server, second, "another time").unwrap();
+    ada.pin(server, first, false).unwrap();
+    both(&mut ada, &mut bo, server);
+    assert_eq!(pinned(&bo), ["another time"]);
+    ada.delete(server, second).unwrap();
+    both(&mut ada, &mut bo, server);
+    assert!(pinned(&bo).is_empty() && !bo.server(&server).unwrap().is_pinned(&second));
+    assert!(ada.pin(server, second, true).is_err(), "it is gone");
+
+    // So many, and no more. What takes the place of another needs no room.
+    let ids: Vec<_> = (0..51).map(|n| ada.post(server, channel, &format!("{n}"), None).unwrap().id()).collect();
+    ids[..50].iter().for_each(|id| drop(ada.pin(server, *id, true).unwrap()));
+    assert!(ada.pin(server, ids[50], true).is_err());
+    ada.pin(server, ids[3], true).unwrap();
+    ada.delete(server, ids[7]).unwrap();
+    ada.pin(server, ids[50], true).unwrap();
+}
+
+#[test]
+fn anyone_in_a_private_conversation_may_pin() {
+    let (_a, mut ada, _b, mut bo, _) = two_members();
+    let talk = ada.open_talk(bo.me()).unwrap();
+    ada.post(talk, talk, "the key is under the mat", None).unwrap();
+    let b = bo.me();
+    hand_over(&mut ada, &mut bo, &[b]);
+    let id = bo.server(&talk).unwrap().messages(&talk)[0].id;
+    bo.pin(talk, id, true).unwrap();
+    let a = ada.me();
+    hand_over(&mut bo, &mut ada, &[a]);
+    assert!(ada.server(&talk).unwrap().is_pinned(&id));
+}
+
 /// Whatever is quicker than starting over must come to the same. Events of every kind arrive one by one, shuffled a
 /// little or a lot.
 #[test]
@@ -583,6 +681,7 @@ fn late_events_come_to_the_same_as_a_full_replay() {
             (7, _) if chosen == 0 && random(2) == 0 => who.give_role(server, helper, bo_key, None).map(drop),
             (7, _) if chosen == 0 => who.take_role(server, helper, bo_key).map(drop),
             (8, _) if n % 5 == 0 => who.create_channel(server, &format!("Room {n}")).map(|e| places.push(e.id())),
+            (10, Some(id)) => who.pin(server, id, random(3) > 0).map(drop),
             (9, Some(id)) => who.post(server, place, &format!("answer {n}"), Some(id)).map(|e| said.push(e.id())),
             _ => who.post(server, place, &format!("say {n}"), None).map(|e| said.push(e.id())),
         };

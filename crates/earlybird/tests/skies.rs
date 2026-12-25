@@ -91,7 +91,7 @@ fn a_look_at_everything() {
     ada.key("escape");
     pause(200);
     assert!(!ada.shows("Server settings"), "Esc closes the menu");
-    ada.click("Home");
+    ada.go_home();
     pause(300);
     for server in ["Climbing", "Family"] {
         ada.add("add-create");
@@ -99,7 +99,7 @@ fn a_look_at_everything() {
         ada.key("enter");
         until("there is a server", || ada.shows("Voice channel Lounge"));
         pause(400);
-        ada.click("Home");
+        ada.go_home();
         until("home again", || !ada.shows("Voice channel Lounge"));
     }
     pause(6500);
@@ -109,7 +109,7 @@ fn a_look_at_everything() {
     } else {
         ada.go_to("Friends");
         ada.click("Voice channel Lounge");
-        ada.click("Home");
+        ada.go_home();
     }
     until("in the call from home", || ada.shows("Voice connected: Lounge · Friends"));
     pause(700);
@@ -118,10 +118,42 @@ fn a_look_at_everything() {
     pause(500);
     ada.picture("call");
     if in_skies {
+        // One click on the crow has the servers slide out, another has them go back.
+        ada.press("home");
+        until("the servers are out", || ada.shows("Server Climbing") && ada.shows("Server Friends, open"));
+        pause(800);
+        ada.picture("servers");
+        ada.press("home");
+        until("they are gone", || !ada.shows("Server Climbing") && ada.shows("Server menu"));
+        ada.press("home");
+        until("they are out again", || ada.shows("Server Family"));
+        ada.key("escape");
+        until("Esc puts them away", || !ada.shows("Server Family"));
+        ada.click("Voice channel Lounge");
+        until("the page of the call is open", || ada.part("lounge").is_some() && ada.part("chat").is_none());
+        pause(700);
+        ada.picture("lounge");
+        ada.click("Show the chat beside it");
+        until("the chat is beside it", || ada.part("chat").is_some());
+        pause(400);
+        ada.picture("lounge-chat");
+        ada.click("Hide the chat");
+        until("it has gone", || ada.part("chat").is_none());
+        ada.click(if ada.shows("Day") { "Day" } else { "Night" });
+        pause(500);
+        ada.picture("lounge-other-light");
+        ada.click(if ada.shows("Day") { "Day" } else { "Night" });
+        ada.resize((900, 560));
+        pause(600);
+        ada.picture("lounge-small");
+        ada.resize(SIZE);
+        ada.click("Channel general");
+        until("the chat is open", || ada.part("chat").is_some() && ada.part("lounge").is_none());
+        pause(300);
         ada.click(if ada.shows("Day") { "Day" } else { "Night" });
         pause(500);
         ada.picture("call-other-light");
-        ada.click("Home");
+        ada.go_home();
         pause(400);
         ada.picture("home-other-light");
         ada.go_to("Friends");
@@ -133,7 +165,7 @@ fn a_look_at_everything() {
     pause(300);
     ada.picture("small-members");
     ada.press("toggle-members");
-    ada.click("Home");
+    ada.go_home();
     pause(400);
     ada.picture("small-home");
     ada.resize((1920, 1080));
@@ -150,6 +182,27 @@ fn page(desk: &Desk, kind: &str, page: &str) {
     until("the page is open", || desk.shows(&format!("{kind}: {page}")));
     pause(300);
     desk.picture(&page.to_lowercase().replace([' ', ','], "-"));
+}
+
+/// Chooses what lies behind the messages one sends, on the page that is open.
+fn own_messages(ada: &Desk) {
+    let behind = |name: &str| format!("Your messages: {name}");
+    assert!(ada.shows(&behind("As the view behind them, chosen")));
+    ada.tell("move id:page");
+    ada.tell("scroll 760 450 0 -2000");
+    pause(300);
+    ada.click(&behind("Sea after rain"));
+    until("two other colours", || ada.shows(&behind("Sea after rain, chosen")));
+    ada.click(&behind("Gold"));
+    until("one colour", || ada.shows(&behind("Gold, chosen")));
+    pause(300);
+    ada.picture("own-colour-by-day");
+    ada.press("mix");
+    until("one can mix a colour", || ada.shows("HSLA"));
+    pause(300);
+    ada.picture("own-colour-mixed");
+    ada.key("escape");
+    until("the picker closes", || !ada.shows("HSLA"));
 }
 
 #[test]
@@ -277,6 +330,9 @@ fn a_look_at_the_settings() {
     ada.click(if in_skies { "Light: Day" } else { "Light" });
     pause(400);
     ada.picture("look-by-day");
+    if in_skies {
+        own_messages(&ada);
+    }
     page(&ada, "Settings", "You");
     // Over to the other design and back, with the page still open.
     let (own, other) = if in_skies { ("Skies", "Simple") } else { ("Simple", "Skies") };
@@ -291,11 +347,20 @@ fn a_look_at_the_settings() {
     pause(300);
     ada.key("escape");
     pause(300);
-    ada.click("Home");
+    ada.go_home();
     pause(300);
     ada.click("Friends");
     pause(500);
     ada.picture("friends");
+    if in_skies {
+        // Her own words are on the colour she chose, also when she comes back.
+        let ada = Desk::open_with(ada.close(), "skies-settings", "ada-again", SIZE, &[]);
+        until("she is back", || ada.shows("Server Night owls") || ada.shows("Night owls"));
+        ada.go_to("Night owls");
+        until("her words are there", || ada.shows("Ada: Who is awake?"));
+        pause(400);
+        ada.picture("own-colour");
+    }
 }
 
 #[test]
@@ -312,7 +377,10 @@ fn the_design_changes_in_the_middle_of_a_call() {
         desk.click("Voice channel Lounge");
         until("in the call", || desk.shows(CALL));
     }
-    ada.click("Channel general");
+    // Joining opened the page of the call.
+    for desk in [&ada, &bo] {
+        desk.click("Channel general");
+    }
     let with_him = || ["Ada in voice", "Ada in voice, speaking"].iter().any(|label| bo.shows(label));
     until("Bo has her with him", with_him);
     say(&ada, "Ada", "one moment", &[&ada, &bo]);

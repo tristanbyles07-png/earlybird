@@ -1,11 +1,14 @@
 //! The settings of the app, each on a page of its own.
 
+use std::time::Duration;
+
 use earlybird_core::Key;
 use earlybird_net::Reach;
-use earlybird_voice::{DeviceInfo, Noise};
+use earlybird_voice::{DeviceInfo, Noise, keys};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Selectable};
@@ -13,18 +16,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
+use crate::birds::maker::{DOT, ringed, rings, row_of};
 use crate::design::{Design, Light, corner, letters, quietly};
 use crate::format::{day_label, hex, local};
 use crate::notices::Messages;
 use crate::pages::{self, boxed, head, note, part};
+use crate::skies::ours::{self, Ours};
+use crate::skies::view::View;
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, notices, sounds, tray, voice};
+use crate::{chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     You,
+    Bird,
     Look,
     Voice,
     Sounds,
@@ -37,8 +44,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [(Self, IconName, &'static str); 10] = [
+    pub const ALL: [(Self, IconName, &'static str); 11] = [
         (Self::You, IconName::CircleUserRound, "You"),
+        (Self::Bird, IconName::Bird, "Your bird"),
         (Self::Look, IconName::Palette, "Look"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
@@ -51,8 +59,9 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 11] = [
+const SHORTCUTS: [(&str, &str); 12] = [
     ("Ctrl+K", "Find a server, channel, person or setting"),
+    ("Ctrl+F", "Search what was said"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),
@@ -73,6 +82,8 @@ pub struct Settings {
     voice: Option<VoiceParts>,
     /// Whether Windows holds our notifications back.
     held_back: bool,
+    /// Mixes a colour for our own messages.
+    mixer: Option<(Entity<ColorPickerState>, Subscription)>,
     /// Draws how far an update is.
     _updates: Subscription,
 }
@@ -81,6 +92,8 @@ struct VoiceParts {
     /// What the microphone and the speakers in use are called.
     names: [SharedString; 2],
     gauge: Entity<Gauge>,
+    /// Waits for the key that is to be held to talk.
+    picking: Option<Task<()>>,
 }
 
 /// Microphones first, and then speakers.
@@ -107,18 +120,31 @@ fn in_use(chosen: &str, found: &[DeviceInfo]) -> String {
 /// The page itself.
 pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Context<Earlybird>) -> AnyView {
     let (entity, me) = (cx.entity(), app.client.node().me());
-    let updates = app.updates.clone();
+    let (updates, ours) = (app.updates.clone(), app.ours);
     let voice = (section == Section::Voice).then(|| {
         let chosen = |key| app.client.node().setting(key).unwrap_or_default();
         let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
-        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx) }
+        VoiceParts { names, gauge: soundcheck::gauge(app, window, cx), picking: None }
     });
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
         let held_back = section == Section::Away && notices::are_held_back();
-        Settings { app: entity, me, open: section, voice, held_back, _updates: updates }
+        let mixer = (section == Section::Look).then(|| mixer(ours, window, cx));
+        Settings { app: entity, me, open: section, voice, held_back, mixer, _updates: updates }
     });
     settings.into()
+}
+
+fn mixer(ours: Ours, window: &mut Window, cx: &mut Context<Settings>) -> (Entity<ColorPickerState>, Subscription) {
+    let Ours::Plain(now) = ours else { return mixer(Ours::Plain(ours::PLAIN[0].1), window, cx) };
+    let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(rgb(now)));
+    let changes = cx.subscribe_in(&state, window, |this, _, event, window, cx| {
+        let ColorPickerEvent::Change(colour) = event;
+        if let Some(colour) = *colour {
+            this.act(|app, window, cx| app.use_ours(Ours::mixed(colour), window, cx), window, cx);
+        }
+    });
+    (state, changes)
 }
 
 /// The ring beside things to choose from, filled for the one chosen.
@@ -137,7 +163,7 @@ pub fn ring(on: bool, cx: &App) -> Div {
 }
 
 /// One of a few things to choose from. The one chosen stands out.
-fn choice(id: impl Into<ElementId>, label: &'static str, on: bool, cx: &App) -> Button {
+pub fn choice(id: impl Into<ElementId>, label: &'static str, on: bool, cx: &App) -> Button {
     Button::new(id).label(label).selected(on).when(on, |this| this.primary().bg(palette(cx).accent))
 }
 
@@ -209,7 +235,8 @@ impl Settings {
                         },
                     ))
                 });
-                part("LIGHT", cx).child(div().flex().gap_2().children(lights))
+                let light = part("LIGHT", cx).child(div().flex().gap_2().children(lights));
+                div().flex().flex_col().gap_6().child(light).child(self.own_messages(cx))
             }
             Design::Simple => part("THEME", cx).child(looks::chooser(&self.app, cx)),
         };
@@ -233,8 +260,77 @@ impl Settings {
             )
     }
 
+    /// What lies behind the messages we send, with one to see it on.
+    fn own_messages(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette(cx);
+        let (chosen, here) = {
+            let app = self.app.read(cx);
+            (app.ours, app.server.map_or(View::City, |id| skies::view_of(app, &id)))
+        };
+        let cell = |ours: Ours, cx: &mut Context<Self>| {
+            let icon = Icon::new(IconName::Mountain).size(px(20.)).text_color(white());
+            let inside = div()
+                .size(px(DOT))
+                .rounded_full()
+                .bg(ours.behind(here))
+                // Some are as dark as the page, or as bright.
+                .border_1()
+                .border_color(p.muted.opacity(0.45))
+                .flex()
+                .items_center()
+                .justify_center()
+                .children((ours == Ours::Here).then_some(icon));
+            let label = format!("Your messages: {}", ours.name());
+            ringed(SharedString::from(label.clone()), label, ours == chosen, DOT / 2., cx)
+                .test_support()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.use_ours(ours, window, cx), window, cx);
+                    // So that mixing goes on from there.
+                    if let (Ours::Plain(colour), Some((mixer, _))) = (ours, &this.mixer) {
+                        mixer.update(cx, |mixer, cx| mixer.set_value(rgb(colour), window, cx));
+                    }
+                }))
+                .child(inside)
+        };
+        let blends: Vec<_> =
+            std::iter::once(Ours::Here).chain(View::ALL.map(Ours::Blend)).map(|ours| cell(ours, cx)).collect();
+        let plain: Vec<_> = ours::PLAIN.iter().map(|(_, colour)| cell(Ours::Plain(*colour), cx)).collect();
+        let is_plain = matches!(chosen, Ours::Plain(_));
+        let named = |on: bool| on.then(|| chosen.name());
+        let mix = self.mixer.as_ref().map(|(mixer, _)| {
+            let opened = mixer.clone();
+            let open = Button::new("mix").label("Mix your own").on_click(move |_, _, cx| {
+                opened.update(cx, |mixer, cx| mixer.set_open(true, cx));
+            });
+            let picker = ColorPicker::new(mixer).accessibility_label("The colour you mix");
+            div().flex().items_center().gap_3().child(picker).child(open)
+        });
+        let said = div()
+            .max_w(px(420.))
+            .px(px(17.))
+            .py(px(11.))
+            .rounded(px(20.))
+            .rounded_br(px(6.))
+            .bg(chosen.behind(here))
+            .text_color(chosen.ink())
+            .child("This is how the messages you send look");
+        let shown = boxed(cx).p(px(16.)).flex().justify_end().child(said);
+        part("YOUR MESSAGES", cx)
+            .child(shown)
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(row_of("Two colours", named(!is_plain), cx).child(rings(blends)))
+                    .child(row_of("One colour", named(is_plain), cx).child(rings(plain)).children(mix)),
+            )
+            .child(note("Only you see this. Your friends choose for themselves.", cx))
+    }
+
     fn voice(&self, cx: &mut Context<Self>) -> Div {
-        let Some(VoiceParts { names, gauge }) = &self.voice else { return div() };
+        let Some(VoiceParts { names, gauge, .. }) = &self.voice else { return div() };
         let wide = px((pages::room(self.app.read(cx)).min(WIDEST) - BETWEEN) / 2.);
         let lists = [0, 1].map(|which| {
             let list = Self::device_list(which, names[which].clone(), wide, cx);
@@ -245,7 +341,7 @@ impl Settings {
             .flex_col()
             .gap_6()
             .child(div().flex().gap(px(BETWEEN)).children(lists))
-            .child(self.noise(cx))
+            .child(div().flex().gap(px(BETWEEN)).child(self.when_heard(cx).w(wide)).child(self.noise(cx).w(wide)))
             .child(gauge.clone())
             .child(note(
                 "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
@@ -289,6 +385,78 @@ impl Settings {
             voice.names[which] = name.into();
             voice.gauge.update(cx, |gauge, cx| gauge.follow_choice(window, cx));
         }
+    }
+
+    /// Whether talking is enough to be heard, or a key has to be held.
+    fn when_heard(&self, cx: &mut Context<Self>) -> Div {
+        let (by_key, key) = voice::key(&self.app.read(cx).client.node());
+        let choices = [(false, "When you speak"), (true, "While you hold a key")].map(|(this_one, label)| {
+            choice(("heard", usize::from(this_one)), label, this_one == by_key, cx)
+                .accessibility_label(format!("You are heard: {label}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.stop_picking();
+                    this.act(|app, window, cx| app.choose_key(this_one, key, window, cx), window, cx);
+                }))
+        });
+        let picking = self.voice.as_ref().is_some_and(|voice| voice.picking.is_some());
+        let name = if picking { "Press a key…".to_owned() } else { keys::name(key) };
+        let chosen = by_key.then(|| {
+            Button::new("key-to-talk")
+                .accessibility_label(format!("Key to talk: {name}"))
+                .label(name)
+                .selected(picking)
+                .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx)))
+        });
+        let about = if by_key {
+            "Works whichever program is in front, so choose one you do not type with, such as a button on the side of \
+             your mouse. The test below hears you without it."
+        } else {
+            "The microphone opens by itself when you talk."
+        };
+        part("YOU ARE HEARD", cx)
+            .child(div().flex().flex_wrap().items_center().gap_2().children(choices).children(chosen))
+            .child(note(about, cx))
+    }
+
+    fn stop_picking(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.picking = None;
+        }
+    }
+
+    /// Takes the next key that is pressed while this window is in front. Esc, or a second click, keeps the one before.
+    fn pick_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(voice) = &mut self.voice else { return };
+        if voice.picking.take().is_some() {
+            return cx.notify();
+        }
+        let held = || if cfg!(feature = "driver") { keys::pretended().into_iter().collect() } else { keys::held() };
+        voice.picking = Some(cx.spawn_in(window, async move |this, cx| {
+            // The one that pressed this button may still be down.
+            let mut before = held();
+            loop {
+                cx.background_executor().timer(Duration::from_millis(15)).await;
+                let now = held();
+                before.retain(|key| now.contains(key));
+                let new = now.into_iter().find(|key| !before.contains(key));
+                let done = this.update_in(cx, |this, window, cx| {
+                    let away = !cfg!(feature = "driver") && (!window.is_window_active() || keys::is_escape_down());
+                    if new.is_none() && !away {
+                        return false;
+                    }
+                    if let Some(key) = new.filter(|_| !away) {
+                        this.act(|app, window, cx| app.choose_key(true, key, window, cx), window, cx);
+                    }
+                    cx.notify();
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.stop_picking());
+        }));
+        cx.notify();
     }
 
     fn noise(&self, cx: &mut Context<Self>) -> Div {
@@ -428,7 +596,9 @@ impl Settings {
             ))
             .child(shown)
             .child(called);
-        div().flex().flex_col().gap_6().child(running).child(told).child(self.mailbox(cx))
+        let asleep = self.app.update(cx, |app, cx| mood::asleep_after(app, cx));
+        let asleep = part("FALL ASLEEP AFTER A QUIET", cx).child(asleep);
+        div().flex().flex_col().gap_6().child(asleep).child(running).child(told).child(self.mailbox(cx))
     }
 
     fn identity(&self, cx: &mut Context<Self>) -> Div {
@@ -622,8 +792,8 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| *name);
         let (about, page) = match self.open {
-            // Has a page of its own, in `you.rs`.
-            Section::You => return div(),
+            // They have pages of their own, in `you.rs` and `birds/maker.rs`.
+            Section::You | Section::Bird => return div(),
             Section::Look => (
                 "Two looks, one app. Everything works the same in both, and only you see which one you use.",
                 self.look(cx),

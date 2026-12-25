@@ -9,10 +9,12 @@ use iroh_base::SecretKey;
 
 mod acts;
 mod archive;
+mod birds;
 mod copy;
 mod friends;
 mod joining;
 mod kept;
+mod limits;
 mod mail;
 mod pictures;
 mod shares;
@@ -35,20 +37,22 @@ pub use talks::{CheckedLetters, Delivery, Letter};
 
 use copy::ServerData;
 use joining::looking_key;
+use limits::Gate;
 
 use crate::event::side_by_side;
 use crate::store::Store;
 use crate::{
-    Action, Backup, Body, EventId, Invite, Key, PictureId, ServerId, ServerState, SignedEvent, key_lock, now_ms, talk,
+    Action, Backup, Bird, Body, EventId, Invite, Key, PictureId, ServerId, ServerState, SignedEvent, key_lock, now_ms,
+    talk,
 };
 
 /// Where the identity key is stored. Versions before key locking kept it here in the clear, as 32 bytes. They refuse
 /// to start on the longer, locked form, rather than making a new identity.
-const SECRET_KEY: &str = "secret_key";
+pub(crate) const SECRET_KEY: &str = "secret_key";
 /// The setting for the order of our servers.
 const ORDER: &str = "servers/order";
 /// Set while traces of a key in the clear may be left in the file.
-const TRACES: &str = "secret_key_traces";
+pub(crate) const TRACES: &str = "secret_key_traces";
 
 fn half_key(channel: &EventId) -> String {
     format!("half/{}", HEXLOWER.encode(channel))
@@ -68,11 +72,13 @@ pub struct Node {
     secret: SecretKey,
     servers: BTreeMap<ServerId, ServerData>,
     pending: BTreeMap<ServerId, Invite>,
-    /// Which pictures the store holds.
-    held: BTreeSet<PictureId>,
+    /// Which pictures the store holds, and how large they are.
+    held: BTreeMap<PictureId, u64>,
     talks: Talks,
     mail: Mail,
     friends: BTreeMap<Key, Friend>,
+    /// What they told us of the birds they go by.
+    friends_birds: BTreeMap<Key, Bird>,
     /// Servers we have an invite to and only look at so far.
     looking: BTreeSet<ServerId>,
     /// Servers brought back from a file, and how many of our events someone from there has, once we know: see
@@ -80,6 +86,7 @@ pub struct Node {
     catching_up: BTreeMap<ServerId, Option<u64>>,
     /// The order we gave our servers. Those that are not in it go last.
     order: Vec<ServerId>,
+    gate: Gate,
 }
 
 impl Node {
@@ -101,10 +108,11 @@ impl Node {
             data.arriving = store.meta(&arriving_key(server))?.is_some();
             data.rebuild(*server);
         }
-        let held = store.picture_ids()?;
+        let held = store.picture_sizes()?;
         let talks = Talks::open(&store, &secret)?;
         let mail = Mail::open(&store)?;
         let friends = store.friends()?.into_iter().map(|friend| (friend.key, friend)).collect();
+        let friends_birds = birds::read(&store);
         let marked = |key: fn(&ServerId) -> String| {
             let found = servers.keys().filter(|id| store.meta(&key(id)).ok().flatten().is_some());
             found.copied().collect::<BTreeSet<_>>()
@@ -120,9 +128,11 @@ impl Node {
             talks,
             mail,
             friends,
+            friends_birds,
             looking,
             catching_up,
             order: Vec::new(),
+            gate: Gate::new(dir),
         };
         node.order = node.setting(ORDER).map_or_else(Vec::new, |kept| kept.split(' ').filter_map(server_id).collect());
         node.dress_talks();
@@ -230,7 +240,7 @@ impl Node {
         let general = self.append(server, Action::CreateChannel { name: "general".into() })?;
         let lounge = self.append(server, Action::CreateVoiceChannel { name: "Lounge".into() })?;
         let mut events = vec![event, general, lounge];
-        events.extend(self.settle_pictures(server)?);
+        events.extend(self.settle_looks(server)?);
         Ok((server, events))
     }
 

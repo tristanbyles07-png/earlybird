@@ -9,11 +9,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use data_encoding::HEXLOWER;
-use earlybird_core::{Friending, GuestPass, Invite, Letter, Look, Pictures, PutOut, SignedEvent};
+use earlybird_core::{Bird, Friending, GuestPass, Invite, Letter, Look, Part, Pictures, PutOut, SignedEvent};
 use serde::Serialize;
 
 use crate::guest::{GuestSaid, Person, Refusal};
-use crate::voice::{Datagram, Status, VoiceSpot};
+use crate::voice::{Datagram, Mood, Status, VoiceSpot};
 use crate::wire::{Frame, Want};
 
 /// One of each, by name.
@@ -65,6 +65,8 @@ fn messages() -> BTreeMap<String, String> {
         line("share audio", &Datagram::ShareAudio { share: 20, number: 300, packet: vec![19] }),
         line("sound", &Datagram::Sound { channel: tag, sound: [21; 32], number: 300 }),
         line("status", &Datagram::Status(status)),
+        line("bird", &Frame::Bird(Bird::default().with(Part::Hat, 2))),
+        line("mood", &Datagram::Mood(Mood::Busy)),
     ]
     .into()
 }
@@ -76,7 +78,7 @@ fn written_down() -> PathBuf {
 #[test]
 fn messages_look_as_in_every_release_since() {
     let now = messages();
-    assert_eq!(now.len(), 26, "two have the same name");
+    assert_eq!(now.len(), 28, "two have the same name");
     for file in fs::read_dir(written_down()).into_iter().flatten().map(|file| file.unwrap().path()) {
         for line in fs::read_to_string(&file).unwrap().lines() {
             let (name, bytes) = line.split_once(": ").unwrap();

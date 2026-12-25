@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use desk::{Desk, pause, until};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsZoomed, PostMessageW, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
-    WM_CLOSE,
+    GetSystemMetrics, GetWindowRect, IsZoomed, PostMessageW, SM_CXSCREEN, SW_MAXIMIZE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow, WM_CLOSE,
 };
 
 const SIZE: (u32, u32) = (1100, 720);
@@ -48,7 +48,7 @@ fn everything_is_still_there() {
     ada.press("message");
     until("Ada is where she can write to Bo", || ada.shows("Conversation Bo"));
     say(&ada, "just between us");
-    bo.click("Home");
+    bo.go_home();
     until("Bo is told", || bo.shows("Conversation Ada"));
     bo.click("Conversation Ada");
     until("Bo reads it", || bo.shows("Ada: just between us"));
@@ -72,7 +72,7 @@ fn everything_is_still_there() {
     bo.key("ctrl-a");
     say(&bo, "yes");
     until("Ada hears back", || {
-        ada.click("Home");
+        ada.go_home();
         ada.shows("Conversation Bo")
     });
     assert_eq!(bo.half_written(), "");
@@ -103,8 +103,10 @@ fn the_window_is_where_it_was() {
     ada.go_by("Cy");
     // SAFETY: plain calls on a window of our own.
     unsafe {
+        // Without a monitor that is on, the screen is small, and Windows opens no window that is larger.
+        let (wide, high) = if GetSystemMetrics(SM_CXSCREEN) < 1600 { (860, 640) } else { (1400, 910) };
         let (window, flags) = (ada.window("Earlybird"), SWP_NOZORDER | SWP_NOACTIVATE);
-        SetWindowPos(window, None, 140, 90, 1400, 910, flags).unwrap();
+        SetWindowPos(window, None, 140, 90, wide, high, flags).unwrap();
     }
     pause(A_MOMENT);
     let before = place(&ada);

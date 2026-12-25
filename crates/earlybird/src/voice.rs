@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use earlybird_core::{EventId, Key, Node, ServerId};
+use earlybird_voice::keys::{self, KeyCode};
 use earlybird_voice::{
     Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
 };
@@ -16,7 +17,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::chimes::Room;
-use crate::design::{corner, letters};
+use crate::design::{Design, corner, letters};
 use crate::model::Who;
 use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
@@ -30,6 +31,9 @@ pub const INPUT: &str = "voice/input";
 pub const OUTPUT: &str = "voice/output";
 /// The one holding what to do about noise around the microphone, and what it says for each choice.
 const NOISE: &str = "voice/noise";
+/// The one saying that a key has to be held to talk, and the one with its number.
+const BY_KEY: &str = "voice/by key";
+const KEY: &str = "voice/key";
 /// The one holding what is too quiet to be sent from each microphone.
 pub const CUTS: &str = "voice/cuts";
 const NOISES: [(Noise, &str); 3] = [(Noise::Off, "off"), (Noise::Standard, "standard"), (Noise::Strong, "strong")];
@@ -45,6 +49,8 @@ pub struct Call {
     pub numbers: Option<Vec<String>>,
     /// How loud everyone is, as the session was last told.
     pub volumes: Volumes,
+    /// When our microphone last heard us, or when we joined.
+    pub heard: Instant,
     _watch: Task<()>,
 }
 
@@ -70,6 +76,12 @@ pub fn microphone_id(node: &Node) -> Option<String> {
 pub fn noise(node: &Node) -> Noise {
     let saved = node.setting(NOISE);
     NOISES.into_iter().find(|(_, name)| saved.as_deref() == Some(name)).map_or_else(Noise::default, |(noise, _)| noise)
+}
+
+/// Whether one has to hold a key to be heard, and which one that is, or would be.
+pub fn key(node: &Node) -> (bool, KeyCode) {
+    let chosen = node.setting(KEY).and_then(|key| key.parse().ok()).filter(|key| keys::can_be_held(*key));
+    (node.setting(BY_KEY).as_deref() == Some("yes"), chosen.unwrap_or(keys::RIGHT_CTRL))
 }
 
 /// Every microphone there is, or all one can listen with. A build that tests can drive makes them up as well.
@@ -103,13 +115,20 @@ impl Earlybird {
         let there = self.client.voice().is_some_and(|v| (v.server, v.channel) == (server, channel));
         if there && self.call.is_some() {
             // Whoever watches a screen there gets to see it again.
-            return self.show_stage(window, cx);
+            return match self.design {
+                Design::Skies => self.open_lounge(window, cx),
+                Design::Simple => self.show_stage(window, cx),
+            };
         }
         // The old call stops before the new one starts, and so does a test.
         self.call = None;
         self.sound_check = None;
         let result = self.start_call(server, channel, window, cx);
         self.report(result, window, cx);
+        // From home, and from elsewhere, one can join and stay.
+        if self.beside() == Some(server) || self.client.visiting().is_some() {
+            self.open_lounge(window, cx);
+        }
     }
 
     /// Joins and starts the sound. Leaves us in no channel if either fails.
@@ -144,6 +163,7 @@ impl Earlybird {
             room,
             numbers: None,
             volumes: Volumes::default(),
+            heard: Instant::now(),
             _watch: watch,
         });
         self.apply_volumes();
@@ -160,6 +180,8 @@ impl Earlybird {
         let screen = ScreenLinks { heard: self.client.share_heard(), said: self.client.share_said() };
         let session = Session::start(audio, muted, deafened, noise, heard, self.client.voice_said(), screen)?;
         session.set_cuts(cuts(&node));
+        let (by_key, key) = key(&node);
+        session.set_key(by_key.then_some(key));
         Ok(session)
     }
 
@@ -177,6 +199,9 @@ impl Earlybird {
         }
         let Some(call) = &mut self.call else { return false };
         let status = call.session.status();
+        if status.talking {
+            call.heard = Instant::now();
+        }
         if status != call.status {
             call.status = status;
             cx.notify();
@@ -193,7 +218,7 @@ impl Earlybird {
     }
 
     fn end_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.call = None;
+        (self.call, self.lounge) = (None, false);
         self.chime(Chime::Leave);
         // The call's controls go away, and would take the keyboard with them.
         if !window.has_active_dialog(cx) {
@@ -246,10 +271,22 @@ impl Earlybird {
         self.report(saved, window, cx);
     }
 
+    /// Remembers whether a key has to be held to be heard, and which one. A test hears us without.
+    pub fn choose_key(&mut self, by_key: bool, key: KeyCode, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.client.node();
+        let saved = node.set_setting(BY_KEY, if by_key { "yes" } else { "" });
+        let saved = saved.and_then(|()| node.set_setting(KEY, &key.to_string()));
+        drop(node);
+        if let Some(call) = &self.call {
+            call.session.set_key(by_key.then_some(key));
+        }
+        self.report(saved, window, cx);
+    }
+
     /// Moves the call to the chosen devices without leaving it, so sharing carries on.
     fn switch_devices(&mut self) -> Result<()> {
         let Some(call) = self.call.take() else { return Ok(()) };
-        let Call { session, status, sharing, watching, room, numbers, _watch, .. } = call;
+        let Call { session, status, sharing, watching, room, numbers, heard, _watch, .. } = call;
         // The old devices are let go before the new ones are opened.
         drop(session);
         let session = self.start_session().inspect_err(|_| self.client.leave_voice())?;
@@ -257,7 +294,7 @@ impl Earlybird {
             session.share_sound(sharing.sound.clone());
         }
         let volumes = Volumes::default();
-        self.call = Some(Call { session, status, sharing, watching, room, numbers, volumes, _watch });
+        self.call = Some(Call { session, status, sharing, watching, room, numbers, volumes, heard, _watch });
         self.apply_volumes();
         Ok(())
     }
@@ -291,6 +328,20 @@ impl Person {
             }
         }
         label
+    }
+}
+
+impl Person {
+    /// The one thing worth saying about them now.
+    pub fn doing(&self) -> &'static str {
+        match self {
+            Self { sharing: true, .. } => "Showing their screen",
+            Self { speaking: true, .. } => "Talking",
+            Self { deafened: true, .. } => "Not listening",
+            Self { muted: true, .. } => "Muted",
+            Self { guest: true, .. } => "A guest",
+            _ => "Listening",
+        }
     }
 }
 
@@ -445,12 +496,19 @@ impl Earlybird {
     }
 }
 
+/// What the button says that mutes us. Whoever holds a key to talk may have forgotten which.
+pub fn mute_hint(app: &Earlybird) -> String {
+    let (by_key, key) = key(&app.client.node());
+    let first = if by_key { format!("Hold {} to talk. ", keys::name(key)) } else { String::new() };
+    first + "Mute (Ctrl+Shift+M)"
+}
+
 /// Turns our microphone off, or on again.
 pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
     let button = if app.muted || app.deafened {
         tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(palette(cx).danger)
     } else {
-        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)")
+        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)").tooltip(mute_hint(app))
     };
     button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
 }

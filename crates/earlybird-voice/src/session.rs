@@ -2,7 +2,7 @@
 //! thread of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use async_channel::{Receiver, Sender};
 
 use crate::devices::{Capture, Playback};
+use crate::keys::{self, KeyCode};
 use crate::screen_sound::ScreenSound;
 use crate::synth::voice;
 use crate::{BLOCK, Engine, Noise, PeerId, SAMPLE_RATE, SILENCE, Spoken, Volumes, noise, priority};
@@ -60,6 +61,8 @@ pub struct Meter {
 struct Control {
     muted: AtomicBool,
     deafened: AtomicBool,
+    /// The key to hold to talk, or zero.
+    key: AtomicU16,
     /// Someone's connection needs less than our full voice.
     light: AtomicBool,
     stop: AtomicBool,
@@ -158,6 +161,11 @@ impl Session {
         self.control.deafened.store(deafened, Ordering::Relaxed);
     }
 
+    /// The key that has to be held for us to be heard, whichever program is in front. Without one, talking is enough.
+    pub fn set_key(&self, key: Option<KeyCode>) {
+        self.control.key.store(key.unwrap_or(0), Ordering::Relaxed);
+    }
+
     /// Whether to make a lighter version of our voice too, for those whose connection is weak.
     pub fn set_light(&self, wanted: bool) {
         self.control.light.store(wanted, Ordering::Relaxed);
@@ -218,6 +226,7 @@ trait Io {
     /// Plays stereo: left and right in turn.
     fn play(&mut self, samples: &[f32]);
     fn problem(&self) -> Option<String>;
+    fn is_down(&self, key: KeyCode) -> bool;
 }
 
 fn run(
@@ -244,6 +253,8 @@ fn run(
         engine.set_deafened(deafened);
         // Someone who cannot hear the others should not be heard either.
         engine.set_muted(deafened || control.muted.load(Ordering::Relaxed));
+        let key = Some(control.key.load(Ordering::Relaxed)).filter(|key| *key != 0);
+        engine.set_key(key.map(|key| io.is_down(key)));
         if let Some(volumes) = lock(&control.volumes).take() {
             engine.set_volumes(volumes);
         }
@@ -377,6 +388,10 @@ impl Io for Devices {
         }
     }
 
+    fn is_down(&self, key: KeyCode) -> bool {
+        keys::is_down(key)
+    }
+
     fn microphone(&self) -> Option<&str> {
         self.capture.as_ref()?.id.as_deref()
     }
@@ -430,6 +445,10 @@ impl Io for Test {
         let due = self.due();
         into.extend((self.captured..due).map(|n| voice(n, SAMPLE_RATE)));
         self.captured = due;
+    }
+
+    fn is_down(&self, key: KeyCode) -> bool {
+        keys::pretended() == Some(key)
     }
 
     fn microphone(&self) -> Option<&str> {
@@ -534,5 +553,31 @@ mod tests {
         session.set_muted(true);
         assert_eq!(sent(), 0);
         assert!(shown().loudest > -30.0, "it goes on being shown");
+    }
+
+    #[test]
+    fn with_a_key_to_hold_nothing_is_sent_until_it_is_held() {
+        let (outgoing, said) = async_channel::unbounded();
+        let (audio, nobody) = (Audio::Test { input: "headset".into() }, async_channel::unbounded().1);
+        let session = Session::start(audio, false, false, Noise::Standard, nobody, outgoing, no_screen()).unwrap();
+        // How much is sent in 300 ms, once what was done holds. That is 15 packets, if it is all of it.
+        let sent = || {
+            std::thread::sleep(Duration::from_millis(500));
+            while said.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(300));
+            said.len()
+        };
+        session.set_key(Some(keys::RIGHT_CTRL));
+        assert_eq!((sent(), session.status().talking), (0, false));
+        keys::pretend(Some(keys::RIGHT_CTRL));
+        assert!(sent() > 10 && session.status().talking);
+        session.set_muted(true);
+        assert_eq!(sent(), 0, "muted is muted");
+        session.set_muted(false);
+        keys::pretend(Some(0x41));
+        assert_eq!(sent(), 0, "that is another key");
+        session.set_key(None);
+        assert!(sent() > 7, "talking is enough again");
+        keys::pretend(None);
     }
 }

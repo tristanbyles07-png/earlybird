@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use earlybird_core::{Checked, CheckedLetters, Invite, Key, Node, ServerId, SignedEvent};
-use tokio::sync::mpsc;
 
 use super::{Hub, Peer, parse_address};
+use crate::outbox::Outbox;
 use crate::wire::{Frame, Want};
 use crate::{Update, lock};
 
 const BATCH_BYTES: usize = 512 * 1024;
+/// No way to reach someone takes more than this to write down.
+const MAX_ADDRESS: usize = 4096;
 
 impl Hub {
     pub(super) fn hello_all(&self) {
@@ -25,8 +27,11 @@ impl Hub {
         let mut peers = lock(&self.peers);
         let Some(peer) = peers.get_mut(&key) else { return };
         let node = lock(&self.shared.node);
-        let want =
-            |node: &Node, server: ServerId, invite: Option<Invite>| Want { server, have: node.vector(&server), invite };
+        let want = |node: &Node, server: ServerId, invite: Option<Invite>| Want {
+            server,
+            have: node.have(&server, &key),
+            invite,
+        };
         let mut wants = Vec::new();
         for server in node.my_servers() {
             if node.may_sync(&server, &key, peer.invites.get(&server)) {
@@ -41,9 +46,9 @@ impl Hub {
         }
         peer.asked.extend(wants.iter().map(|w| w.server));
         let address = postcard::to_stdvec(&self.address()).unwrap_or_default();
-        let _ = peer.frames.send(Frame::Hello { address, wants });
+        peer.frames.send(Frame::Hello { address, wants });
         if node.contacts().contains(&key) {
-            let _ = peer.frames.send(Frame::Talks(node.talk_counts(&key)));
+            peer.frames.send(Frame::Talks(node.talk_counts(&key)));
         }
     }
 
@@ -66,7 +71,7 @@ impl Hub {
                 let letters = CheckedLetters::new(letters);
                 let (got, new) = lock(&self.shared.node).take_letters(from, letters)?;
                 if let Some(peer) = lock(&self.peers).get(&from).filter(|_| !got.is_empty()) {
-                    let _ = peer.frames.send(Frame::Got(got));
+                    peer.frames.send(Frame::Got(got));
                 }
                 if new {
                     self.deliver();
@@ -90,9 +95,10 @@ impl Hub {
                 if let Some(reply) = result.reply
                     && let Some(peer) = lock(&self.peers).get(&from)
                 {
-                    let _ = peer.frames.send(Frame::Friend(reply));
+                    peer.frames.send(Frame::Friend(reply));
                 }
                 if friends {
+                    self.tell_friend(&from);
                     self.hello(from);
                     self.deliver();
                     self.tell_status();
@@ -101,6 +107,12 @@ impl Hub {
                     let _ = self.updates.try_send(Update::Friend(from, news));
                 }
                 if result.changed {
+                    self.changed();
+                }
+                Ok(())
+            }
+            Frame::Bird(bird) => {
+                if lock(&self.shared.node).take_bird(from, bird)? {
                     self.changed();
                 }
                 Ok(())
@@ -126,17 +138,23 @@ impl Hub {
         let node = lock(&self.shared.node);
         for (key, peer) in peers.iter_mut() {
             let (mut batch, mut size) = (Vec::new(), 0);
+            if !peer.frames.has_room() {
+                continue;
+            }
             for (id, letter) in node.letters_for(key, &online, &peer.sent) {
                 peer.sent.insert(id);
                 size += letter.event.bytes.len() + letter.to.len() * 32 + 100;
                 batch.push(letter);
                 if size >= BATCH_BYTES {
-                    let _ = peer.frames.send(Frame::Letters(std::mem::take(&mut batch)));
+                    peer.frames.send(Frame::Letters(std::mem::take(&mut batch)));
                     size = 0;
+                    if !peer.frames.has_room() {
+                        break;
+                    }
                 }
             }
             if !batch.is_empty() {
-                let _ = peer.frames.send(Frame::Letters(batch));
+                peer.frames.send(Frame::Letters(batch));
             }
         }
     }
@@ -159,17 +177,19 @@ impl Hub {
                     if let Some(invite) = want.invite {
                         peer.invites.insert(want.server, invite);
                     }
-                    send_events(&peer.frames, want.server, node.missing_for(&want.server, &want.have));
+                    if !peer.frames.is_busy() {
+                        send_events(&peer.frames, want.server, node.missing_for(&want.server, &want.have));
+                    }
                     ask_back |= !peer.asked.contains(&want.server);
                     let hints = member_hints(&node, &want.server, &from);
                     if !hints.is_empty() {
-                        let _ = peer.frames.send(Frame::Peers(hints));
+                        peer.frames.send(Frame::Peers(hints));
                     }
                 } else if let Some(history) = node.removal_history(&want.server, &from, &want.have) {
                     send_events(&peer.frames, want.server, history);
                 }
             }
-            if trusted && parse_address(&address, &from).is_some() {
+            if trusted && address.len() <= MAX_ADDRESS && parse_address(&address, &from).is_some() {
                 node.set_peer_hint(&from, &address)?;
             }
         }
@@ -204,6 +224,12 @@ impl Hub {
             let Some(we_asked) = welcome(peer, &node) else { return Ok(()) };
             node.ingest(server, events, we_asked && last)?
         };
+        for who in &result.over {
+            if lock(&self.over).insert((server, *who)) {
+                tracing::warn!("someone sends more than we take in");
+                let _ = self.updates.try_send(Update::TooMuch(server, *who));
+            }
+        }
         if !result.new.is_empty() {
             self.publish(server, &result.new, Some(from));
             self.tend();
@@ -224,7 +250,8 @@ impl Hub {
         let node = lock(&self.shared.node);
         let known = node.known_members();
         for (key, hint) in hints {
-            if known.contains(&key) && node.peer_hint(&key).is_none() && parse_address(&hint, &key).is_some() {
+            let new = known.contains(&key) && node.peer_hint(&key).is_none();
+            if new && hint.len() <= MAX_ADDRESS && parse_address(&hint, &key).is_some() {
                 node.set_peer_hint(&key, &hint)?;
             }
         }
@@ -258,19 +285,23 @@ fn size_of(events: &[SignedEvent]) -> usize {
 
 /// Sends events in batches. Only the last is smaller than `BATCH_BYTES`, and it
 /// is sent even when empty: it tells someone joining that they now have
-/// everything.
-fn send_events(frames: &mpsc::UnboundedSender<Frame>, server: ServerId, events: Vec<SignedEvent>) {
+/// everything. To someone with too much still waiting, the rest is not sent. They
+/// ask again in half a minute.
+fn send_events(frames: &Outbox, server: ServerId, events: Vec<SignedEvent>) {
     let mut batch = Vec::new();
     let mut size = 0;
     for event in events {
+        if !frames.has_room() {
+            return;
+        }
         size += event.bytes.len() + event.sig.len();
         batch.push(event);
         if size >= BATCH_BYTES {
-            let _ = frames.send(Frame::Events { server, events: std::mem::take(&mut batch) });
+            frames.send(Frame::Events { server, events: std::mem::take(&mut batch) });
             size = 0;
         }
     }
-    let _ = frames.send(Frame::Events { server, events: batch });
+    frames.send(Frame::Events { server, events: batch });
 }
 
 fn member_hints(node: &Node, server: &ServerId, except: &Key) -> Vec<(Key, Vec<u8>)> {

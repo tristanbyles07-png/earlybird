@@ -25,8 +25,10 @@ use crate::model::{self, MessageRow, Row};
 use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
+use crate::search;
+use crate::shown;
 use crate::sidebar::{COLUMN, RAIL, find, tool};
-use crate::skies::{sky::ours, view_here};
+use crate::skies::view_here;
 use crate::tagging;
 use crate::talks;
 use crate::theme::palette;
@@ -139,6 +141,11 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .items_center()
         .gap_2()
         .children(next)
+        .child(
+            tool("search-messages", IconName::Search, "Search messages (Ctrl+F)")
+                .on_click(cx.listener(|_, _, window, cx| search::open(window, cx))),
+        )
+        .children(search::pins_button(app, server, cx))
         .children(channels::tools(app, server, cx))
         .children(talks::tools(app, server, cx))
         // In Skies it is in the bar above, unless there is none.
@@ -442,6 +449,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             this.bg(p.gold.opacity(0.1)).child(edge)
         })
         .when(pointed, |this| this.bg(if m.tags_us { p.gold.opacity(0.16) } else { p.row }))
+        .when(app.sought == Some(id), |this| this.bg(p.accent.opacity(0.2)))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)));
 
     for (n, (who, said)) in m.replies.iter().enumerate() {
@@ -575,7 +583,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         }
         let around = around.px(px(17.)).py(px(11.)).rounded(px(20.));
         if mine {
-            around.rounded_br(px(6.)).bg(ours(view_here(app))).text_color(white())
+            around.rounded_br(px(6.)).bg(app.ours.behind(view_here(app))).text_color(app.ours.ink())
         } else {
             let around = around.rounded_tl(px(6.)).bg(p.surface).text_color(p.text);
             around.when(m.tags_us, |this| this.border_2().border_color(p.gold))
@@ -637,6 +645,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         .pl(px(if mine { EDGE } else { AWAY }))
         .pr(px(EDGE))
         .py(px(2.))
+        .when(app.sought == Some(id), |this| this.rounded(px(20.)).bg(p.accent.opacity(0.2)))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .children(photo)
         .child(column)
@@ -656,7 +665,8 @@ struct Said {
 
 fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
     let p = palette(cx);
-    let cards = files::cards(app, &m.text, m.author.key, cx);
+    let pointed = app.pointed == Some(Pointed::Message(m.id));
+    let cards = files::cards(app, &m.text, m.author.key, pointed, cx);
     // Most cards come without a word.
     let wordless = !cards.is_empty()
         && pieces(&m.text).iter().all(|piece| match piece {
@@ -682,14 +692,21 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
                 .child(SharedString::from(text.to_owned()))
                 .into_any_element()
         } else {
-            emoji::text(app, text, m.mine && style.design == Design::Skies, cx).into_any_element()
+            emoji::text(app, text, (m.mine && style.design == Design::Skies).then(|| app.ours.ink()), cx)
+                .into_any_element()
         });
     }
     let cards = cards.into_iter().chain(codes::cards(&m.text, m.mine, cx)).collect();
     let mut after = Vec::new();
-    if m.edited {
+    let marks = match (m.edited, m.pinned) {
+        (true, true) => "(edited, pinned)",
+        (true, false) => "(edited)",
+        (false, true) => "(pinned)",
+        (false, false) => "",
+    };
+    if !marks.is_empty() {
         let size = if style.design == Design::Skies { style.small } else { 11. };
-        after.push(div().text_size(px(size)).text_color(p.muted).child("(edited)").into_any_element());
+        after.push(div().text_size(px(size)).text_color(p.muted).child(marks).into_any_element());
     }
     if !m.reactions.is_empty() {
         after.push(reactions(app, m, cx).into_any_element());
@@ -822,6 +839,11 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
     let copy = tool("copy", IconName::Copy, "Copy text")
         .small()
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
+    let pin = m.can_pin.then(|| {
+        let (icon, tip) = if m.pinned { (IconName::PinOff, "Unpin") } else { (IconName::Pin, "Pin for everyone") };
+        let on = !m.pinned;
+        tool("pin", icon, tip).small().on_click(cx.listener(move |app, _, window, cx| app.pin(id, on, window, cx)))
+    });
     let edit = (m.mine && can_edit).then(|| {
         tool("edit", IconName::Pencil, "Edit")
             .small()
@@ -847,6 +869,7 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
         .child(reply)
         .children(thread)
         .child(copy)
+        .children(pin)
         .children(edit)
         .children(delete)
 }
@@ -946,7 +969,13 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                 .capture_action(cx.listener(Earlybird::on_tab))
                 .capture_action(cx.listener(Earlybird::on_escape))
                 .child(files::button(cx))
-                .child(Textarea::new(&app.composer).appearance(false).text_size(px(style.said)).flex_1())
+                .child(
+                    Textarea::new(&app.composer)
+                        .appearance(false)
+                        .text_size(px(style.said))
+                        .flex_1()
+                        .on_paste(shown::paste(cx)),
+                )
                 .children(emoji::buttons(cx))
                 .child(send),
         )
