@@ -15,8 +15,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
-use crate::design::{Design, corner, label, letters, style};
-use crate::format::{colour, hex, initials};
+use crate::design::{Design, corner, label, style};
+use crate::format::{colour, initials};
 use crate::gallery::{Reel, Spot, draw};
 use crate::model::Who;
 use crate::roles::{self, tinted};
@@ -404,7 +404,6 @@ pub fn card(
         Some(Rank::Admin) => format!("Admin of {place}"),
         _ => format!("Member of {place}"),
     }));
-    let fingerprint = hex(&key[..16]);
     div()
         .id("profile")
         .aria_label(format!("Profile of {}", who.name))
@@ -420,19 +419,6 @@ pub fn card(
                     this.child(div().flex().flex_wrap().gap(px(6.)).children(chips))
                 })
                 .children(volumes)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(small_heading("KEY FINGERPRINT", cx))
-                        .child(div().font_family("Consolas").text_size(letters(12., cx)).child(fingerprint))
-                        .child(div().text_size(letters(12., cx)).text_color(p.muted).child(if mine {
-                            "Friends can compare this with what they see, to be sure it is you."
-                        } else {
-                            "Names and pictures can be copied. This cannot."
-                        })),
-                )
                 .when(!actions.is_empty(), |this| this.child(div().flex().flex_wrap().gap_2().children(actions))),
         )
         .into_any_element()
