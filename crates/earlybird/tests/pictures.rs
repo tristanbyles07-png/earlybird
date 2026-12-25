@@ -208,6 +208,8 @@ fn pictures_for_the_readme() {
     let mut with_film = skies();
     with_film.push(("EARLYBIRD_TEST_WINDOWS", format!("{}:Film night", playing.window)));
     with_film.push(("EARLYBIRD_TEST_SHARE", film.display().to_string()));
+    // So that her settings show what one can choose about it.
+    with_film.push(("EARLYBIRD_TEST_MAILBOX", files.path().display().to_string()));
     let ada = Desk::open("pictures", "ada", SIZE, &with_film);
     let bo = Desk::open("pictures", "bo", SIZE, &skies());
     let cleo = Desk::open("pictures", "cleo", SIZE, &skies());
