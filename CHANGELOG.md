@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.2.0 - 2026-12-24
 
 Works together with 0.1.1. Friends who still have that one send the noise around them, and calls along with a stream, until
 they change to this one too.
@@ -57,6 +57,7 @@ they change to this one too.
   "When pointed at" in Settings, under Look
 - On the page about you, pointing at your photo also darkened the picture behind it, and a click changed both. Each is on its
   own now
+- Beside a stream, where the chat is narrow, long messages ran off the edge
 
 ## 0.1.1 - 2026-12-23
 
