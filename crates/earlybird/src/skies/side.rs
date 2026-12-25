@@ -75,7 +75,7 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
     if open {
         bubble.bg(style.sheet).font_weight(FontWeight::SEMIBOLD)
     } else {
-        bubble.bg(ink.over).hover(move |s| s.bg(ink.pointed))
+        bubble.bg(style.row).hover(move |s| s.bg(style.row_pointed))
     }
 }
 

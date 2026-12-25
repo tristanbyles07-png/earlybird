@@ -25,12 +25,13 @@ pub struct Tagging {
     at: Option<usize>,
 }
 
-/// One in a message: pressing it opens their profile. `on_colour` if it lies on one.
-pub fn shown(app: &Earlybird, id: ElementId, tag: Tag, on_colour: bool, cx: &mut Context<Earlybird>) -> AnyElement {
+/// One in a message: pressing it opens their profile. `ink`: that of the words around it, if they lie on
+/// a colour.
+pub fn shown(app: &Earlybird, id: ElementId, tag: Tag, ink: Option<Hsla>, cx: &mut Context<Earlybird>) -> AnyElement {
     let p = palette(cx);
     let name = app.server.and_then(|id| Some(app.client.node().server(&id)?.name_tagged(&tag)));
     let name = SharedString::from(format!("@{}", name.unwrap_or_default()));
-    let colour = if on_colour { white() } else { p.link };
+    let colour = ink.unwrap_or(p.link);
     let one = div()
         .id(id)
         .aria_label(name.clone())
@@ -39,7 +40,7 @@ pub fn shown(app: &Earlybird, id: ElementId, tag: Tag, on_colour: bool, cx: &mut
         .truncate()
         .px(px(4.))
         .rounded(px(5.))
-        .bg(colour.opacity(if on_colour { 0.24 } else { 0.16 }))
+        .bg(colour.opacity(if ink.is_some() { 0.24 } else { 0.16 }))
         .text_color(colour)
         .font_weight(FontWeight::SEMIBOLD)
         .child(name);

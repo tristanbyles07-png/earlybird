@@ -415,13 +415,6 @@ impl Render for Sky {
     }
 }
 
-/// Behind what we said ourselves.
-pub fn ours(view: View) -> Background {
-    let [_, one, other] = view.colours().night.sky;
-    linear_gradient(100., linear_color_stop(rgb(one), 0.), linear_color_stop(rgb(other), 1.))
-        .color_space(ColorSpace::Oklab)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Blend, LOOK, shown_number, written};

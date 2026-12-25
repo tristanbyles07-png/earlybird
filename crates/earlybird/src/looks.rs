@@ -181,10 +181,10 @@ pub fn small_skies(app: &Earlybird, cx: &mut App) -> Div {
         .bottom(px(14.))
         .rounded(px(14.))
         .overflow_hidden()
-        .bg(rgba(0x0B0B1DE0))
+        .bg(design::skies(true).sheet)
         .child(said(16., 0.6).left(px(14.)).bg(clear(0.18)))
         .child(said(44., 0.42).left(px(14.)).bg(clear(0.18)))
-        .child(said(76., 0.5).right(px(14.)).bg(rgb(0x9A4548)));
+        .child(said(76., 0.5).right(px(14.)).bg(app.ours.behind(View::Hills)));
     let people = [0x2E7D5B, 0x2F66B3, 0x8A5A10].into_iter().enumerate();
     let people = people.map(|(n, colour)| {
         div().absolute().right(px(12.)).top(px(42. + 32. * n as f32)).size(px(22.)).rounded_full().bg(rgb(colour))

@@ -7,6 +7,7 @@ mod home;
 mod lounge;
 mod menu;
 pub mod moves;
+pub mod ours;
 pub mod people;
 pub mod rail;
 pub mod side;
@@ -246,6 +247,7 @@ fn by_day() -> Palette {
 
 #[cfg(test)]
 mod tests {
+    use super::ours::light;
     use gpui_kit::{Hsla, Rgba, rgb, white};
 
     use super::view::{Scene, View};
@@ -257,12 +259,6 @@ mod tests {
         let top = Rgba::from(top);
         let mix = |top_part: f32, part: f32| top_part * top.a + part * (1. - top.a);
         Rgba { r: mix(top.r, below.r), g: mix(top.g, below.g), b: mix(top.b, below.b), a: 1. }
-    }
-
-    /// How light it is, from 0 to 1, as the rules for readable words measure it.
-    fn light(colour: Rgba) -> f32 {
-        let part = |c: f32| if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-        0.2126 * part(colour.r) + 0.7152 * part(colour.g) + 0.0722 * part(colour.b)
     }
 
     fn check(words: Hsla, below: Rgba, least: f32, what: &str) {
@@ -289,6 +285,10 @@ mod tests {
                     check(ink.words, below, 4.5, &at("a name on the sky"));
                     check(ink.soft, below, 4.5, &at("a line on the sky"));
                     check(ink.words, over(ink.pointed, below), 4.5, &at("a button on the sky"));
+                    for (row, what) in [(style.row, "a channel"), (style.row_pointed, "a channel pointed at")] {
+                        check(ink.words, over(row, below), 4.5, &at(what));
+                        check(ink.soft, over(row, below), 4.5, &at(what));
+                    }
                     let sheet = over(style.sheet, below);
                     for (words, what) in [(p.text, "text"), (p.secondary, "a second line"), (p.muted, "a time")] {
                         check(words, sheet, 4.5, &at(what));
@@ -306,10 +306,6 @@ mod tests {
                 }
                 check(p.on_accent, p.accent.into(), 4.5, "the main button");
                 check(style.on_badge, style.badge.into(), 4.5, "how much is new");
-            }
-            let [_, one, other] = view.colours().night.sky;
-            for below in [one, other] {
-                check(white(), rgb(below), 4.5, &format!("our own words, {}", view.name()));
             }
             for below in seen(&view.colours().night) {
                 let button = over(white().opacity(0.13), below);

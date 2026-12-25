@@ -136,8 +136,9 @@ fn pressable(app: &Earlybird, id: ElementId, custom: Custom, size: f32, cx: &mut
         .into_any_element()
 }
 
-/// The words of a message, with any emoji and tags among them. `on_colour` if they lie on one, as our own do in Skies.
-pub fn text(app: &Earlybird, text: &str, on_colour: bool, cx: &mut Context<Earlybird>) -> Div {
+/// The words of a message, with any emoji and tags among them. `ink` if they lie on a colour, as our own do in
+/// Skies.
+pub fn text(app: &Earlybird, text: &str, ink: Option<Hsla>, cx: &mut Context<Earlybird>) -> Div {
     let size = style(cx).said;
     let line_height = (size * 1.45).round();
     let block = div().text_size(px(size)).line_height(px(line_height));
@@ -168,7 +169,7 @@ pub fn text(app: &Earlybird, text: &str, on_colour: bool, cx: &mut Context<Early
             }
             Piece::Tag(tag) => {
                 if let Some(line) = lines.last_mut() {
-                    line.push(tagging::shown(app, ("tag", n).into(), tag, on_colour, cx));
+                    line.push(tagging::shown(app, ("tag", n).into(), tag, ink, cx));
                 }
             }
             // Shown as a card below.

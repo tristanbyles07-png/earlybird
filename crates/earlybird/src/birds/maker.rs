@@ -50,7 +50,7 @@ const ROWS: [(Part, &str); 13] = [
 const CELL: f32 = 72.;
 const HEAD: f32 = 52.;
 const FEET: f32 = 100.;
-const DOT: f32 = 40.;
+pub const DOT: f32 = 40.;
 /// How large the bird itself is, and the column it is in.
 const LARGE: f32 = 200.;
 const STAND: f32 = 300.;
@@ -429,22 +429,13 @@ impl Maker {
                     inside.bg(p.surface).child(place.child(bird))
                 }
             };
-            div()
-                .id((label, n))
-                .aria_label(format!("{label}: {name}{}", if on { ", chosen" } else { "" }))
+            ringed((label, n), format!("{label}: {name}"), on, round, cx)
                 .test_support()
-                .p(px(3.))
-                .rounded(px(round + 6.))
-                .border(px(3.))
-                .border_color(if on { p.accent } else { transparent_black() })
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.9))
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(picked(this.bird, part, n), cx)))
                 .child(inside)
         });
         let cells: Vec<_> = cells.collect();
-        // The rings are outside of what lines up with everything else.
-        row_of(label, Some(name), cx).child(div().mx(px(-6.)).flex().flex_wrap().gap(px(1.)).children(cells))
+        row_of(label, Some(name), cx).child(rings(cells))
     }
 }
 
@@ -453,8 +444,26 @@ fn thumb(whole: bool, ink: Hsla) -> Shown {
     Shown { size: if whole { FEET } else { HEAD }, whole, moving: false, ink, sun: None }
 }
 
+/// Around one of the pictures or colours to choose from: a ring if it is the one chosen. `round`: its own corners.
+pub fn ringed(id: impl Into<ElementId>, label: String, on: bool, round: f32, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .aria_label(format!("{label}{}", if on { ", chosen" } else { "" }))
+        .p(px(3.))
+        .rounded(px(round + 6.))
+        .border(px(3.))
+        .border_color(if on { palette(cx).accent } else { transparent_black() })
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+}
+
+/// Several of them. The rings are outside of what lines up with everything else.
+pub fn rings(cells: Vec<impl IntoElement>) -> Div {
+    div().mx(px(-6.)).flex().flex_wrap().gap(px(1.)).children(cells)
+}
+
 /// The words above something to choose, with what was chosen beside them.
-fn row_of(label: &'static str, chosen: Option<&'static str>, cx: &App) -> Div {
+pub fn row_of(label: &'static str, chosen: Option<&'static str>, cx: &App) -> Div {
     let p = palette(cx);
     let words = div()
         .flex()
