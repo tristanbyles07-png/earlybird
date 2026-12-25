@@ -69,7 +69,7 @@ pub fn face(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Contex
     let photo = who.pictures.photo.filter(|_| who.bird.is_none());
     let Some(id) = photo else { return birds::head(app, who, size, moving, cx) };
     let spot = if size > Spot::Row.width() { Spot::Photo } else { Spot::Row };
-    let shown = Shown { size, whole: false, moving, ink: style(cx).ink };
+    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
     app.only_photo(who, app.picture(id, spot, cx), shown, cx)
 }
 

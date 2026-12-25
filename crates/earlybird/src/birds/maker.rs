@@ -317,9 +317,9 @@ impl Maker {
                 Scenery::Open(View::Hills, if large { sky::STAND } else { sky::LOOK }),
                 cx,
             );
-            let shown = Shown { size, whole: true, moving: true, ink };
+            let shown = Shown { size, whole: true, moving: true, ink, sun: Some(View::Hills.colours().sun) };
             let whole = app.any_bird(bird, photo.cloned(), mood, turn, shown, cx);
-            let shown = Shown { size: HEAD, whole: false, moving: false, ink };
+            let shown = Shown { size: HEAD, whole: false, moving: false, ink, sun: None };
             (sky, whole, MOODS.map(|(mood, _)| app.tried(bird, photo.cloned(), mood, shown, cx)))
         });
         // The wire goes right below its toes.
@@ -450,7 +450,7 @@ impl Maker {
 
 /// How a bird is drawn to choose from.
 fn thumb(whole: bool, ink: Hsla) -> Shown {
-    Shown { size: if whole { FEET } else { HEAD }, whole, moving: false, ink }
+    Shown { size: if whole { FEET } else { HEAD }, whole, moving: false, ink, sun: None }
 }
 
 /// The words above something to choose, with what was chosen beside them.
@@ -488,7 +488,7 @@ impl Render for Maker {
                     ready &= app.is_drawn(picked(bird, part, n), as_photo, Mood::Here, shown, cx);
                 }
             }
-            let large = Shown { size: LARGE, ..thumb(true, white()) };
+            let large = Shown { size: LARGE, sun: Some(View::Hills.colours().sun), ..thumb(true, white()) };
             ready &= app.is_drawn(bird, as_photo, mood, large, cx);
             let photo = kept.filter(|_| self.photo.is_none()).and_then(|id| app.picture(id, Spot::Portrait, cx));
             (ready, (pages::room(app), app.room.height.as_f32()), photo)

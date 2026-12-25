@@ -98,6 +98,8 @@ pub struct Shown {
     pub moving: bool,
     /// The colour of what rises from it while it sleeps.
     pub ink: Hsla,
+    /// The colour of the sun behind it, if it sits in a view.
+    pub sun: Option<u32>,
 }
 
 impl Earlybird {
@@ -142,7 +144,7 @@ impl Earlybird {
     pub fn is_drawn(&self, bird: Bird, photo: bool, mood: Mood, shown: Shown, cx: &mut Context<Self>) -> bool {
         let layers: &[Layer] = if photo { &[Layer::Behind, Layer::Before] } else { &[Layer::All] };
         let wide = self.gallery.pixels(WIDE * shown.size / BOX);
-        let still = |layer| Drawing { bird, whole: shown.whole, layer, from: mood, mood };
+        let still = |layer| Drawing { bird, whole: shown.whole, layer, from: mood, mood, sun: shown.sun };
         // All of them are asked for, whatever the first one gives.
         let missing = layers.iter().filter(|layer| self.drawing(still(**layer), wide, cx).is_none()).count();
         missing == 0
@@ -161,7 +163,7 @@ impl Earlybird {
         let unit = shown.size / BOX;
         let moving = shown.moving || self.always_move;
         let layer = |layer: Layer, cx: &mut Context<Self>| {
-            let drawing = Drawing { bird, whole: shown.whole, layer, from: mood, mood };
+            let drawing = Drawing { bird, whole: shown.whole, layer, from: mood, mood, sun: shown.sun };
             self.layer(drawing, turn, (-LEFT, -ABOVE), unit, cx)
         };
         let high = if shown.whole { shown.size * HIGH / BOX } else { shown.size };
@@ -232,7 +234,8 @@ impl Earlybird {
         }
         // What is drawn before a photo, moved so that it lies right on this one.
         let [left, top, wide, _] = drawing::photo_at(Mood::Here, false);
-        let drawing = Drawing { bird: Bird::default(), whole: false, layer: Layer::Before, from: mood, mood };
+        let drawing =
+            Drawing { bird: Bird::default(), whole: false, layer: Layer::Before, from: mood, mood, sun: None };
         let dark = self.layer(drawing, turn, (-LEFT - left, -ABOVE - top), shown.size / wide, cx);
         face.child(dark).children((mood == Mood::Away).then(|| self.asleep(shown, cx)))
     }
@@ -282,7 +285,7 @@ pub fn around_sign(cx: &App) -> Hsla {
 
 /// Someone's head as it is seen where there is little room.
 pub fn head(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Context<Earlybird>) -> Div {
-    let shown = Shown { size, whole: false, moving, ink: style(cx).ink };
+    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
     app.bird(who, shown, cx)
 }
 
@@ -327,7 +330,8 @@ mod tests {
     fn everything_one_can_choose_is_seen() {
         let renderer = SvgRenderer::new(Arc::new(()));
         for whole in [false, true] {
-            let still = |bird| Drawing { bird, whole, layer: Layer::All, from: Mood::Here, mood: Mood::Here };
+            let still =
+                |bird| Drawing { bird, whole, layer: Layer::All, from: Mood::Here, mood: Mood::Here, sun: None };
             let high = (80. * still(Bird::default()).high()) as i32;
             let draw = |drawing: Drawing| picture(&renderer, &drawing.steps()[0].0, 80, high);
             // Its iris is only seen in an eye that has one.
@@ -408,7 +412,7 @@ mod tests {
         let mut sheet = image::RgbaImage::from_pixel(width as u32, height as u32, image::Rgba([46, 42, 88, 255]));
         for (y, (whole, row)) in rows.into_iter().enumerate() {
             for (x, (bird, mood, layer)) in row.into_iter().enumerate() {
-                let drawing = Drawing { bird, whole, layer, from: mood, mood };
+                let drawing = Drawing { bird, whole, layer, from: mood, mood, sun: whole.then_some(0xFFE9B8) };
                 let high = (CELL as f32 * drawing.high()) as i32;
                 let mut pixels = picture(&renderer, &drawing.steps()[0].0, CELL, high);
                 pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));

@@ -222,7 +222,7 @@ pub fn picker(app: &Earlybird, cx: &mut Context<Earlybird>) -> Div {
         |text: &'static str| div().text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(text);
     let mut list = div().flex().flex_col().gap(px(2.));
     for (n, (being, name, about, on)) in rows.into_iter().enumerate() {
-        let shown = Shown { size: 44., whole: false, moving: false, ink: style(cx).ink };
+        let shown = Shown { size: 44., whole: false, moving: false, ink: style(cx).ink, sun: None };
         let mood = match being {
             Being::Away => Mood::Away,
             Being::Busy => Mood::Busy,

@@ -15,8 +15,8 @@ use crate::model::Who;
 use crate::profile;
 use crate::voice::Person;
 
-/// The ring around whoever is talking.
-const RING: f32 = 3.;
+/// How much room there is beside a bird.
+const BESIDE: f32 = 3.;
 /// How much room the names below a wire take.
 const NAMES: f32 = 22.;
 
@@ -33,7 +33,9 @@ pub struct Wire {
     pub start: Option<f32>,
     pub names: bool,
     pub ink: Hsla,
-    /// Around whoever is talking.
+    /// The sun that shines on whoever sits here.
+    pub sun: u32,
+    /// The sign of whoever is talking.
     pub gold: Hsla,
 }
 
@@ -70,7 +72,7 @@ impl Seat {
 
 impl Wire {
     fn seat(&self) -> f32 {
-        self.size + 2. * RING
+        self.size + 2. * BESIDE
     }
 
     /// How high the ends of the wire are, from the top. A tall hat reaches above that.
@@ -153,7 +155,8 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
         let (key, name) = (one.who.key, one.who.name.clone());
         let tip = name.clone();
         let mut signs = div().absolute().bottom(px(size * 0.1)).right(px(-3.)).flex().gap(px(1.));
-        for sign in one.signs {
+        let speaks = one.talking.then_some((IconName::AudioLines, gold));
+        for (sign, ink) in speaks.into_iter().chain(one.signs.into_iter().map(|sign| (sign, white()))) {
             let mark = (size * 0.4).clamp(16., 20.);
             signs = signs.child(
                 div()
@@ -163,14 +166,11 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                     .items_center()
                     .justify_center()
                     .bg(rgb(0x17172F))
-                    .child(Icon::new(sign).size(px(mark * 0.62)).text_color(white())),
+                    .child(Icon::new(sign).size(px(mark * 0.62)).text_color(ink)),
             );
         }
         let landed = one.landed;
-        let around = size * 0.84 + 2. * RING;
-        let ring = div().absolute().left(px((size - around) / 2.)).top(px(size * 0.52 - around / 2.)).size(px(around));
-        let ring = one.talking.then(|| ring.rounded_full().border(px(RING)).border_color(gold).bg(gold.opacity(0.3)));
-        let shown = Shown { size, whole: true, moving: one.talking, ink: hang.ink };
+        let shown = Shown { size, whole: true, moving: one.talking, ink: hang.ink, sun: Some(hang.sun) };
         let outer = outer.child(
             div()
                 .size_full()
@@ -188,7 +188,6 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                     profile::show(app, key, server, window, cx);
                 }))
                 // A photo that moves does so while they speak.
-                .children(ring)
                 .child(app.bird(&one.who, shown, cx))
                 .child(signs),
         );
@@ -237,7 +236,17 @@ mod tests {
     #[test]
     fn everybody_fits_on_the_wire() {
         for (wide, start) in [(240., Some(0.)), (440., Some(14.)), (260., None), (408., None)] {
-            let wire = Wire { size: 42., step: 52., sag: 7., wide, start, names: true, ink: white(), gold: white() };
+            let wire = Wire {
+                size: 42.,
+                step: 52.,
+                sag: 7.,
+                wide,
+                start,
+                names: true,
+                ink: white(),
+                sun: 0xFFFFFF,
+                gold: white(),
+            };
             for people in [0, 1, 2, 5, 30, 300] {
                 let seats = wire.seats(people);
                 assert!(seats.len() <= people && (people > 5 || seats.len() == people), "{people} on {wide}");

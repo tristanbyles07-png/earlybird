@@ -149,6 +149,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let left = wide - PLACE - words - icons - gaps - LEAVE - 28.;
     let people = occupants(app, spot.server, &[(spot.channel, String::new())]).into_iter().flatten();
     let people: Vec<Seat> = people.map(Seat::in_voice).collect();
+    let view = view_of(app, &spot.server);
     let hang = Wire {
         size: 38.,
         step: 56.,
@@ -157,10 +158,10 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         start: Some(14.),
         names: true,
         ink: white(),
+        sun: view.colours().sun,
         gold: rgb(GOLD).into(),
     };
     let wire = wire(app, hang, people, IN_BAR, cx);
-    let view = view_of(app, &spot.server);
     let band = app.parts.skies.show(("call", 0), Scenery::Band(view), cx);
     let bar = div()
         .relative()

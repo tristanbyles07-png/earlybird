@@ -207,6 +207,7 @@ fn poster(app: &Earlybird, server: ServerId, n: usize, row: &Row, cx: &mut Conte
         start: None,
         names: false,
         ink: rgb(view.colours().open.near).into(),
+        sun: view.colours().sun,
         gold: rgb(GOLD).into(),
     };
     let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone()) };

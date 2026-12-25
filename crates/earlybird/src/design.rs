@@ -82,7 +82,7 @@ pub struct Style {
     pub ink: Hsla,
     pub soft: Hsla,
     pub over_sky: Hsla,
-    /// Around whoever is talking.
+    /// The sign of whoever is talking.
     pub talking: Hsla,
     /// Behind a number that says how much is new, and the number itself.
     pub badge: Hsla,

@@ -34,6 +34,7 @@ fn hang(view: View, size: f32, wide: f32, sag: f32) -> Wire {
         start: None,
         names: false,
         ink: rgb(view.colours().open.near).into(),
+        sun: view.colours().sun,
         gold: rgb(GOLD).into(),
     }
 }

@@ -28,7 +28,7 @@ use crate::theme::{Look, Palette};
 use sky::{Scenery, Sky};
 use view::View;
 
-/// Around whoever is talking, where it is always dark behind them.
+/// The sign of whoever is talking, where it is always dark behind them.
 pub const GOLD: u32 = 0xFFD27A;
 
 /// Below this the people on the right fold away, and a stream has no chat beside it.

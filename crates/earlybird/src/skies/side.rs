@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::wire::{Seat, Wire, wire};
-use super::{Ink, Kind, below, button, count};
+use super::{Ink, Kind, below, button, count, view_of};
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::style;
 use crate::model::{self, Who};
@@ -235,6 +235,7 @@ fn voice_channels(
     cx: &mut Context<Earlybird>,
 ) -> Vec<AnyElement> {
     let (ink, gold) = (Ink::behind(cx), style(cx).talking);
+    let sun = view_of(app, &server).colours().sun;
     let joined = app.client.voice().map(|spot| (spot.server, spot.channel));
     let people = occupants(app, server, &rooms);
     let mut rows = Vec::new();
@@ -256,7 +257,7 @@ fn voice_channels(
         let line = in_a_line(&people);
         let act = act(app, n, &name, here, &people, cx);
         let hang =
-            Wire { size: 42., step: 52., sag: 7., wide: 240., start: Some(0.), names: true, ink: ink.words, gold };
+            Wire { size: 42., step: 52., sag: 7., wide: 240., start: Some(0.), names: true, ink: ink.words, sun, gold };
         let seats = people.into_iter().map(Seat::in_voice).collect();
         let wire = wire(app, hang, seats, from, cx);
         from += count;

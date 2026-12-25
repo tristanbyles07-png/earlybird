@@ -403,7 +403,7 @@ impl You {
                 None if has_photo => circle(app, photo, size, true, cx),
                 _ => {
                     let bird = birds::bird_of(who);
-                    let shown = birds::Shown { size, whole: false, moving: true, ink: style(cx).ink };
+                    let shown = birds::Shown { size, whole: false, moving: true, ink: style(cx).ink, sun: None };
                     app.tried(bird, photo.filter(|_| bird.picture), Mood::Here, shown, cx)
                 }
             };
