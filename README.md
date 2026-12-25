@@ -181,7 +181,7 @@ arrive at the same conversation without anyone in charge. Connections use [iroh]
 | [`crates/earlybird-voice`](crates/earlybird-voice) | Microphone, speakers, Opus, echo and noise cancelling |
 | [`crates/earlybird-screen`](crates/earlybird-screen) | Capture, H.264, the viewer |
 | [`docs`](docs/README.md) | The guide, privacy, how it is built, and why |
-| [`licenses`](licenses/THIRD_PARTY_NOTICES.md) | The work of others that Earlybird builds on |
+| [`third-party`](third-party/THIRD_PARTY_NOTICES.md) | The work of others that Earlybird builds on |
 | [`scripts`](scripts) | The checks, the pictures on this page, and the list of licences |
 | [`vendor`](vendor/unsafe-libopus/CHANGES.md) | The Opus codec, with one mistake corrected |
 
@@ -198,4 +198,4 @@ More in [Development](docs/development.md) and [Architecture](docs/architecture.
 
 ## Licence
 
-[MIT](LICENSE). Earlybird builds on the work of others: see [their notices](licenses/THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Earlybird builds on the work of others: see [their notices](third-party/THIRD_PARTY_NOTICES.md).

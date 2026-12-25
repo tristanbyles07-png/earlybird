@@ -162,7 +162,7 @@ the slow line got about 15 pictures a second, more than a second late.
 
 1. Raise `version` in the main `Cargo.toml`, and where the crates name each other's version.
 2. In `CHANGELOG.md`, give the top section the version number and the date.
-3. Run `python scripts/third_party_licenses.py` if a library changed. It writes `licenses/THIRD_PARTY_LICENSES.txt`.
+3. Run `python scripts/third_party_licenses.py` if a library changed. It writes `third-party/THIRD_PARTY_LICENSES.txt`.
 4. Leave samples of what this version stores and sends, and commit them:
    `cargo test -p earlybird-core leave_a_sample -- --ignored` and
    `cargo test -p earlybird-net leave_the_messages -- --ignored`.
