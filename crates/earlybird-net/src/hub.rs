@@ -24,6 +24,7 @@ use earlybird_core::priority::{Punctual, ahead_of_others};
 use earlybird_core::{EventId, Invite, Key, PictureId, SecretKey, ServerId};
 use iroh::endpoint::{Connection, PortmapperConfig, QuicTransportConfig, RelayMode, VarInt, presets};
 use iroh::{Endpoint, EndpointAddr};
+use tokio::sync::Semaphore;
 
 use crate::book::Book;
 use crate::line::DATAGRAMS_WAITING;
@@ -44,6 +45,9 @@ const WINDOW: u32 = STREAM_WINDOW * (MAX_FETCHING as u32 + 2);
 /// Threads that everything goes through, except what waits for a disk.
 const WORKERS: usize = 2;
 const TICK: Duration = Duration::from_secs(1);
+/// Most who are connecting to us at once, and how long they get for it.
+const MAX_AT_THE_DOOR: usize = 256;
+const GREETING: Duration = Duration::from_secs(30);
 /// How often someone watching a screen says so, and how much has arrived.
 const WATCH_TICK: Duration = Duration::from_millis(50);
 /// How often to ask everyone again, in case something was missed.
@@ -248,13 +252,24 @@ impl Hub {
         let accept = tokio::spawn({
             let hub = self.clone();
             async move {
+                let door = Arc::new(Semaphore::new(MAX_AT_THE_DOOR));
                 while let Some(incoming) = hub.endpoint.accept().await {
+                    let Ok(place) = door.clone().try_acquire_owned() else {
+                        incoming.refuse();
+                        continue;
+                    };
                     let hub = hub.clone();
                     tokio::spawn(async move {
-                        if let Ok(accepting) = incoming.accept()
-                            && let Ok(connection) = accepting.await
-                        {
-                            hub.serve(connection, false).await;
+                        // Whoever does not say anything soon is not one of us.
+                        let greeted = tokio::time::timeout(GREETING, async {
+                            let connection = incoming.accept()?.await?;
+                            let streams = connection.accept_bi().await?;
+                            anyhow::Ok((connection, streams))
+                        });
+                        let greeted = greeted.await;
+                        drop(place);
+                        if let Ok(Ok((connection, streams))) = greeted {
+                            hub.serve(connection, streams, false).await;
                         }
                     });
                 }

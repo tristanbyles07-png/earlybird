@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::guest::GuestSaid;
 
 const MAX_FRAME: usize = 8 * 1024 * 1024;
+/// What is set aside for something before any of it is here.
+const FIRST_ROOM: usize = 64 * 1024;
 const INVITE_PREFIX: &str = "earlybird:";
 
 /// "Here is what I have of this server; send me the rest."
@@ -82,8 +84,13 @@ pub(crate) async fn read_frame(recv: &mut RecvStream) -> Result<Option<Frame>> {
     recv.read_exact(&mut length).await?;
     let length = u32::from_le_bytes(length) as usize;
     ensure!(length <= MAX_FRAME, "the other side sent too much at once");
-    let mut bytes = vec![0; length];
-    recv.read_exact(&mut bytes).await?;
+    let mut bytes = Vec::new();
+    while bytes.len() < length {
+        // Memory only for what has come, not for what they say will.
+        let here = bytes.len();
+        bytes.resize(length.min((here * 2).max(FIRST_ROOM)), 0);
+        recv.read_exact(&mut bytes[here..]).await?;
+    }
     Ok(postcard::from_bytes(&bytes).ok())
 }
 
