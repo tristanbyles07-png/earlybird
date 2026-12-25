@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is laid out and worked on, so that the rest of the [roadmap](../ROADMAP.md) can be added quickly without
+How the code is laid out and worked on, so that the rest of the [roadmap](roadmap.md) can be added quickly without
 breaking friends' copies. "Target" is where it is going: the table under [Order of work](#order-of-work) says how far it is.
 
 ## Goals
@@ -26,10 +26,8 @@ What gets in the way is inside the crates:
 
 | Problem | Where | Effect |
 |---|---|---|
-| An unknown message closes the connection | `wire.rs` `read_frame`, `hub.rs` `serve` | A later version that adds a message would cut off this one (step 1) |
 | Every feature edits the same files | `event.rs`, `state.rs`, `node.rs`, `sidebar.rs` | Scheduled events touched 8 files, AutoMod 8; parallel work collides |
-| The window keeps everything in one struct | `app.rs`, 32 fields | Any change can redraw every part |
-| Tables are only ever created, never changed | `store.rs` | No safe way to change a table that friends already have |
+| The window keeps everything in one struct | `app.rs`, 59 fields | Any change can redraw every part |
 
 ## Target
 
@@ -138,7 +136,7 @@ roadmap's "written proposals for bigger changes".
 - [ ] Who may do it goes through `may`
 - [ ] Tests: allowed, refused, arriving out of order, and an older copy that does not know it
 - [ ] `CHANGELOG.md` says what is new, and what older versions will miss
-- [ ] Ticked in `ROADMAP.md`
+- [ ] Ticked in `docs/roadmap.md`
 - [ ] Looked at in [both looks](decisions/0010-two-designs.md), by day and by night, and in a small window
 
 ## Order of work
@@ -147,8 +145,8 @@ Each step is useful by itself and leaves the app working. Steps 4 to 6 only move
 
 | # | Step | Done when | |
 |---|---|---|---|
-| 1 | Skip the unknown, and move to `earlybird/2` | a test sends an unknown message, then a chat message, and it arrives | before the release |
-| 2 | Storage version, samples of this release | a folder from 0.1.0 opens and shows the same messages | before the release |
+| 1 | Skip the unknown, and move to `earlybird/2` | a test sends an unknown message, then a chat message, and it arrives | built |
+| 2 | Storage version, samples of this release | a folder from 0.1.0 opens and shows the same messages | built |
 | 3 | `may` | core asks nothing else about who may do what | built, with roles |
 | 4 | Core features in modules of their own | `check` and `apply` hold one line per action | when a feature is next changed |
 | 5 | Split `hub.rs` | no part of it is over about 500 lines | built |

@@ -232,8 +232,6 @@ Earlybird downloads it, closes, and opens again. It does not ask during a call o
 while you are writing. To look right away, or to have it look only when you ask,
 go to Settings, under **Updates**.
 
-Version 0.1.0 cannot do this. Download the next one yourself, once.
-
 The first time, Earlybird offers to install itself, with an icon on the desktop
 and in the Start menu. It also runs without. To remove it, use Windows' list of
 installed apps: your identity, servers and messages stay on the PC.

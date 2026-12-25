@@ -1,6 +1,6 @@
 # Security
 
-Earlybird has not had an independent security review. [Privacy and security](docs/privacy.md) lists what it protects and
+Earlybird has not had an independent security review. [Privacy and security](../docs/privacy.md) lists what it protects and
 the risks that are known.
 
 ## Report a problem

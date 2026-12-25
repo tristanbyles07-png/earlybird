@@ -15,7 +15,7 @@ use crate::BLOCK;
 use crate::engine::level;
 use network::{BANDS, LOW, MOMENTS, Memory, Network};
 
-/// As published. THIRD_PARTY_NOTICES.md says by whom.
+/// As published. licenses/THIRD_PARTY_NOTICES.md says by whom.
 static ARCHIVE: &[u8] = include_bytes!("../assets/DeepFilterNet3_onnx.tar.gz");
 
 /// What to do about noise around the microphone.

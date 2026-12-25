@@ -21,7 +21,7 @@ ignore = [
 ]
 
 [licenses]
-# The licences Earlybird's libraries use today (see THIRD_PARTY_LICENSES.txt). Anything else fails CI until it is
+# The licences Earlybird's libraries use today (see licenses/THIRD_PARTY_LICENSES.txt). Anything else fails CI until it is
 # added here on purpose.
 allow = [
     "MIT",
