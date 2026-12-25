@@ -367,7 +367,8 @@ impl Earlybird {
         {
             self.select_server(server, window, cx);
         }
-        let over_stage = self.pages.as_ref().map_or(self.on_stage(), |open| open.over_stage);
+        let here = self.on_stage() || self.at_lounge();
+        let over_stage = self.pages.as_ref().map_or(here, |open| open.over_stage);
         self.leave_page(Some(place), window, cx);
         self.clear_stage();
         (self.menu_open, self.members_over) = (false, false);
@@ -390,6 +391,8 @@ impl Earlybird {
         let Some(over_stage) = self.leave_page(None, window, cx) else { return false };
         if over_stage && self.watching().is_some() {
             self.show_stage(window, cx);
+        } else if over_stage && self.call.is_some() && self.design == Design::Skies {
+            self.open_lounge(window, cx);
         } else {
             self.refresh(window, cx);
             self.focus_composer(window, cx);

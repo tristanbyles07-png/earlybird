@@ -63,7 +63,7 @@ fn a_conversation_has_its_own_window() {
 
     // The main window goes elsewhere. The other one still writes where it says it does.
     ada.turn_to(MAIN);
-    ada.click("Home");
+    ada.go_home();
     pause(300);
     ada.click("Notes to self");
     pause(300);
@@ -96,7 +96,7 @@ fn a_conversation_has_its_own_window() {
     ada.turn_to(MAIN);
     until("the main window goes to Bo", || ada.shows("Conversation Bo"));
     say(&ada, "just for you");
-    bo.click("Home");
+    bo.go_home();
     until("Bo gets it", || bo.shows("Conversation Ada"));
     ada.picture("main-window");
 

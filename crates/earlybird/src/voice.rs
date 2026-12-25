@@ -17,7 +17,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::chimes::Room;
-use crate::design::{corner, letters};
+use crate::design::{Design, corner, letters};
 use crate::model::Who;
 use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
@@ -115,13 +115,20 @@ impl Earlybird {
         let there = self.client.voice().is_some_and(|v| (v.server, v.channel) == (server, channel));
         if there && self.call.is_some() {
             // Whoever watches a screen there gets to see it again.
-            return self.show_stage(window, cx);
+            return match self.design {
+                Design::Skies => self.open_lounge(window, cx),
+                Design::Simple => self.show_stage(window, cx),
+            };
         }
         // The old call stops before the new one starts, and so does a test.
         self.call = None;
         self.sound_check = None;
         let result = self.start_call(server, channel, window, cx);
         self.report(result, window, cx);
+        // From home, and from elsewhere, one can join and stay.
+        if self.beside() == Some(server) || self.client.visiting().is_some() {
+            self.open_lounge(window, cx);
+        }
     }
 
     /// Joins and starts the sound. Leaves us in no channel if either fails.
@@ -211,7 +218,7 @@ impl Earlybird {
     }
 
     fn end_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.call = None;
+        (self.call, self.lounge) = (None, false);
         self.chime(Chime::Leave);
         // The call's controls go away, and would take the keyboard with them.
         if !window.has_active_dialog(cx) {
@@ -321,6 +328,20 @@ impl Person {
             }
         }
         label
+    }
+}
+
+impl Person {
+    /// The one thing worth saying about them now.
+    pub fn doing(&self) -> &'static str {
+        match self {
+            Self { sharing: true, .. } => "Showing their screen",
+            Self { speaking: true, .. } => "Talking",
+            Self { deafened: true, .. } => "Not listening",
+            Self { muted: true, .. } => "Muted",
+            Self { guest: true, .. } => "A guest",
+            _ => "Listening",
+        }
     }
 }
 

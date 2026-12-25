@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use earlybird_core::Key;
+use earlybird_core::{Key, Node};
 use earlybird_screen::{Corners, Surface};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
@@ -25,6 +25,9 @@ const REST: Duration = Duration::from_millis(2500);
 /// How high the bar at the bottom is. With the pointer on it, the controls stay.
 const BAR: f32 = 64.;
 
+/// The setting for whether the conversation is beside the voice channel we are in.
+const CHAT: &str = "lounge/chat";
+
 /// What the main window has for the screen we watch.
 #[derive(Default)]
 pub struct Stage {
@@ -33,8 +36,8 @@ pub struct Stage {
     volume: Option<Entity<Panel>>,
     /// Whether it takes up the whole screen.
     full: bool,
-    /// Whether it has the room of the channels and the chat as well. Skies only.
-    pub bigger: bool,
+    /// Whether the conversation stays beside it, if there is room for both. Skies only.
+    pub chat: bool,
     /// Whether the controls are there.
     pub awake: bool,
     /// Whether the last click was on the picture itself, so that another makes it a double-click.
@@ -43,6 +46,13 @@ pub struct Stage {
     moved: Option<Instant>,
     /// Takes the controls away again.
     _resting: Option<Task<()>>,
+}
+
+impl Stage {
+    /// As it was left the last time.
+    pub fn of(node: &Node) -> Self {
+        Self { chat: node.setting(CHAT).as_deref() == Some("on"), ..Self::default() }
+    }
 }
 
 /// Hands a new part of the window to the viewer.
@@ -78,12 +88,9 @@ impl Earlybird {
         self.stage.full && self.on_stage()
     }
 
-    /// How round the screen we watch is on the left and on the right: like the part of the window it is in.
-    fn stage_corners(&self) -> (Pixels, Pixels) {
-        let round = self.design == Design::Skies && !self.stage_is_full();
-        let round = if round { px(ROUND) } else { px(0.) };
-        // Beside the chat, it ends in the middle of that part.
-        (round, if self.chat_beside() { px(0.) } else { round })
+    /// How round the screen we watch is: like the part of the window it is in.
+    fn stage_corners(&self) -> Pixels {
+        if self.design == Design::Skies && !self.stage_is_full() { px(ROUND) } else { px(0.) }
     }
 
     /// Makes the window ready for a screen that is about to be watched.
@@ -116,19 +123,51 @@ impl Earlybird {
         let Some(watching) = self.call.as_mut().and_then(|call| call.watching.as_mut()) else { return };
         watching.viewer.bring_back();
         watching.place = Place::Stage;
+        self.go_to_lounge(window, cx);
+    }
+
+    /// Opens the page of the voice channel we are in. The screen we watch is there, unless it has a window of its own.
+    pub fn open_lounge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(cx, |app, window, cx| app.open_lounge(window, cx)) || self.call.is_none() {
+            return;
+        }
+        if self.watching().is_some_and(|watching| watching.place != Place::Outside) {
+            return self.show_stage(window, cx);
+        }
+        self.go_to_lounge(window, cx);
+    }
+
+    fn go_to_lounge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_page(None, window, cx);
-        // From home in Skies, the call's own server comes with it: what is said there is beside the screen.
-        let home = self.design == Design::Skies && self.server.is_none() && !self.friends.open;
-        if let Some(spot) = self.client.voice().filter(|_| home) {
-            (self.server, self.channel, self.at_home) = (Some(spot.server), None, false);
+        self.lounge = true;
+        if self.design == Design::Skies {
+            self.moves.stop();
+            self.rail.close();
+            (self.menu_open, self.members_over) = (false, false);
+            // Its server comes with it: the channels beside it are those of the call. A guest does not have it.
+            let spot = self.client.voice().filter(|_| self.client.visiting().is_none());
+            if let Some(spot) = spot.filter(|spot| self.beside() != Some(spot.server)) {
+                (self.server, self.channel) = (Some(spot.server), None);
+                (self.friends.open, self.at_home) = (false, false);
+            }
         }
         self.focus_composer(window, cx);
         // What was said meanwhile is no longer being read.
         self.refresh(window, cx);
     }
 
+    /// Has the conversation beside the voice channel we are in, or not.
+    pub fn show_chat_beside(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.stage.chat = show;
+        let saved = self.client.node().set_setting(CHAT, if show { "on" } else { "off" });
+        self.report(saved, window, cx);
+        self.focus_composer(window, cx);
+        self.refresh(window, cx);
+    }
+
     /// Makes room for something else. The screen we watch can still be heard.
     pub fn clear_stage(&mut self) {
+        self.lounge = false;
         let watching = self.call.as_mut().and_then(|call| call.watching.as_mut());
         if let Some(watching) = watching.filter(|watching| watching.place == Place::Stage) {
             watching.place = Place::Nowhere;
@@ -250,9 +289,8 @@ fn picture(app: Entity<Earlybird>) -> impl IntoElement {
         let Some((watching, patch)) = app.watching().zip(app.stage.patch.as_ref()) else { return };
         let scale = window.scale_factor();
         let bounds = pixels(bounds, scale);
-        let (left, right) = app.stage_corners();
-        let [left, right] = [left, right].map(|round| (round.as_f32() * scale).round() as u32);
-        watching.viewer.set_corners(Corners { left, right });
+        let round = (app.stage_corners().as_f32() * scale).round() as u32;
+        watching.viewer.set_corners(Corners { left: round, right: round });
         watching.viewer.set_size(bounds.size.width.0.max(0) as u32, bounds.size.height.0.max(0) as u32);
         let shown = patch.platform_surface().and_then(|place| {
             place.set_bounds(bounds)?;
@@ -316,11 +354,10 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
     };
     let stats = watching.viewer.stats();
     let numbers = (stats.width > 0).then(|| stats.text());
-    let (left, right) = app.stage_corners();
+    let round = app.stage_corners();
     let top = div()
         .h(px(BAR))
-        .rounded_tl(left)
-        .rounded_tr(right)
+        .rounded_t(round)
         .px_4()
         .pt_3()
         .flex()
@@ -346,8 +383,7 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
     };
     let bottom = div()
         .h(px(BAR))
-        .rounded_bl(left)
-        .rounded_br(right)
+        .rounded_b(round)
         .px_3()
         .pb_2()
         .flex()
@@ -396,8 +432,8 @@ pub fn view(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) -
         volume.update(cx, |volume, cx| volume.follow(now, window, cx));
     }
     // The picture takes no clicks, nor lets them through to what it covers. So this lies over it.
-    let (left, right) = app.stage_corners();
-    let cover = div().absolute().inset_0().rounded_l(left).rounded_r(right);
+    let round = app.stage_corners();
+    let cover = div().absolute().inset_0().rounded(round);
     let cover = if alone {
         let press = cx.listener(|app, event: &MouseDownEvent, window, cx| {
             // Not if the first one was on the button, which has moved from under the pointer.
@@ -421,8 +457,7 @@ pub fn view(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) -
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .rounded_l(left)
-        .rounded_r(right)
+        .rounded(round)
         .bg(black())
         .children(waiting)
         .child(picture(cx.entity()))

@@ -4,6 +4,16 @@
 
 ### New
 
+- Everybody is a bird. Make your own in Settings, under You: eight kinds, the colours of every part, eyes, beaks, feathers,
+  feet, hats, glasses and more. All start as the same one. If you would rather show a photo, choose "Your picture" there.
+  Friends on older versions see your photo, or your letters as before
+- Say whether you can be reached: online, away or do not disturb. Away lasts for as long as you choose, or begins by itself
+  once you have said and done nothing for 5, 10 or 20 minutes. With do not disturb you get no notifications, and it stays
+  until you change it. Your bird shows which it is
+- In Skies, each voice channel has a page of its own, with everybody on a wire and what they do. That is where you watch a
+  screen, share yours and leave, so that your chats stay free of it. Everywhere else, the top of the window says which one
+  you are in. If you like to chat beside a stream, there is a button for that
+- In Skies, your servers slide out of the crow with a click, with how much is new in each. A double-click goes home
 - While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
   window. It pauses while another window is in front, and you can minimize it to save the work
 - Pictures you share are seen in the conversation, as soon as they have arrived, and large with a click. GIFs play. Videos
@@ -29,6 +39,8 @@
   cannot open the folder after that**
 - Someone with a very slow connection no longer makes Earlybird use more and more memory
 - In Skies, a screen you watch has round corners, like the rest of the app
+- In Skies, every channel is a bubble of its own, clear of the conversation beside it
+- Scroll bars are slim and round, in the colours of the app
 
 ### Fixed
 

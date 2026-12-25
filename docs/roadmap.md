@@ -55,6 +55,9 @@ use.
 **The app**
 
 - [x] Two looks to choose from: Skies, with a view for each server, and Simple
+- [x] A bird for everybody, made in the settings, or a picture instead
+- [x] Online, away and do not disturb, with away by itself after a while
+- [x] A page for each voice channel, and servers that slide out of the crow
 - [x] Themes that set every colour, custom emoji and stickers, and profile cards to share
 - [x] The game or music you are on, if you turn it on
 - [x] Any conversation in a window of its own

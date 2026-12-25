@@ -1,7 +1,7 @@
-//! The left side in Skies: voice channels as wires with whoever is in them, the channels to write in, and our own
-//! corner. For our own places, the people we write to.
+//! The left side in Skies: voice channels with the faces of whoever is in them, the channels to write in, and our own
+//! corner. For our own places, the people we write to. Each of these is a bubble of its own, clear of all others.
 
-use earlybird_core::{EventId, Power, ServerId};
+use earlybird_core::{EventId, Key, Power, ServerId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
@@ -9,22 +9,26 @@ use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::wire::{Seat, Wire, wire};
-use super::{Ink, Kind, below, button, count, view_of};
+use super::wire::{Seat, faces, named};
+use super::{Ink, below, count};
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::style;
 use crate::model::{self, Who};
 use crate::profile::{self, Pointed, face_and_sign};
-use crate::screen::Place;
 use crate::settings::Section;
 use crate::sidebar::{tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
 use crate::{birds, channels, events, friends, pages, roles, talks, voice};
 
-/// How wide it is, up to where the conversation begins, and how much of that stays free on the left.
+/// How wide it is, up to where the conversation begins, and how much of that stays free on both sides.
 pub const WIDE: f32 = 284.;
 const EDGE: f32 = 16.;
+/// How round a bubble is, and how far it is to the one below it.
+const ROUND: f32 = 23.;
+const GAP: f32 = 7.;
+/// The faces of those in a voice channel.
+const FACE: f32 = 36.;
 
 pub fn left(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let list = match (pages::list(app), app.beside()) {
@@ -33,9 +37,8 @@ pub fn left(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         (None, None) => conversations(app, cx),
     };
     let list = div().id("channels").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pb_3().children(list);
-    // During a call its bar has the microphone, and the rest goes to the top.
-    let corner = app.call.is_none().then(|| corner(app, cx));
-    div().w(px(WIDE)).h_full().flex().flex_col().child(list).children(corner).into_any_element()
+    let corner = corner(app, cx);
+    div().w(px(WIDE)).h_full().flex().flex_col().child(list).child(corner).into_any_element()
 }
 
 /// The words above some channels, with a way to add another.
@@ -53,25 +56,26 @@ fn group(text: &'static str, add: Option<Button>, cx: &App) -> Div {
         .children(add)
 }
 
-/// One line in the list. The one that is open belongs to the conversation beside it.
+/// One line in the list. The one that is open looks like the conversation beside it.
 fn row(id: impl Into<ElementId>, open: bool, high: f32, ink: Ink, cx: &App) -> Stateful<Div> {
+    bubble(id, open, ink, cx).h(px(high)).pl(px(16.)).pr(px(14.)).flex().items_center().gap_3()
+}
+
+fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<Div> {
     let style = style(cx);
-    let row = div()
+    let bubble = div()
         .id(id)
         .flex_none()
-        .ml(px(EDGE))
-        .h(px(high))
-        .pl_3()
-        .flex()
-        .items_center()
-        .gap_3()
+        .mx(px(EDGE))
+        .mb(px(GAP))
+        .rounded(px(ROUND))
         .cursor_pointer()
         .text_size(px(style.text))
         .text_color(ink.words);
     if open {
-        row.rounded_l(px(16.)).pr(px(EDGE + 12.)).bg(style.sheet).font_weight(FontWeight::SEMIBOLD)
+        bubble.bg(style.sheet).font_weight(FontWeight::SEMIBOLD)
     } else {
-        row.rounded(px(14.)).mr(px(EDGE)).pr_3().hover(move |s| s.bg(ink.over))
+        bubble.bg(ink.over).hover(move |s| s.bg(ink.pointed))
     }
 }
 
@@ -218,7 +222,7 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         .test_support()
         .when(thread, |this| {
             let icon = Icon::new(IconName::CornerDownRight).size(px(16.)).text_color(ink.soft);
-            this.pl(px(20.)).gap_2().child(icon)
+            this.ml(px(EDGE + 16.)).pl(px(14.)).gap_2().child(icon)
         })
         .child(words(name, said, new > 0 || open, ink))
         .children(icon.map(|icon| Icon::new(icon).size(px(16.)).text_color(ink.soft)))
@@ -228,128 +232,94 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         .into_any_element()
 }
 
+/// The voice channels. A click joins, and opens the page of the one we are in.
 fn voice_channels(
     app: &Earlybird,
     server: ServerId,
     rooms: Vec<(EventId, String)>,
     cx: &mut Context<Earlybird>,
 ) -> Vec<AnyElement> {
-    let (ink, gold) = (Ink::behind(cx), style(cx).talking);
-    let sun = view_of(app, &server).colours().sun;
+    let ink = Ink::behind(cx);
+    let me = app.client.node().me();
     let joined = app.client.voice().map(|spot| (spot.server, spot.channel));
     let people = occupants(app, server, &rooms);
     let mut rows = Vec::new();
     let mut from = 0;
     for (n, ((id, name), people)) in rooms.into_iter().zip(people).enumerate() {
         let here = joined == Some((server, id));
+        let open = here && app.at_lounge();
         let label = format!("Voice channel {name}");
         let join = cx.listener(move |app: &mut Earlybird, _: &ClickEvent, window, cx| {
             app.join_voice(server, id, window, cx);
         });
+        let sign = |icon: IconName| Icon::new(icon).size(px(17.)).text_color(ink.soft).into_any_element();
         if people.is_empty() {
-            let line = div().flex_1().min_w(px(24.)).h(px(2.)).rounded_full().bg(ink.words.opacity(0.4));
-            let row = row(("voice", n), false, 44., ink, cx).aria_label(label).test_support();
-            let name = div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name);
-            rows.push(row.child(name).child(line).on_click(join).into_any_element());
+            let row = row(("voice", n), open, 46., ink, cx).aria_label(label).test_support();
+            rows.push(
+                row.child(words(name, None, false, ink))
+                    .child(sign(IconName::Volume2))
+                    .on_click(join)
+                    .into_any_element(),
+            );
             continue;
         }
         let count = people.len();
-        let line = in_a_line(&people);
-        let act = act(app, n, &name, here, &people, cx);
-        let hang =
-            Wire { size: 42., step: 52., sag: 7., wide: 240., start: Some(0.), names: true, ink: ink.words, sun, gold };
+        let line = in_a_line(&people, me);
+        // All of it can be clicked. This says so.
+        let aside = if here { sign(IconName::Volume2) } else { join_sign(cx) };
         let seats = people.into_iter().map(Seat::in_voice).collect();
-        let wire = wire(app, hang, seats, from, cx);
+        let faces = faces(app, FACE, WIDE - 2. * EDGE - 28., ink.words, seats, from, cx);
         from += count;
-        let top = div().h(px(52.)).flex().items_center().gap_2().child(words(name, Some(line), true, ink)).child(act);
+        let top = div().h(px(40.)).flex().items_center().gap_2().child(words(name, Some(line), true, ink)).child(aside);
         rows.push(
-            div()
-                .id(("voice", n))
+            bubble(("voice", n), open, ink, cx)
                 .aria_label(label)
                 .test_support()
-                .flex_none()
-                .mx(px(EDGE))
-                .mb_2()
-                .px_3()
-                .pb_1()
-                .rounded(px(16.))
-                .text_color(ink.words)
-                .text_size(px(17.))
-                .when(!here, |this| this.cursor_pointer().hover(move |s| s.bg(ink.over)).on_click(join))
+                .pl(px(16.))
+                .pr(px(12.))
+                .pt(px(10.))
+                .pb(px(13.))
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+                .on_click(join)
                 .child(top)
-                .child(div().ml(px(-3.)).child(wire))
+                .child(faces)
                 .into_any_element(),
         );
     }
     rows
 }
 
-/// What is going on in a voice channel.
-fn in_a_line(people: &[Person]) -> String {
-    let mut showing = people.iter().filter(|person| person.sharing);
+/// Says that a click joins.
+fn join_sign(cx: &App) -> AnyElement {
+    let p = palette(cx);
+    div()
+        .flex_none()
+        .h(px(34.))
+        .px(px(15.))
+        .flex()
+        .items_center()
+        .rounded(px(13.))
+        .bg(p.accent)
+        .text_color(p.on_accent)
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child("Join")
+        .into_any_element()
+}
+
+/// What is going on in a voice channel, for the one with the key `me`.
+pub fn in_a_line(people: &[Person], me: Key) -> String {
+    let mut showing = people.iter().filter(|person| person.sharing && person.who.key != me);
     match (showing.next(), showing.count()) {
         (Some(one), 0) => format!("{} is showing their screen", one.who.name),
         (Some(one), more) => format!("{} and {more} more show their screens", one.who.name),
-        (None, _) if people.len() == 1 => "1 person".into(),
-        (None, _) => format!("{} people", people.len()),
-    }
-}
-
-/// The one thing to do with a voice channel now.
-fn act(
-    app: &Earlybird,
-    n: usize,
-    name: &str,
-    here: bool,
-    people: &[Person],
-    cx: &mut Context<Earlybird>,
-) -> AnyElement {
-    let small = |button: Button| button.flex_none().px(px(15.));
-    if !here {
-        // All of it can be clicked. This says so.
-        let p = palette(cx);
-        return div()
-            .flex_none()
-            .h(px(44.))
-            .px(px(18.))
-            .flex()
-            .items_center()
-            .rounded(px(14.))
-            .bg(p.accent)
-            .text_color(p.on_accent)
-            .text_size(px(15.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child("Join")
-            .into_any_element();
-    }
-    let watching = app.watching().map(|watching| (watching.from, watching.place));
-    let me = app.client.node().me();
-    let shown = people.iter().find(|person| person.sharing && person.who.key != me);
-    let watched = watching.filter(|(from, _)| people.iter().any(|person| person.who.key == *from));
-    match (watched, shown) {
-        (Some((_, Place::Stage)), _) => small(button(("hide", n), Kind::Quiet, cx).label("Hide"))
-            .accessibility_label("Hide the screen you watch")
-            .on_click(cx.listener(|app, _, window, cx| {
-                app.clear_stage();
-                app.refresh(window, cx);
-                app.focus_composer(window, cx);
-            }))
-            .into_any_element(),
-        (Some(_), _) => small(button(("show", n), Kind::Main, cx).label("Show"))
-            .accessibility_label("Show the screen you watch here")
-            .on_click(cx.listener(|app, _, window, cx| app.show_stage(window, cx)))
-            .into_any_element(),
-        (None, Some(person)) => {
-            let key = person.who.key;
-            small(button(("watch", n), Kind::Main, cx).label("Watch"))
-                .accessibility_label(format!("Watch {}'s screen", person.who.name))
-                .on_click(cx.listener(move |app, _, window, cx| app.watch_screen(key, window, cx)))
-                .into_any_element()
+        (None, _) if people.len() == 1 && people[0].who.key == me => "Only you so far".into(),
+        (None, _) => {
+            let name = |one: &Person| if one.who.key == me { "You".into() } else { one.who.name.clone() };
+            named(&people.iter().map(name).collect::<Vec<_>>())
         }
-        (None, None) => small(button(("leave", n), Kind::Quiet, cx).label("Leave"))
-            .accessibility_label(format!("Leave {name}"))
-            .on_click(cx.listener(|app, _, window, cx| app.leave_voice(window, cx)))
-            .into_any_element(),
     }
 }
 
@@ -380,7 +350,7 @@ fn round(icon: IconName, size: f32, ink: Ink) -> Div {
 
 pub fn friends_row(app: &Earlybird, ink: Ink, cx: &mut Context<Earlybird>) -> AnyElement {
     let waiting = friends::waiting(&app.client.node());
-    let open = app.server.is_none() && app.friends.open && !app.on_stage();
+    let open = app.server.is_none() && app.friends.open && !app.at_lounge();
     row("friends", open, 60., ink, cx)
         .aria_label("Friends")
         .test_support()
@@ -477,12 +447,15 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
         .items_center()
         .gap(px(2.))
         .rounded(px(20.))
-        .bg(ink.over)
+        .bg(style(cx).sheet)
         .text_color(ink.words)
         .child(who)
-        .child(voice::microphone(app, cx).h(px(44.)).w(px(40.)))
-        // Without a call there is nothing to hear, so this only shows to be undone.
-        .children(app.deafened.then(|| voice::headphones(app, cx).h(px(44.)).w(px(40.))))
+        // During a call, these are where the rest of it is.
+        .when(app.call.is_none(), |this| {
+            this.child(voice::microphone(app, cx).h(px(44.)).w(px(40.)))
+                // Without a call there is nothing to hear, so this only shows to be undone.
+                .children(app.deafened.then(|| voice::headphones(app, cx).h(px(44.)).w(px(40.))))
+        })
         .child(gear(cx))
 }
 

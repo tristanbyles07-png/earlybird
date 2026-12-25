@@ -137,7 +137,7 @@ impl Moves {
 impl Earlybird {
     /// Whether all there is to see is the panels.
     pub fn at_panels(&self) -> bool {
-        let elsewhere = self.friends.open || self.on_stage() || self.pages.is_some();
+        let elsewhere = self.friends.open || self.on_stage() || self.at_lounge() || self.pages.is_some();
         self.design == crate::design::Design::Skies && self.server.is_none() && !elsewhere
     }
 
@@ -188,7 +188,7 @@ pub fn landing(seat: Div, number: usize, top: f32) -> AnyElement {
 }
 
 /// Fast at first, then slower and slower.
-fn slowing(done: f32) -> f32 {
+pub fn slowing(done: f32) -> f32 {
     1. - (1. - done.clamp(0., 1.)).powi(4)
 }
 

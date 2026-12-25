@@ -209,6 +209,7 @@ fn poster(app: &Earlybird, server: ServerId, n: usize, row: &Row, cx: &mut Conte
         ink: rgb(view.colours().open.near).into(),
         sun: view.colours().sun,
         gold: rgb(GOLD).into(),
+        plates: false,
     };
     let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone()) };
     let wire = wire(app, hang, row.going.iter().map(coming).collect(), 30_000, cx);

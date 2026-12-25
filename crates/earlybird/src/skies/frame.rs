@@ -1,15 +1,16 @@
 //! The window in Skies: the view of what is open behind everything, a bar across the top, channels on the left, the
-//! conversation, people on the right, and the call along the bottom.
+//! conversation or the voice channel we are in, and people on the right.
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::sky::{self, Scenery};
-use super::{Ink, below, call, count, home, menu, side, start, view_here};
+use super::{Ink, below, call, count, home, lounge, menu, moves, rail, side, start, view_here};
 use crate::app::Earlybird;
 use crate::design::{heading, style};
 use crate::model::Who;
@@ -25,8 +26,9 @@ const WINDOW_BUTTONS: f32 = 102.;
 const BUTTON: f32 = 44.;
 /// How wide the people on the right are.
 pub const PEOPLE: f32 = 222.;
-const BESIDE: f32 = 330.;
-const EDGE: f32 = 16.;
+/// How wide the conversation is beside a voice channel.
+pub const BESIDE: f32 = 330.;
+pub const EDGE: f32 = 16.;
 /// How round what is in the middle is.
 pub const ROUND: f32 = 26.;
 
@@ -39,46 +41,36 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     if app.stage_is_full() {
         return div().size_full().flex().children(stage).into_any_element();
     }
-    let at_home = app.server.is_none() && !app.friends.open && stage.is_none() && app.pages.is_none();
+    let at_home = app.at_panels();
     let bar = top(app, at_home, cx);
-    let bottom = px(call::room(app));
     let page = div().size_full().relative().flex().flex_col().text_color(palette(cx).text);
-    let call = app
-        .call
-        .is_some()
-        .then(|| div().absolute().bottom_0().left_0().w_full().h(px(call::room(app))).child(app.parts.call()));
     if at_home {
-        let high = app.room.height.as_f32() - TOP - bottom.as_f32().max(20.);
+        let high = app.room.height.as_f32() - TOP - 20.;
         let panels = home::panels(app, high, cx);
         return page
             .bg(palette(cx).rail)
             .child(bar)
-            .child(div().flex_1().min_h_0().px(px(20.)).pb(bottom.max(px(20.))).child(panels))
-            .children(call)
+            .child(div().flex_1().min_h_0().px(px(20.)).pb(px(20.)).child(panels))
             .into_any_element();
     }
 
     let view = view_here(app);
     let behind = app.parts.skies.show(("behind", 0), Scenery::Behind(view, style.night), cx);
-    let bigger = stage.is_some() && app.stage.bigger;
-    let chat_beside = app.chat_beside();
-    let page_inside = pages::view(app, cx).filter(|_| stage.is_none());
-    let people = app.server.is_some() && app.members_shown() && stage.is_none() && page_inside.is_none();
+    let at_lounge = app.at_lounge();
+    let people = app.server.is_some() && app.members_shown() && !at_lounge && app.pages.is_none();
     let roomy = app.is_roomy();
-    let sheet = || {
-        let sheet = div().relative().flex_1().min_w_0().h_full().flex().rounded(px(ROUND)).overflow_hidden();
-        sheet.when(bigger, |this| this.ml(px(EDGE)))
-    };
-    let middle = match (stage, app.server) {
-        (Some(stage), server) => {
-            let beside = server
-                .filter(|_| chat_beside)
-                .map(|server| div().flex_none().w(px(BESIDE)).h_full().flex().child(chat::view(app, server, cx)));
-            sheet().child(stage).children(beside)
+    let sheet = || div().relative().flex_1().min_w_0().h_full().flex().rounded(px(ROUND)).overflow_hidden();
+    let middle = if at_lounge {
+        let beside = app.server.filter(|_| app.chat_beside()).map(|server| chat::view(app, server, cx));
+        let wide = app.room.width.as_f32() - side::WIDE - EDGE;
+        lounge::page(app, stage, beside, wide, cx)
+    } else if let Some(page) = pages::view(app, cx) {
+        sheet().child(page)
+    } else {
+        match app.server {
+            Some(server) => sheet().child(chat::view(app, server, cx)),
+            None => sheet().child(friends::view(app, cx)),
         }
-        (None, _) if page_inside.is_some() => sheet().children(page_inside),
-        (None, Some(server)) => sheet().child(chat::view(app, server, cx)),
-        (None, None) => sheet().child(friends::view(app, cx)),
     };
     let body = div()
         .relative()
@@ -86,8 +78,8 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         .min_h_0()
         .flex()
         .pr(px(EDGE))
-        .pb(bottom)
-        .when(!bigger, |this| this.child(app.parts.left(side::WIDE)))
+        .pb(px(EDGE))
+        .child(app.parts.left(side::WIDE))
         .child(middle)
         .when(people && roomy, |this| this.child(app.parts.members(PEOPLE)))
         // Where there is no room beside the conversation, they lie over it.
@@ -97,7 +89,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .absolute()
                     .top_0()
                     .right(px(EDGE))
-                    .bottom(bottom)
+                    .bottom(px(EDGE))
                     .occlude()
                     .rounded(px(ROUND))
                     .overflow_hidden()
@@ -119,7 +111,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         }
         None => page.child(bar).child(body),
     };
-    page.children(call).children(menu).into_any_element()
+    page.children(menu).into_any_element()
 }
 
 /// Something in the top bar that is clicked, not the bar itself, by which the window is moved.
@@ -165,6 +157,9 @@ pub fn title(app: &Earlybird) -> (String, String) {
     if let Some(Place::App(_)) = about {
         return ("Settings".into(), "Earlybird, on this PC".into());
     }
+    if let Some(place) = app.client.visiting().filter(|_| app.at_lounge()) {
+        return (place.channel_name, format!("{}, as a guest", place.server_name));
+    }
     let Some(server) = app.beside() else { return ("Private".into(), "Only you and them".into()) };
     let line = match about {
         Some(_) => "Server settings".to_owned(),
@@ -179,7 +174,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
     let new = if at_home { 0 } else { new_elsewhere(app) };
     let crow = div()
         .id("home")
-        .aria_label("Home")
+        .aria_label(if at_home { "Home" } else { "Your servers" })
         .test_support()
         .relative()
         .size(px(52.))
@@ -190,9 +185,28 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .cursor_pointer()
         .hover(|s| s.bg(style.over_sky))
         .child(div().rounded(px(12.)).overflow_hidden().child(app.crow(44., cx)))
-        .when(new > 0, |this| this.child(div().absolute().top(px(-6.)).right(px(-5.)).child(count(new, cx))))
-        .on_click(cx.listener(|app, _, window, cx| app.go_home(window, cx)));
-    let name = if at_home {
+        // Once they are out, each of them says it.
+        .when(new > 0 && !app.rail.is_out(), |this| {
+            this.child(div().absolute().top(px(-6.)).right(px(-5.)).child(count(new, cx)))
+        })
+        .when(!at_home, |this| {
+            let tip = "Your servers. Double-click for home";
+            this.tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        })
+        .on_click(cx.listener(|app, event: &ClickEvent, window, cx| {
+            // At home they are all there already.
+            if event.click_count() >= 2 || app.at_panels() {
+                return app.go_home(window, cx);
+            }
+            app.menu_open = false;
+            app.rail.slide(!app.rail.is_out());
+            cx.notify();
+        }));
+    let rail = if at_home { None } else { rail::rail(app, cx) };
+    let out = app.rail.is_out();
+    let name = if out && let Some(rail) = rail {
+        rail
+    } else if at_home {
         div().px_2().child(heading(21., cx).child("Earlybird")).into_any_element()
     } else {
         let (name, line) = title(app);
@@ -226,9 +240,18 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
                 app.menu_open = !app.menu_open;
                 cx.notify();
             }));
-        div().occlude().min_w_0().child(menu).into_any_element()
+        // It comes back as they go.
+        let menu = div().occlude().min_w_0().child(menu);
+        let menu = if rail.is_some() { moves::opening(menu.relative(), 0.) } else { menu.into_any_element() };
+        div().relative().min_w_0().child(menu).children(rail).into_any_element()
     };
-    let wide = if at_home { 300. } else { 260. };
+    let call = if app.at_lounge() { None } else { call::pill(app, at_home, app.is_roomy(), cx) };
+    // It gives way to where we are talking, and has the same place in the window as before.
+    let wide = match (&call, at_home) {
+        (Some(_), _) => 170.,
+        (None, true) => 300.,
+        (None, false) => 260.,
+    };
     let find = find(wide, at_home, cx);
     let light = if style.night {
         icon("light", IconName::Sun, "Day", false, cx)
@@ -236,15 +259,15 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         icon("light", IconName::Moon, "Night", false, cx)
     };
     let light = light.on_click(cx.listener(|app, _, window, cx| app.turn_light(window, cx)));
-    let listed = app.server.is_some() && !app.on_stage() && app.pages.is_none();
+    let listed = app.server.is_some() && !app.at_lounge() && app.pages.is_none();
     let people = listed.then(|| {
         let shown = app.members_shown();
         let tip = if shown { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
         let button = icon("toggle-members", IconName::Users, tip, shown, cx);
         above(button.on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))))
     });
-    // Our own corner is on the left, unless that has no place for it.
-    let ours = (at_home || app.call.is_some() || app.stage.bigger && app.on_stage()).then(|| {
+    // Everywhere else our own corner is on the left.
+    let ours = at_home.then(|| {
         let me = Who::me(&app.client.node());
         let key = me.key;
         let face = div()
@@ -274,7 +297,8 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .children(handle())
         .child(above(crow))
         .child(name)
-        .child(div().flex_1())
+        .when(!out || at_home, |this| this.child(div().flex_1()))
+        .children(call)
         .child(find)
         .child(above(light))
         .children(people)

@@ -441,7 +441,7 @@ fn those_who_had_it_before_are_told_once() {
     pause(300);
     ada.picture("simple-again");
     let ada = Desk::open_with(ada.close(), "told", "ada", SIZE, &nothing);
-    until("it is open again", || ada.shows("Home"));
+    until("it is open again", || ada.part("home").is_some());
     pause(700);
     assert!(!ada.in_skies() && !ada.shows("Use Simple"));
 
@@ -449,7 +449,7 @@ fn those_who_had_it_before_are_told_once() {
     let bo = Desk::open("told", "bo", SIZE, &nothing);
     bo.go_by("Bo");
     let bo = Desk::open_with(bo.close(), "told", "bo", SIZE, &nothing);
-    until("it is open again", || bo.shows("Home"));
+    until("it is open again", || bo.part("home").is_some());
     pause(700);
     assert!(bo.in_skies() && !bo.shows("Use Simple"));
 }
