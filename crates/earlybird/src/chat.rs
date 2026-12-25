@@ -26,6 +26,7 @@ use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
 use crate::search;
+use crate::shown;
 use crate::sidebar::{COLUMN, RAIL, find, tool};
 use crate::skies::{sky::ours, view_here};
 use crate::tagging;
@@ -664,7 +665,8 @@ struct Said {
 
 fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
     let p = palette(cx);
-    let cards = files::cards(app, &m.text, m.author.key, cx);
+    let pointed = app.pointed == Some(Pointed::Message(m.id));
+    let cards = files::cards(app, &m.text, m.author.key, pointed, cx);
     // Most cards come without a word.
     let wordless = !cards.is_empty()
         && pieces(&m.text).iter().all(|piece| match piece {
@@ -966,7 +968,13 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                 .capture_action(cx.listener(Earlybird::on_tab))
                 .capture_action(cx.listener(Earlybird::on_escape))
                 .child(files::button(cx))
-                .child(Textarea::new(&app.composer).appearance(false).text_size(px(style.said)).flex_1())
+                .child(
+                    Textarea::new(&app.composer)
+                        .appearance(false)
+                        .text_size(px(style.said))
+                        .flex_1()
+                        .on_paste(shown::paste(cx)),
+                )
                 .children(emoji::buttons(cx))
                 .child(send),
         )

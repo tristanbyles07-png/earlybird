@@ -6,6 +6,9 @@
 
 - While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
   window. It pauses while another window is in front, and you can minimize it to save the work
+- Pictures you share are seen in the conversation, as soon as they have arrived, and large with a click. GIFs play. Videos
+  show a picture of what is in them, and a click plays them in the program you use for videos
+- Paste a picture or files with Ctrl+V to share them, such as a screenshot. What you paste is saved in `Pictures\Earlybird`
 - Search what was said, on every server and in every conversation, with Ctrl+F. A click takes you to the message
 - Pin messages, so that everyone in a channel finds them again behind the pin at its top. On a server, whoever looks after
   messages can do that. Friends on older versions do not see what is pinned

@@ -38,6 +38,7 @@ mod screen;
 mod search;
 mod server;
 mod settings;
+mod shown;
 mod sidebar;
 mod simple;
 mod skies;

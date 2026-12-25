@@ -16,8 +16,12 @@ use image::{
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Memory a picture may take while it is opened. A large photo takes about 200 MB.
 const MAX_OPEN_BYTES: u64 = 512 * 1024 * 1024;
+/// What the frames of one that is shown in the conversation may take, all together.
+const MAX_SHOWN_BYTES: usize = 96 * 1024 * 1024;
 /// Largest side of a picture that arrives. Ours are smaller.
 pub const MAX_SIDE: u32 = 1024;
+
+const NOT_ONE: &str = "that is not a PNG, JPEG, GIF or WebP picture";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -190,47 +194,47 @@ pub fn prepare(path: &Path, kind: Kind) -> Result<Vec<u8>> {
     prepare_bytes(&std::fs::read(path).context("cannot open that file")?, kind)
 }
 
-fn prepare_bytes(file: &[u8], kind: Kind) -> Result<Vec<u8>> {
-    let not_ours = "that is not a PNG, JPEG, GIF or WebP picture";
-    let format = image::guess_format(file).ok().context(not_ours)?;
-    let moving = match format {
+/// Every frame of the picture in a file, the right way up, as `shape` makes them. One frame, if it does not move.
+fn unpack(file: &[u8], shape: impl Fn(&RgbaImage) -> RgbaImage, most: usize) -> Result<Vec<(RgbaImage, u32)>> {
+    let format = image::guess_format(file).ok().context(NOT_ONE)?;
+    match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(file)).context("that picture is damaged")?;
             decoder.set_limits(limits()).context("that picture is too large")?;
-            Some(frames(decoder, |picture| kind.shape(picture), kind.max_frames())?)
+            return frames(decoder, shape, most);
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(file)).context("that picture is damaged")?;
             decoder.set_limits(limits()).context("that picture is too large")?;
-            decoder
-                .has_animation()
-                .then(|| frames(decoder, |picture| kind.shape(picture), kind.max_frames()))
-                .transpose()?
-        }
-        ImageFormat::Png | ImageFormat::Jpeg => None,
-        _ => bail!(not_ours),
-    };
-    let data = match moving {
-        Some(mut frames) if frames.len() > 1 => {
-            let mut data = to_gif(&frames)?;
-            // Only long, busy GIFs come out this large.
-            while data.len() > MAX_PICTURE_BYTES && frames.len() > 8 {
-                halve(&mut frames);
-                data = to_gif(&frames)?;
+            if decoder.has_animation() {
+                return frames(decoder, shape, most);
             }
-            data
         }
-        Some(mut frames) => to_png(frames.remove(0).0)?,
-        None => {
-            let mut reader = ImageReader::with_format(Cursor::new(file), format);
-            reader.limits(limits());
-            let mut decoder = reader.into_decoder().context("that picture is damaged")?;
-            let orientation = decoder.orientation()?;
-            let mut picture = DynamicImage::from_decoder(decoder).context("that picture is damaged or too large")?;
-            // Phones store photos sideways and say which way is up.
-            picture.apply_orientation(orientation);
-            to_png(kind.shape(&picture.into_rgba8()))?
+        ImageFormat::Png | ImageFormat::Jpeg => {}
+        _ => bail!(NOT_ONE),
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(file), format);
+    reader.limits(limits());
+    let mut decoder = reader.into_decoder().context("that picture is damaged")?;
+    let orientation = decoder.orientation()?;
+    let mut picture = DynamicImage::from_decoder(decoder).context("that picture is damaged or too large")?;
+    // Phones store photos sideways and say which way is up.
+    picture.apply_orientation(orientation);
+    Ok(vec![(shape(&picture.into_rgba8()), 0)])
+}
+
+fn prepare_bytes(file: &[u8], kind: Kind) -> Result<Vec<u8>> {
+    let mut frames = unpack(file, |picture| kind.shape(picture), kind.max_frames())?;
+    let data = if frames.len() > 1 {
+        let mut data = to_gif(&frames)?;
+        // Only long, busy GIFs come out this large.
+        while data.len() > MAX_PICTURE_BYTES && frames.len() > 8 {
+            halve(&mut frames);
+            data = to_gif(&frames)?;
         }
+        data
+    } else {
+        to_png(frames.remove(0).0)?
     };
     ensure!(data.len() <= MAX_PICTURE_BYTES, "that GIF is too long. Pick a shorter one");
     Ok(data)
@@ -244,8 +248,7 @@ pub fn open(data: &[u8], largest: u32) -> Result<Vec<Frame>> {
     limits.max_alloc = Some(MAX_OPEN_BYTES);
     let within = |(w, h): (u32, u32)| {
         ensure!(w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE, "a picture of an unexpected size");
-        let shrink = (f64::from(largest) / f64::from(w.max(h))).min(1.0);
-        Ok((((f64::from(w) * shrink) as u32).max(1), ((f64::from(h) * shrink) as u32).max(1)))
+        Ok(fitted((w, h), (largest, largest)))
     };
     let pictures = match image::guess_format(data)? {
         ImageFormat::Gif => {
@@ -262,12 +265,52 @@ pub fn open(data: &[u8], largest: u32) -> Result<Vec<Frame>> {
         }
         _ => bail!("a picture of an unexpected kind"),
     };
-    let frame = |(mut picture, ms): (RgbaImage, u32)| {
-        // The graphics card wants blue first.
-        picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-        Frame::from_parts(picture, 0, 0, Delay::from_numer_denom_ms(ms, 1))
+    Ok(pictures.into_iter().map(to_draw).collect())
+}
+
+fn to_draw((mut picture, ms): (RgbaImage, u32)) -> Frame {
+    // The graphics card wants blue first.
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Frame::from_parts(picture, 0, 0, Delay::from_numer_denom_ms(ms, 1))
+}
+
+/// The size of something in a box, in its own proportions and never larger than it is.
+fn fitted((w, h): (u32, u32), room: (u32, u32)) -> (u32, u32) {
+    let shrink = (f64::from(room.0) / f64::from(w)).min(f64::from(room.1) / f64::from(h)).min(1.);
+    (((f64::from(w) * shrink) as u32).max(1), ((f64::from(h) * shrink) as u32).max(1))
+}
+
+/// Opens a picture file that someone shared, to fit into `room`. Someone else may have made it, so it only gets so much
+/// memory.
+pub fn open_file(path: &Path, room: (u32, u32)) -> Result<Vec<Frame>> {
+    let size = std::fs::metadata(path).context("cannot open that file")?.len();
+    ensure!(size <= MAX_FILE_BYTES, "that file is too large to show");
+    let file = std::fs::read(path).context("cannot open that file")?;
+    let each = room.0 as usize * room.1 as usize * 4;
+    let most = (MAX_SHOWN_BYTES / each.max(1)).clamp(2, 600);
+    let shape = |picture: &RgbaImage| {
+        let (w, h) = picture.dimensions();
+        if w == 0 || h == 0 { picture.clone() } else { fill(picture, fitted((w, h), room)) }
     };
-    Ok(pictures.into_iter().map(frame).collect())
+    let frames = unpack(&file, shape, most)?;
+    ensure!(frames.iter().all(|(picture, _)| picture.width() > 0 && picture.height() > 0), "that picture is empty");
+    Ok(frames.into_iter().map(to_draw).collect())
+}
+
+/// Makes what was copied somewhere into a picture file, and says how its name ends.
+pub fn from_clipboard(data: Vec<u8>) -> Result<(Vec<u8>, &'static str)> {
+    Ok(match image::guess_format(&data).ok().context(NOT_ONE)? {
+        ImageFormat::Png => (data, "png"),
+        ImageFormat::Jpeg => (data, "jpg"),
+        ImageFormat::Gif => (data, "gif"),
+        ImageFormat::WebP => (data, "webp"),
+        ImageFormat::Bmp => {
+            let mut reader = ImageReader::with_format(Cursor::new(&data), ImageFormat::Bmp);
+            reader.limits(limits());
+            (to_png(reader.decode().context("that picture is damaged")?.into_rgba8())?, "png")
+        }
+        _ => bail!(NOT_ONE),
+    })
 }
 
 #[cfg(test)]
@@ -412,6 +455,35 @@ mod tests {
         // All of its width shows, with nothing above and below.
         assert!(near(picture.get_pixel(5, 64), &RED) && near(picture.get_pixel(64, 64), &BLUE));
         assert_eq!([picture.get_pixel(64, 10).0[3], picture.get_pixel(64, 117).0[3]], [0, 0]);
+    }
+
+    #[test]
+    fn a_shared_picture_fits_its_room_and_stays_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        std::fs::write(&path, to_png(wide()).unwrap()).unwrap();
+        let size = |room| open_file(&path, room).unwrap()[0].buffer().dimensions();
+        assert_eq!(size((450, 450)), (450, 150));
+        assert_eq!(size((2000, 100)), (300, 100));
+        assert_eq!(size((4000, 4000)), (900, 300), "never larger than it is");
+        let moving = dir.path().join("moving.gif");
+        std::fs::write(&moving, gif(12, 50, (64, 32))).unwrap();
+        let frames = open_file(&moving, (32, 32)).unwrap();
+        assert_eq!((frames.len(), frames[0].buffer().dimensions(), length(&frames)), (12, (32, 16), 600));
+        std::fs::write(&path, b"MZ, really a program").unwrap();
+        assert!(open_file(&path, (450, 450)).is_err());
+    }
+
+    #[test]
+    fn a_copied_picture_becomes_a_file() {
+        let mut bmp = Vec::new();
+        DynamicImage::from(wide()).into_rgb8().write_to(&mut Cursor::new(&mut bmp), ImageFormat::Bmp).unwrap();
+        let (data, end) = from_clipboard(bmp).unwrap();
+        assert_eq!((image::guess_format(&data).unwrap(), end), (ImageFormat::Png, "png"));
+        assert_eq!(image::load_from_memory(&data).unwrap().into_rgba8(), wide());
+        let png = to_png(wide()).unwrap();
+        assert_eq!(from_clipboard(png.clone()).unwrap(), (png, "png"), "what is a file already stays as it is");
+        assert!(from_clipboard(b"words".to_vec()).is_err());
     }
 
     #[test]

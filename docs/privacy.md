@@ -42,8 +42,9 @@ does not.
   stutter or not arrive.
 - Incoming sound is decoded by a machine translation of the Opus library into
   Rust that uses `unsafe` code. Only members in your channel can send it audio.
-  Pictures are decoded by Windows' own H.264 decoder, and only from the person
-  you chose to watch.
+  Streams are decoded by Windows' own H.264 decoder, and only from the person
+  you chose to watch. Pictures in the conversation are opened inside Earlybird, by
+  libraries written in Rust, and Windows makes the still of a video.
 - **Your identity key** is encrypted on disk by Windows (DPAPI) for your Windows
   account on this PC, so someone who copies your data folder cannot act as you.
   This does not stop a program running under your account, which can ask Windows
@@ -55,9 +56,10 @@ does not.
 - **What is stored** on your disk is locked: messages, pictures, names, settings and
   what you have half written. The key to it is kept by Windows in the same way as
   your identity key, with the same limits. Whoever copies your data folder can see
-  how much there is and the ids it is filed under, but not what was said. Two
+  how much there is and the ids it is filed under, but not what was said. Three
   things are not locked: files friends shared, which are ordinary files in
-  Earlybird's folder, and a server you save as a file yourself.
+  Earlybird's folder, pictures you paste, which go to `Pictures\Earlybird`, and a
+  server you save as a file yourself.
   [How it works](decisions/0012-what-is-stored-is-locked.md).
 - **Windows notifications** show what was written, also in private conversations.
   Windows keeps them in a list of its own, on this PC, until you have read the

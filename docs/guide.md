@@ -111,6 +111,13 @@ It stays on your computer, and the message holds a card with its name and size.
 However large it is, sharing it takes a moment. Friends fetch it straight from you, so
 keep it where it is and Earlybird open until they have. There is no size limit.
 
+Or copy a picture, such as a screenshot, and press **Ctrl+V** in the message box.
+Earlybird saves it in `Pictures\Earlybird`, as it has to be somewhere to be fetched from.
+
+Pictures are seen in the conversation once they have arrived. Click one to see it large,
+save it, or stop sharing it. A video shows a still, and a click opens it in the program
+you use for videos.
+
 Up to 100 MB, and 1,000 files, it also waits in the mailbox for friends who are away.
 The card says when it is there and you can close Earlybird, and quitting before that asks
 first. On your side, files of that

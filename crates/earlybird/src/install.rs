@@ -65,7 +65,7 @@ fn wide(text: &str) -> Vec<u8> {
     text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
-fn known(id: &GUID) -> Result<PathBuf> {
+pub fn known(id: &GUID) -> Result<PathBuf> {
     // SAFETY: Windows gives a text that is ours to free, which happens once it has been copied.
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None)?;
