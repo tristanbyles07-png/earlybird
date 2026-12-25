@@ -228,6 +228,18 @@ fn screens(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + u
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Sharing your screen"))
                 .child(div().min_w_0().truncate().child(what))
                 .child(div().min_w_0().truncate().text_color(white().opacity(0.75)).child(rest.join(" · ")))
+                .when(!sharing.mirrored, |this| {
+                    this.pr(px(5.)).child(
+                        button("show-own-stream", Kind::OnCall, cx)
+                            .flex_none()
+                            .h(px(34.))
+                            .px_3()
+                            .rounded(px(10.))
+                            .label("Show preview")
+                            .accessibility_label("Show the preview of your stream")
+                            .on_click(cx.listener(|app, _, window, cx| app.show_mirror(true, window, cx))),
+                    )
+                })
                 .into_any_element(),
         );
     }

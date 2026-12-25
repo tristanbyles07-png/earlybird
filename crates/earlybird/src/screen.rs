@@ -18,6 +18,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
 use crate::golive::{self, Choice};
+use crate::mirror::Mirror;
 use crate::profile;
 use crate::theme::palette;
 
@@ -27,6 +28,9 @@ pub struct Sharing {
     name: String,
     /// The computer's sound, for the call to send.
     pub sound: Option<async_channel::Receiver<Vec<f32>>>,
+    /// The preview of it, and whether that is there or put away.
+    pub mirror: Entity<Mirror>,
+    pub mirrored: bool,
 }
 
 type Pictures = async_channel::Receiver<Arc<VideoFrame>>;
@@ -55,6 +59,12 @@ impl Sharing {
 }
 
 impl Sharing {
+    /// How sharp and how often, once that is known.
+    pub fn numbers(&self) -> Option<String> {
+        let stats = self.share.stats();
+        (stats.width > 0).then(|| format!("{} · {} fps", sharpness((stats.width, stats.height)), stats.fps))
+    }
+
     /// All of it in a few words.
     pub fn label(&self, watchers: usize) -> String {
         format!("Sharing {}, {}", self.name, watchers_text(watchers))
@@ -116,18 +126,19 @@ impl Earlybird {
     }
 
     pub fn start_share(&mut self, source: Source, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        let result = self.share(source, choice);
+        let result = self.share(source, choice, window, cx);
         self.report(result, window, cx);
         self.focus_composer(window, cx);
     }
 
-    fn share(&mut self, source: Source, choice: Choice) -> Result<()> {
+    fn share(&mut self, source: Source, choice: Choice, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let (mirrored, spot) = (self.wants_mirror(), self.mirror_spot());
         let call = self.call.as_mut().context("join a voice channel first")?;
         let settings = ShareSettings { fps: choice.fps, quality: choice.quality };
         let (pictures, queued) = async_channel::bounded(8);
         let (samples, sound) = async_channel::bounded(100);
         let name = short(&source.name());
-        let share = Share::start(source, settings, pictures, choice.sound.then_some(samples))?;
+        let share = Share::start(source.clone(), settings, pictures, choice.sound.then_some(samples))?;
         let control = share.control();
         let bitrate = settings.quality.bitrate(settings.fps);
         self.client.start_sharing(queued, bitrate, move |ask| match ask {
@@ -136,7 +147,10 @@ impl Earlybird {
         })?;
         let sound = choice.sound.then_some(sound);
         call.session.share_sound(sound.clone());
-        call.sharing = Some(Sharing { share, name, sound });
+        let app = cx.weak_entity();
+        let mirror = cx.new(|cx| Mirror::new(app, source, spot, cx));
+        call.sharing = Some(Sharing { share, name, sound, mirror, mirrored });
+        self.follow_mirror(window, cx);
         self.chime(Chime::Live);
         Ok(())
     }
@@ -198,6 +212,7 @@ impl Earlybird {
 
     /// Notices a share or a viewer that ended by itself, and redraws when the numbers change.
     pub fn watch_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_mirror(window, cx);
         let Some(call) = &mut self.call else { return };
         let mut notes = Vec::new();
         if let Some(sharing) = &call.sharing {
@@ -307,6 +322,14 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
                         .child("Sharing your screen"),
                 )
                 .children(sharing.lines((watchers, loss)).into_iter().map(|line| div().child(line)))
+                .when(!sharing.mirrored, |this| {
+                    let show = Button::new("show-own-stream")
+                        .label("Show preview")
+                        .accessibility_label("Show the preview of your stream")
+                        .xsmall()
+                        .on_click(cx.listener(|app, _, window, cx| app.show_mirror(true, window, cx)));
+                    this.child(div().pt_1().flex().child(show))
+                })
                 .into_any_element(),
         );
     }

@@ -174,6 +174,12 @@ fills your screen, and Esc goes back. Open any channel to read or write while th
 stream goes on: you still hear it, and **Show** in the call bar, or a click on
 the voice channel, brings the picture back. Closing its own window also does.
 
+While you share, a small preview shows what others see, wherever you go in the
+app. Drag it to where you like it in the window. It pauses while another window is
+in front. **Minimize** it to save the work of drawing it: your stream goes on, and
+**Show preview**, beside "Sharing your screen", brings it back. Earlybird remembers
+where you put it, and whether you minimized it.
+
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
   connection cannot keep up skips ahead, without slowing the others.

@@ -24,6 +24,7 @@ mod install;
 mod looks;
 mod members;
 mod memory;
+mod mirror;
 mod model;
 mod notices;
 mod order;

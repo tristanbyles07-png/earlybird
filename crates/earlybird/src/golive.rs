@@ -133,7 +133,7 @@ pub fn open(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird
     });
 }
 
-fn image(picture: Picture) -> Option<Arc<RenderImage>> {
+pub fn image(picture: Picture) -> Option<Arc<RenderImage>> {
     // The toolkit wants blue first too, whatever this type is called.
     let pixels = RgbaImage::from_raw(picture.width, picture.height, picture.pixels)?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))

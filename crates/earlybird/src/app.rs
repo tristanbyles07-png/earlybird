@@ -40,7 +40,7 @@ use crate::{
     FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, ToggleDeafen,
     ToggleMembers, ToggleMute, ToggleShare,
 };
-use crate::{channels, dialogs, emoji, friends, looks, simple, skies, sounds, tags, talks, theme};
+use crate::{channels, dialogs, emoji, friends, looks, mirror, simple, skies, sounds, tags, talks, theme};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -1049,6 +1049,7 @@ impl Render for Earlybird {
             .text_color(p.text)
             .text_size(px(14.))
             .child(frame)
+            .children(mirror::view(self))
             .child(crate::files::notice_files_held());
         #[cfg(feature = "driver")]
         let page = page.on_key_down(crate::files::stand_in_for_a_hand);

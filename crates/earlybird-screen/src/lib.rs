@@ -3,6 +3,7 @@
 
 mod activity;
 mod capture;
+mod corners;
 mod d3d;
 mod decoder;
 mod encoder;
@@ -24,6 +25,7 @@ mod words;
 mod tests;
 
 pub use activity::{game, music};
+pub use corners::Corners;
 pub use earlybird_core::VideoFrame;
 pub use pace::Eased;
 pub use preview::{Picture, Preview, glimpses};

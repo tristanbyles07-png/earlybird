@@ -27,6 +27,8 @@ const BUTTON: f32 = 44.;
 pub const PEOPLE: f32 = 222.;
 const BESIDE: f32 = 330.;
 const EDGE: f32 = 16.;
+/// How round what is in the middle is.
+pub const ROUND: f32 = 26.;
 
 /// The whole window. `stage` is the screen we watch, if it is shown here.
 pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Earlybird>) -> AnyElement {
@@ -64,7 +66,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     let people = app.server.is_some() && app.members_shown() && stage.is_none() && page_inside.is_none();
     let roomy = app.is_roomy();
     let sheet = || {
-        let sheet = div().relative().flex_1().min_w_0().h_full().flex().rounded(px(26.)).overflow_hidden();
+        let sheet = div().relative().flex_1().min_w_0().h_full().flex().rounded(px(ROUND)).overflow_hidden();
         sheet.when(bigger, |this| this.ml(px(EDGE)))
     };
     let middle = match (stage, app.server) {
@@ -97,7 +99,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .right(px(EDGE))
                     .bottom(bottom)
                     .occlude()
-                    .rounded(px(26.))
+                    .rounded(px(ROUND))
                     .overflow_hidden()
                     .bg(palette(cx).panel)
                     .border_1()

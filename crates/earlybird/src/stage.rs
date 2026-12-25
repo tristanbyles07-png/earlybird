@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use earlybird_core::Key;
-use earlybird_screen::Surface;
+use earlybird_screen::{Corners, Surface};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 use crate::app::Earlybird;
 use crate::design::{Design, letters};
 use crate::screen::{Place, Watching};
+use crate::skies::frame::ROUND;
 use crate::volume::{self, Panel};
 
 /// How long the controls stay once the pointer is still.
@@ -75,6 +76,14 @@ impl Earlybird {
     /// Whether someone's screen is all there is to see.
     pub fn stage_is_full(&self) -> bool {
         self.stage.full && self.on_stage()
+    }
+
+    /// How round the screen we watch is on the left and on the right: like the part of the window it is in.
+    fn stage_corners(&self) -> (Pixels, Pixels) {
+        let round = self.design == Design::Skies && !self.stage_is_full();
+        let round = if round { px(ROUND) } else { px(0.) };
+        // Beside the chat, it ends in the middle of that part.
+        (round, if self.chat_beside() { px(0.) } else { round })
     }
 
     /// Makes the window ready for a screen that is about to be watched.
@@ -239,7 +248,11 @@ fn picture(app: Entity<Earlybird>) -> impl IntoElement {
     let place = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
         let app = app.read(cx);
         let Some((watching, patch)) = app.watching().zip(app.stage.patch.as_ref()) else { return };
-        let bounds = pixels(bounds, window.scale_factor());
+        let scale = window.scale_factor();
+        let bounds = pixels(bounds, scale);
+        let (left, right) = app.stage_corners();
+        let [left, right] = [left, right].map(|round| (round.as_f32() * scale).round() as u32);
+        watching.viewer.set_corners(Corners { left, right });
         watching.viewer.set_size(bounds.size.width.0.max(0) as u32, bounds.size.height.0.max(0) as u32);
         let shown = patch.platform_surface().and_then(|place| {
             place.set_bounds(bounds)?;
@@ -303,8 +316,11 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
     };
     let stats = watching.viewer.stats();
     let numbers = (stats.width > 0).then(|| stats.text());
+    let (left, right) = app.stage_corners();
     let top = div()
         .h(px(BAR))
+        .rounded_tl(left)
+        .rounded_tr(right)
         .px_4()
         .pt_3()
         .flex()
@@ -330,6 +346,8 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
     };
     let bottom = div()
         .h(px(BAR))
+        .rounded_bl(left)
+        .rounded_br(right)
         .px_3()
         .pb_2()
         .flex()
@@ -378,7 +396,8 @@ pub fn view(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) -
         volume.update(cx, |volume, cx| volume.follow(now, window, cx));
     }
     // The picture takes no clicks, nor lets them through to what it covers. So this lies over it.
-    let cover = div().absolute().inset_0();
+    let (left, right) = app.stage_corners();
+    let cover = div().absolute().inset_0().rounded_l(left).rounded_r(right);
     let cover = if alone {
         let press = cx.listener(|app, event: &MouseDownEvent, window, cx| {
             // Not if the first one was on the button, which has moved from under the pointer.
@@ -402,6 +421,8 @@ pub fn view(app: &Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) -
         .min_w_0()
         .h_full()
         .overflow_hidden()
+        .rounded_l(left)
+        .rounded_r(right)
         .bg(black())
         .children(waiting)
         .child(picture(cx.entity()))
