@@ -9,6 +9,7 @@ use iroh_base::SecretKey;
 
 mod acts;
 mod archive;
+mod birds;
 mod copy;
 mod friends;
 mod joining;
@@ -41,7 +42,8 @@ use limits::Gate;
 use crate::event::side_by_side;
 use crate::store::Store;
 use crate::{
-    Action, Backup, Body, EventId, Invite, Key, PictureId, ServerId, ServerState, SignedEvent, key_lock, now_ms, talk,
+    Action, Backup, Bird, Body, EventId, Invite, Key, PictureId, ServerId, ServerState, SignedEvent, key_lock, now_ms,
+    talk,
 };
 
 /// Where the identity key is stored. Versions before key locking kept it here in the clear, as 32 bytes. They refuse
@@ -75,6 +77,8 @@ pub struct Node {
     talks: Talks,
     mail: Mail,
     friends: BTreeMap<Key, Friend>,
+    /// What they told us of the birds they go by.
+    friends_birds: BTreeMap<Key, Bird>,
     /// Servers we have an invite to and only look at so far.
     looking: BTreeSet<ServerId>,
     /// Servers brought back from a file, and how many of our events someone from there has, once we know: see
@@ -108,6 +112,7 @@ impl Node {
         let talks = Talks::open(&store, &secret)?;
         let mail = Mail::open(&store)?;
         let friends = store.friends()?.into_iter().map(|friend| (friend.key, friend)).collect();
+        let friends_birds = birds::read(&store);
         let marked = |key: fn(&ServerId) -> String| {
             let found = servers.keys().filter(|id| store.meta(&key(id)).ok().flatten().is_some());
             found.copied().collect::<BTreeSet<_>>()
@@ -123,6 +128,7 @@ impl Node {
             talks,
             mail,
             friends,
+            friends_birds,
             looking,
             catching_up,
             order: Vec::new(),
@@ -234,7 +240,7 @@ impl Node {
         let general = self.append(server, Action::CreateChannel { name: "general".into() })?;
         let lounge = self.append(server, Action::CreateVoiceChannel { name: "Lounge".into() })?;
         let mut events = vec![event, general, lounge];
-        events.extend(self.settle_pictures(server)?);
+        events.extend(self.settle_looks(server)?);
         Ok((server, events))
     }
 

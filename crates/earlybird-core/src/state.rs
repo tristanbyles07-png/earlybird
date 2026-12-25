@@ -10,7 +10,7 @@ use crate::automod::{FLOOD_COUNT, FLOOD_MS};
 use crate::event::Removal;
 use crate::role::MAX_ROLES;
 use crate::{
-    Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
+    Action, Asset, AssetKind, AutoMod, Bird, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
     RoleInfo, ServerId, Tag, valid_asset_name,
 };
 
@@ -103,6 +103,8 @@ pub struct ServerState {
     pub names: BTreeMap<Key, String>,
     /// The pictures of everyone who has ever chosen any.
     pub pictures: BTreeMap<Key, Pictures>,
+    /// The bird of everyone who has ever chosen one.
+    pub birds: BTreeMap<Key, Bird>,
     /// Emoji, stickers and sounds, oldest first.
     pub assets: Vec<Asset>,
     /// What is planned, and what was.
@@ -186,6 +188,11 @@ impl ServerState {
 
     pub fn pictures_of(&self, key: &Key) -> Pictures {
         self.pictures.get(key).copied().unwrap_or_default()
+    }
+
+    /// None, if they never chose one.
+    pub fn bird_of(&self, key: &Key) -> Option<Bird> {
+        self.birds.get(key).copied()
     }
 
     pub fn assets_of(&self, kind: AssetKind) -> impl Iterator<Item = &Asset> {
@@ -337,7 +344,7 @@ impl ServerState {
             Action::Leave => {
                 ensure!(rank != Rank::Owner || self.owners() > 1, "make someone else an owner before you leave");
             }
-            Action::SetPictures(_) | Action::Later => {}
+            Action::SetPictures(_) | Action::SetBird(_) | Action::Later => {}
             Action::AddAsset { kind, name, .. } => {
                 ensure!(self.may(author, Power::Extras, body.ts), "you may not add those");
                 valid_asset_name(name)?;
@@ -532,6 +539,9 @@ impl ServerState {
             Action::Leave => self.part_with(&author),
             Action::SetPictures(pictures) => {
                 self.pictures.insert(author, *pictures);
+            }
+            Action::SetBird(bird) => {
+                self.birds.insert(author, *bird);
             }
             Action::Later => {}
             Action::AddAsset { kind, name, file } => {
@@ -746,9 +756,9 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
         | (Action::Edit { .. }, Action::React { .. } | Action::OpenThread { .. }) => true,
         // A role may be what lets someone delete, and what is deleted makes room for another pin.
         (Action::Delete { .. }, Action::SetRole { .. } | Action::GiveRole { .. } | Action::Pin { .. }) => false,
-        (Action::SetName { .. }, Action::SetName { .. }) | (Action::SetPictures(_), Action::SetPictures(_)) => {
-            !same_person
-        }
+        (Action::SetName { .. }, Action::SetName { .. })
+        | (Action::SetPictures(_), Action::SetPictures(_))
+        | (Action::SetBird(_), Action::SetBird(_)) => !same_person,
         (Action::Attend { gathering, .. }, Action::Attend { gathering: theirs, .. }) => {
             !same_person || gathering != theirs
         }
@@ -761,6 +771,7 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::React { .. }
             | Action::SetName { .. }
             | Action::SetPictures(_)
+            | Action::SetBird(_)
             | Action::Attend { .. },
             Action::Post { .. }
             | Action::PostTo { .. }
@@ -769,6 +780,7 @@ pub(crate) fn either_way((id, late): (&EventId, &Body), (other_id, other): (&Eve
             | Action::React { .. }
             | Action::SetName { .. }
             | Action::SetPictures(_)
+            | Action::SetBird(_)
             | Action::Attend { .. }
             | Action::Schedule { change: None, .. }
             | Action::CreateChannel { .. }

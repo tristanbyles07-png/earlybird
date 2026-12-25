@@ -341,23 +341,28 @@ impl Node {
         self.owe(&all)
     }
 
-    /// Gives the people in talks the names and pictures they go by on servers, or as our friends.
+    /// Gives the people in talks the names, pictures and birds they go by on servers, or as our friends.
     pub(super) fn dress_talks(&mut self) {
         let mut looks = BTreeMap::new();
         let known: BTreeSet<Key> = self.talks.all.values().flat_map(|talk| talk.people()).copied().collect();
         let servers = self.my_servers();
         for key in known {
             let found = servers.iter().filter_map(|id| self.server(id)).find(|s| s.members.contains_key(&key));
-            let friend = || self.friend(&key).map(|f| (f.look.name.clone(), f.look.pictures));
-            looks.insert(key, found.map(|s| (s.name_of(&key), s.pictures_of(&key))).or_else(friend));
+            let friend =
+                || self.friend(&key).map(|f| (f.look.name.clone(), f.look.pictures, self.bird_of_friend(&key)));
+            looks.insert(key, found.map(|s| (s.name_of(&key), s.pictures_of(&key), s.bird_of(&key))).or_else(friend));
         }
-        let mine = self.display_name().map(|name| (name, self.my_pictures()));
+        let mine = self.display_name().map(|name| (name, self.my_pictures(), self.my_bird()));
         looks.insert(self.me(), mine);
         for talk in self.talks.all.values_mut() {
             for key in talk.people().clone() {
-                if let Some((name, pictures)) = looks.get(&key).cloned().flatten() {
+                if let Some((name, pictures, bird)) = looks.get(&key).cloned().flatten() {
                     talk.state.names.insert(key, name);
                     talk.state.pictures.insert(key, pictures);
+                    match bird {
+                        Some(bird) => talk.state.birds.insert(key, bird),
+                        None => talk.state.birds.remove(&key),
+                    };
                 } else if let Some(name) = talk.known_name(&key).map(str::to_owned) {
                     talk.state.names.insert(key, name);
                 }

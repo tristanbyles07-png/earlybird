@@ -43,8 +43,13 @@ impl Node {
         Ok(events)
     }
 
-    /// Makes a server agree with us about our pictures. Returns the event, if it took one.
-    pub(super) fn settle_pictures(&mut self, server: ServerId) -> Result<Option<SignedEvent>> {
+    /// Makes a server agree with us about our pictures and our bird. Returns the events it took.
+    pub(super) fn settle_looks(&mut self, server: ServerId) -> Result<Vec<SignedEvent>> {
+        Ok(self.settle_pictures(server)?.into_iter().chain(self.settle_bird(server)?).collect())
+    }
+
+    /// The same for our pictures alone.
+    fn settle_pictures(&mut self, server: ServerId) -> Result<Option<SignedEvent>> {
         let me = self.me();
         let mine = self.my_pictures();
         if self.server(&server).is_none_or(|s| s.pictures_of(&me) == mine) {

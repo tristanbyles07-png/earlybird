@@ -101,7 +101,10 @@ impl Node {
                 if self.my_pictures() == Pictures::default() && theirs != Pictures::default() {
                     self.store.set_meta(PICTURES, &postcard::to_stdvec(&theirs)?)?;
                 }
-                ours.extend(self.settle_pictures(server)?);
+                if let Some(theirs) = self.servers[&server].state.bird_of(&me).filter(|_| self.my_bird().is_none()) {
+                    self.keep_my_bird(theirs)?;
+                }
+                ours.extend(self.settle_looks(server)?);
             }
         }
         let joined = !was_ours && self.my_servers().contains(&server);

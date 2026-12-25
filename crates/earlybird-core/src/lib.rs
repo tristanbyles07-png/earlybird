@@ -4,6 +4,7 @@
 mod asset;
 mod automod;
 mod backup;
+mod bird;
 mod event;
 mod guest;
 mod history;
@@ -25,6 +26,7 @@ mod ticket;
 pub use asset::{Asset, AssetKind, Custom, Piece, files_shared_in, pieces, valid_asset_name};
 pub use automod::AutoMod;
 pub use backup::{Backup, MIN_PASSPHRASE_CHARS};
+pub use bird::{Bird, Part};
 pub use event::{Action, Body, Checked, Gathering, SignedEvent};
 pub use guest::{GUEST_LIFETIME_MS, GuestPass, PutOut};
 pub use invite::Invite;

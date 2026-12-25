@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, ensure};
-use earlybird_core::{Backup, Key, Node, Pictures, ServerId, SignedEvent, Ticket};
+use earlybird_core::{Backup, Bird, Key, Node, Pictures, ServerId, SignedEvent, Ticket};
 
 use crate::files::{Board, Download};
 use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Mailbox, Reach, Said, Shared, Update, hub, lock};
@@ -185,6 +185,13 @@ impl Client {
     /// Changes the pictures we go by. They must have been added to `node` first.
     pub fn set_my_pictures(&self, pictures: Pictures) -> Result<()> {
         let changes = self.node().set_my_pictures(pictures)?;
+        self.tell_all(changes);
+        Ok(())
+    }
+
+    /// Changes the bird we go by.
+    pub fn set_my_bird(&self, bird: Bird) -> Result<()> {
+        let changes = self.node().set_my_bird(bird)?;
         self.tell_all(changes);
         Ok(())
     }

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use data_encoding::BASE64URL_NOPAD;
-use earlybird_core::{EventId, Friending, Invite, Key, Letter, ServerId, SignedEvent, TalkId, VersionVector};
+use earlybird_core::{Bird, EventId, Friending, Invite, Key, Letter, ServerId, SignedEvent, TalkId, VersionVector};
 use iroh::EndpointAddr;
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ pub(crate) enum Frame {
     Friend(Friending),
     /// About guests in a voice channel.
     Guest(GuestSaid),
+    /// The bird its sender goes by. For friends, who may share no server with them.
+    Bird(Bird),
 }
 
 impl Frame {
@@ -61,6 +63,7 @@ impl Frame {
             Self::Talks(counts) => counts.len() * 40,
             Self::Got(ids) => ids.len() * 32,
             Self::Friend(_) | Self::Guest(_) => 1000,
+            Self::Bird(_) => 0,
         }
     }
 }

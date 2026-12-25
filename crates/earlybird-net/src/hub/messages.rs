@@ -98,6 +98,7 @@ impl Hub {
                     peer.frames.send(Frame::Friend(reply));
                 }
                 if friends {
+                    self.tell_friend(&from);
                     self.hello(from);
                     self.deliver();
                     self.tell_status();
@@ -106,6 +107,12 @@ impl Hub {
                     let _ = self.updates.try_send(Update::Friend(from, news));
                 }
                 if result.changed {
+                    self.changed();
+                }
+                Ok(())
+            }
+            Frame::Bird(bird) => {
+                if lock(&self.shared.node).take_bird(from, bird)? {
                     self.changed();
                 }
                 Ok(())

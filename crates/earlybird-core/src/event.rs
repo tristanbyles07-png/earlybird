@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use iroh_base::{PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::{AssetKind, AutoMod, EventId, Invite, Key, PictureId, Pictures, RoleInfo, ServerId};
+use crate::{AssetKind, AutoMod, Bird, EventId, Invite, Key, PictureId, Pictures, RoleInfo, ServerId};
 
 /// Largest signed event accepted from anyone.
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -168,6 +168,8 @@ pub enum Action {
         target: EventId,
         on: bool,
     },
+    /// Which bird its author goes by now.
+    SetBird(Bird),
 }
 
 /// Someone being put out of a server: see `Action::Remove`.
@@ -206,7 +208,7 @@ impl Action {
 }
 
 /// How many kinds of action this version knows.
-const KNOWN_ACTIONS: u32 = 35;
+const KNOWN_ACTIONS: u32 = 36;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
@@ -346,7 +348,7 @@ mod tests {
     fn what_a_newer_version_made_is_kept_unread() {
         let secret = SecretKey::generate();
         let author = *secret.public().as_bytes();
-        let last = Action::Pin { target: [0; 32], on: true };
+        let last = Action::SetBird(Bird::default());
         assert_eq!(postcard::to_stdvec(&last).unwrap()[0] as u32, KNOWN_ACTIONS - 1, "count the new kind");
         let mut bytes = postcard::to_stdvec(&(Some([3u8; 32]), author, 5u64, 9u64)).unwrap();
         bytes.extend([KNOWN_ACTIONS as u8, 1, 2, 3]);

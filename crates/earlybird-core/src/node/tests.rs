@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AssetKind, AutoMod, ChannelKind, Checked, Custom, EventId, Gathering, MAX_PICTURE_BYTES, Pictures, Power, Rank,
-    RoleInfo, Talk, TalkId, TicketProof, picture_id,
+    AssetKind, AutoMod, Bird, ChannelKind, Checked, Custom, EventId, Gathering, MAX_PICTURE_BYTES, Part, Pictures,
+    Power, Rank, RoleInfo, Talk, TalkId, TicketProof, picture_id,
 };
 use std::time::Instant;
 use tempfile::TempDir;
@@ -535,6 +535,52 @@ fn a_restored_identity_gets_its_pictures_back() {
     both(&mut ada, &mut fresh, server);
     assert_eq!(fresh.my_pictures().photo, Some(photo));
     assert_eq!(fresh.missing_pictures(), [(photo, vec![ada.me()])], "the picture itself comes from a friend");
+}
+
+#[test]
+fn birds_are_known_on_servers_and_to_friends() {
+    let (_a, mut ada, _b, mut bo, server) = two_members();
+    let owl = Bird::default().with(Part::Kind, 1).with(Part::Hat, 4);
+    assert_eq!((ada.my_bird(), ada.server(&server).unwrap().bird_of(&ada.me())), (None, None));
+    assert_eq!(ada.set_my_bird(owl).unwrap().len(), 1);
+    assert!(ada.set_my_bird(owl).unwrap().is_empty(), "nothing changed, so there is nothing to say");
+    both(&mut ada, &mut bo, server);
+    assert_eq!(bo.server(&server).unwrap().bird_of(&ada.me()), Some(owl));
+
+    // Someone who joins with one says so, and an identity that is restored gets its own back.
+    let (_c, mut cy) = person("Cy");
+    cy.set_my_bird(owl.with(Part::Hat, 0)).unwrap();
+    cy.join(ada.invite(server, DAY).unwrap()).unwrap();
+    both(&mut ada, &mut cy, server);
+    assert_eq!(ada.server(&server).unwrap().bird_of(&cy.me()), Some(owl.with(Part::Hat, 0)));
+    let dir = TempDir::new().unwrap();
+    let mut fresh = Node::open(dir.path()).unwrap();
+    fresh.restore(&ada.backup()).unwrap();
+    fresh.join(bo.invite(server, DAY).unwrap()).unwrap();
+    both(&mut bo, &mut fresh, server);
+    assert_eq!(fresh.my_bird(), Some(owl));
+}
+
+#[test]
+fn friends_know_each_others_birds_without_a_server() {
+    let (_a, mut ada, b, mut bo) = two_strangers();
+    let (at_ada, at_bo) = (ada.me(), bo.me());
+    let owl = Bird::default().with(Part::Kind, 1);
+    ada.set_my_bird(owl).unwrap();
+    assert!(ada.bird_for(&at_bo).is_none() && !bo.take_bird(at_ada, owl).unwrap(), "they are strangers");
+    ada.ask_friend(at_bo, "Bo", Some(CODE), "").unwrap();
+    meet(&mut ada, &mut bo);
+    assert_eq!(ada.bird_for(&at_bo), Some(owl));
+    assert!(bo.take_bird(at_ada, owl).unwrap() && !bo.take_bird(at_ada, owl).unwrap());
+    bo.answer_friend(at_ada, true).unwrap();
+    meet(&mut ada, &mut bo);
+    let talk = ada.open_talk(at_bo).unwrap();
+    ada.post(talk, talk, "hello", None).unwrap();
+    hand_over(&mut ada, &mut bo, &[]);
+    assert_eq!(bo.server(&talk).unwrap().bird_of(&at_ada), Some(owl));
+    drop(bo);
+    let bo = Node::open(b.path()).unwrap();
+    assert_eq!(bo.bird_of_friend(&at_ada), Some(owl));
 }
 
 #[test]

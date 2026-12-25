@@ -185,7 +185,7 @@ impl Hub {
             lock(&self.shared.voice).others.remove(&key);
             // They show their pass again if they come back.
             lock(&self.shared.guests).guests.remove(&key);
-            lock(&self.shared.status).others.remove(&key);
+            lock(&self.shared.status).forget(&key);
             lock(&self.told).remove(&key);
             {
                 let mut screen = lock(&self.shared.screen);

@@ -36,7 +36,7 @@ pub use files::{Download, DownloadNow, DownloadState};
 pub use guest::Visiting;
 pub use mail::Mailbox;
 pub use screen::Ask;
-pub use voice::{Status, VoiceMember, VoiceSpot};
+pub use voice::{Mood, Status, VoiceMember, VoiceSpot};
 pub use wire::InviteCode;
 
 /// How long a new invite works.
