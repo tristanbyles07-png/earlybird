@@ -44,6 +44,10 @@ pub struct Found {
     pub label: String,
     /// What is written in it, if that is what it is for.
     pub value: String,
+    /// Whether it is on screen, and not scrolled away.
+    pub visible: bool,
+    /// Whether it is the one chosen, or switched on.
+    pub checked: bool,
     pub left: f64,
     pub top: f64,
     pub width: f64,
@@ -192,6 +196,8 @@ impl Desk {
             Found {
                 label: element["label"].as_str().unwrap_or_default().to_owned(),
                 value: element["value"].as_str().unwrap_or_default().to_owned(),
+                visible: element["visible"] == true,
+                checked: element["checked"] == true,
                 left: side("x"),
                 top: side("y"),
                 width: side("width"),
@@ -204,6 +210,11 @@ impl Desk {
     /// What has this id.
     pub fn part(&self, id: &str) -> Option<Found> {
         self.select(&format!("id:{id}")).pop()
+    }
+
+    /// What is called exactly this.
+    pub fn called(&self, label: &str) -> Option<Found> {
+        self.select(&format!("label:{}", Value::from(label))).pop()
     }
 
     /// Whether something is called exactly this.
@@ -238,9 +249,13 @@ impl Desk {
 
     /// Clicks a part of the way across something, from 0 to 1.
     pub fn click_across(&self, label: &str, across: f64) {
-        let found = self.select(&format!("label:{}", Value::from(label))).pop();
-        let found = found.unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        let found = self.called(label).unwrap_or_else(|| panic!("{} does not show {label}", self.name));
         self.tell(&format!("click {} {}", found.left + found.width * across, found.top + found.height / 2.));
+    }
+
+    /// Turns the wheel over something, by so many pixels.
+    pub fn scroll(&self, label: &str, down: i32) {
+        self.tell(&format!("scroll label:{} 0 {}", Value::from(label), -down));
     }
 
     /// Clicks it if it is still there, or the first of them if there are several.

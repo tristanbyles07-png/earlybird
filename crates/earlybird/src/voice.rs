@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use earlybird_core::{EventId, Key, Node, ServerId};
-use earlybird_voice::{Audio, Chime, Noise, ScreenLinks, Session, Status, Volumes};
+use earlybird_voice::{
+    Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
+};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -28,6 +30,8 @@ pub const INPUT: &str = "voice/input";
 pub const OUTPUT: &str = "voice/output";
 /// The one holding what to do about noise around the microphone, and what it says for each choice.
 const NOISE: &str = "voice/noise";
+/// The one holding what is too quiet to be sent from each microphone.
+pub const CUTS: &str = "voice/cuts";
 const NOISES: [(Noise, &str); 3] = [(Noise::Off, "off"), (Noise::Standard, "standard"), (Noise::Strong, "strong")];
 
 pub struct Call {
@@ -46,12 +50,20 @@ pub struct Call {
 
 /// Where a call's sound comes from. A build that tests can drive never opens a
 /// real microphone: it talks in a made-up voice.
-fn audio(node: &Node) -> Audio {
-    if cfg!(feature = "driver") {
-        return Audio::Test;
-    }
+pub fn audio(node: &Node) -> Audio {
     let chosen = |key| node.setting(key).filter(|id| !id.is_empty());
+    if cfg!(feature = "driver") {
+        return Audio::Test { input: chosen(INPUT).unwrap_or_else(|| devices(INPUT).remove(0).id) };
+    }
     Audio::Devices { input: chosen(INPUT), output: chosen(OUTPUT) }
+}
+
+/// The id of the microphone a call would use now.
+pub fn microphone_id(node: &Node) -> Option<String> {
+    match audio(node) {
+        Audio::Devices { input, .. } => earlybird_voice::microphone(input.as_deref()),
+        Audio::Test { input } => Some(input),
+    }
 }
 
 /// What to do about noise around the microphone.
@@ -60,7 +72,29 @@ pub fn noise(node: &Node) -> Noise {
     NOISES.into_iter().find(|(_, name)| saved.as_deref() == Some(name)).map_or_else(Noise::default, |(noise, _)| noise)
 }
 
+/// Every microphone there is, or all one can listen with. A build that tests can drive makes them up as well.
+pub fn devices(key: &str) -> Vec<DeviceInfo> {
+    if cfg!(feature = "driver") {
+        let kind = if key == INPUT { "Microphone" } else { "Headphones" };
+        let made_up = |n| DeviceInfo { id: format!("{kind} {n}"), name: format!("{kind} {n} (made up for tests)") };
+        return (1..=12).map(made_up).collect();
+    }
+    if key == INPUT { earlybird_voice::input_devices() } else { earlybird_voice::output_devices() }
+}
+
+/// What is too quiet to be sent, for each microphone where that is not left to Earlybird.
+pub fn cuts(node: &Node) -> Cuts {
+    let mut cuts: Cuts = node.setting(CUTS).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    cuts.retain(|_, cut| (SILENCE..=0.).contains(cut));
+    cuts
+}
+
 impl Earlybird {
+    /// The sound that runs now: that of a test if there is one, and then that of the call.
+    pub fn sessions(&self) -> impl Iterator<Item = &Session> {
+        self.sound_check.iter().map(SoundCheck::session).chain(self.call.iter().map(|call| &call.session))
+    }
+
     pub fn join_voice(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
         // The call belongs to the main window.
         if self.in_main(cx, move |app, window, cx| app.join_voice(server, channel, window, cx)) {
@@ -71,8 +105,9 @@ impl Earlybird {
             // Whoever watches a screen there gets to see it again.
             return self.show_stage(window, cx);
         }
-        // The old call stops before the new one starts.
+        // The old call stops before the new one starts, and so does a test.
         self.call = None;
+        self.sound_check = None;
         let result = self.start_call(server, channel, window, cx);
         self.report(result, window, cx);
     }
@@ -120,9 +155,18 @@ impl Earlybird {
     fn start_session(&self) -> Result<Session> {
         let node = self.client.node();
         let (audio, noise) = (audio(&node), noise(&node));
+        let (muted, deafened) = self.quiet();
         let heard = self.client.voice_heard();
         let screen = ScreenLinks { heard: self.client.share_heard(), said: self.client.share_said() };
-        Session::start(audio, self.muted, self.deafened, noise, heard, self.client.voice_said(), screen)
+        let session = Session::start(audio, muted, deafened, noise, heard, self.client.voice_said(), screen)?;
+        session.set_cuts(cuts(&node));
+        Ok(session)
+    }
+
+    /// Whether the call hears nothing from us, and we nothing from it. Both while we test our sound, whatever is chosen.
+    fn quiet(&self) -> (bool, bool) {
+        let testing = self.sound_check.is_some();
+        (self.muted || testing, self.deafened || testing)
     }
 
     /// Redraws when who is speaking changes. False once there is no call.
@@ -174,10 +218,11 @@ impl Earlybird {
         self.apply_voice_flags(cx);
     }
 
-    fn apply_voice_flags(&mut self, cx: &mut Context<Self>) {
+    pub fn apply_voice_flags(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = &self.call {
-            call.session.set_muted(self.muted);
-            call.session.set_deafened(self.deafened);
+            let (muted, deafened) = self.quiet();
+            call.session.set_muted(muted);
+            call.session.set_deafened(deafened);
             self.client.set_voice_flags(self.muted || self.deafened, self.deafened);
         }
         cx.notify();
@@ -186,7 +231,10 @@ impl Earlybird {
     /// Remembers a microphone or speakers, and switches to them at once.
     pub fn choose_device(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.client.node().set_setting(key, id);
-        let result = saved.and_then(|()| self.switch_devices());
+        let mut result = saved.and_then(|()| self.switch_devices());
+        if self.sound_check.is_some() {
+            result = result.and_then(|()| self.start_sound_check(cx));
+        }
         self.report(result, window, cx);
     }
 
@@ -194,9 +242,7 @@ impl Earlybird {
     pub fn choose_noise(&mut self, noise: Noise, window: &mut Window, cx: &mut Context<Self>) {
         let name = NOISES.into_iter().find(|(one, _)| *one == noise).map_or("", |(_, name)| name);
         let saved = self.client.node().set_setting(NOISE, name);
-        if let Some(call) = &self.call {
-            call.session.set_noise(noise);
-        }
+        self.sessions().for_each(|session| session.set_noise(noise));
         self.report(saved, window, cx);
     }
 

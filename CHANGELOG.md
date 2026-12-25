@@ -23,6 +23,8 @@ they change to this one too.
 - Skies by night or by day, or as Windows is set
 - Noise cancelling with AI, on your own PC: the others hear your voice, not your typing, clicks or fan. It is on from the
   start. Settings, under Voice and screen, has the lighter kind from before, and none at all
+- Test your sound, on the same page: type, click or talk, and a moment later you hear it back the way your friends do. A gauge
+  sets how loud something must be before they hear it at all, so you can cut out a keyboard. Left alone, it sets itself
 - A friend's screen opens in Earlybird, where the chat is, with its volume at hand. Double-click or F11 fills your screen, Esc
   goes back, and one button moves it to a window of its own. In another channel you still hear it
 - Closing the window leaves Earlybird running by the clock, as a small crow with a red dot when something is new. Click it to
@@ -37,6 +39,7 @@ they change to this one too.
 - Opening Earlybird while it already runs brings its window forward, instead of saying that it cannot start
 - Your name, photo, status and friend code are on one page, instead of in pop-ups
 - AutoMod is called the message filter now, and says what it does
+- Microphones and headphones are in two lists that open with a click, and take up a line instead of half a page
 - A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for
   a whole screen as well as for a window
 
@@ -47,6 +50,10 @@ they change to this one too.
 - The first half second of what you said after one of Earlybird's own sounds could be cut, even minutes later
 - A microphone driver with a fault could silence you for the rest of a call
 - In a small window, the button to join a server you look at first was cut off, and so was the name of a channel
+- Friends' GIF photos stood still in lists and beside messages until you pointed at them. They play now, unless you choose
+  "When pointed at" in Settings, under Look
+- On the page about you, pointing at your photo also darkened the picture behind it, and a click changed both. Each is on its
+  own now
 
 ## 0.1.1 - 2026-12-23
 

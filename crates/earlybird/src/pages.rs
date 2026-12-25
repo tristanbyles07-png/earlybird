@@ -314,7 +314,7 @@ impl Render for Plain {
 fn inside(app: &mut Earlybird, place: Place, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let (server, page) = match place {
         Place::App(Section::You) => return you::page(app, false, window, cx),
-        Place::App(section) => return settings::page(app, section, cx).into(),
+        Place::App(section) => return settings::page(app, section, window, cx).into(),
         Place::Server(server, page) => (server, page),
     };
     let page = match page {

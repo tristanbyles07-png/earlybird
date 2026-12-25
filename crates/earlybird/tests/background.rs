@@ -34,13 +34,18 @@ fn is_hidden(desk: &Desk) -> bool {
 
 /// Says something to what is behind the icon of this copy, and of no other.
 fn by_the_clock(desk: &Desk, message: u32, word: usize) {
+    let there = behind_the_icon(desk.process_id());
+    unsafe { PostMessageW(Some(there.unwrap()), message, WPARAM(word), LPARAM(0)) }.unwrap();
+}
+
+fn behind_the_icon(process: u32) -> Option<HWND> {
     let mut found: Option<HWND> = None;
     loop {
-        found = Some(unsafe { FindWindowExW(None, found, w!("EarlybirdBackground"), None) }.unwrap());
+        found = Some(unsafe { FindWindowExW(None, found, w!("EarlybirdBackground"), None) }.ok()?);
         let mut owner = 0;
-        unsafe { GetWindowThreadProcessId(found.unwrap(), Some(&mut owner)) };
-        if owner == desk.process_id() {
-            return unsafe { PostMessageW(found, message, WPARAM(word), LPARAM(0)) }.unwrap();
+        unsafe { GetWindowThreadProcessId(found?, Some(&mut owner)) };
+        if owner == process {
+            return found;
         }
     }
 }
@@ -117,6 +122,19 @@ fn it_goes_on_without_a_window() {
     until("Ada has left the call", || !lists(&bo, "Ada in voice"));
     ada_comes_back(&ada);
 
+    // It ends a test of the microphone too.
+    ada.key("ctrl-,");
+    until("there are settings", || ada.shows("Voice and screen"));
+    ada.click("Voice and screen");
+    until("the sound can be tested", || ada.shows("Test my sound"));
+    pause(300);
+    ada.click("Test my sound");
+    until("the test runs", || ada.shows("Stop the test"));
+    close(&ada);
+    until("it is hidden with the test", || is_hidden(&ada));
+    ada_comes_back(&ada);
+    until("the test is over", || ada.shows("Test my sound"));
+
     // Quitting ends it, and Bo hears that at once.
     close(&ada);
     until("it is hidden again", || is_hidden(&ada));
@@ -153,13 +171,28 @@ fn a_second_start_brings_the_first_forward() {
     // Started by Windows, there is no window until it is asked for.
     by_the_clock(&ada, WM_COMMAND, QUIT);
     until("it ends", || ada.ended());
-    let ada = Desk::open_hidden(ada.close(), "background", "cy-hidden", SIZE);
+    let mut ada = Desk::open_hidden(ada.close(), "background", "cy-hidden", SIZE);
     until("there is a crow", || ada.said("tray: Earlybird"));
     pause(1500);
     assert!(is_hidden(&ada));
     ada_comes_back(&ada);
     until("Cy is still Cy", || ada.shows("Create a server"));
     ada.picture("from-hidden");
+
+    // Someone who quits and starts it again at once gets a new one, however far the old one is.
+    for wait in [0, 20, 100] {
+        by_the_clock(&ada, WM_COMMAND, QUIT);
+        pause(wait);
+        let mut next = start_again(ada.data(), None);
+        until("the old one ends", || ada.ended());
+        until("there is a new one", || behind_the_icon(next.id()).is_some());
+        pause(300);
+        assert!(next.try_wait().unwrap().is_none(), "it did not stay");
+        next.kill().unwrap();
+        next.wait().unwrap();
+        ada = Desk::open_with(ada.close(), "background", "cy-hidden", SIZE, &[]);
+        until("Cy is there again", || ada.shows("Create a server"));
+    }
 }
 
 #[test]

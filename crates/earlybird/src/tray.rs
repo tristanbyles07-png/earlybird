@@ -414,6 +414,8 @@ impl Earlybird {
         if self.call.is_some() {
             self.leave_voice(window, cx);
         }
+        // It listens to the microphone too.
+        self.stop_sound_check(cx);
         let others = self.outside.drain(..).map(|outside| outside.window).chain(self.small_call.take());
         for other in others.collect::<Vec<_>>() {
             cx.defer(move |cx| {

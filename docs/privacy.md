@@ -20,7 +20,8 @@ does not.
   through the same relays as messages when they cannot connect directly. It is
   never recorded or stored. Each person sends their voice to every other one, so
   it suits a handful of friends rather than a crowd. Noise is taken out on your
-  own PC, before anything is sent.
+  own PC, before anything is sent. When you test your sound, a few seconds of it
+  are kept in memory to play them back to you, and are neither sent nor saved.
 - **Shared screens** go straight to the people watching, encrypted on the way,
   and are not recorded. Anyone in your voice channel can watch. To leave calls out
   of a stream's sound, Earlybird looks at which programs are running while you

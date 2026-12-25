@@ -18,6 +18,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::corner;
 use crate::dialogs::focus_later;
+use crate::format::colour;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
 use crate::pages::{Draft, Inside, Place, boxed, foot, head, note, part, warning};
@@ -377,15 +378,24 @@ impl You {
         let words = self.written(cx).1.words;
         let doing = if words.is_empty() { "Here now".to_owned() } else { words };
         let (size, has_photo) = (Spot::Photo.width(), photo.is_some());
+        // Under the photo, so that pointing at one of the two leaves the other as it is.
+        let over_banner = self.over(Kind::Banner, cx).inset_0().rounded_t(round).test_support();
+        let behind = div()
+            .relative()
+            .size_full()
+            .rounded_t(round)
+            .when(behind.is_none(), |this| this.bg(colour(&who.key)))
+            .children(behind)
+            .child(over_banner);
+        let over_photo = self.over(Kind::Photo, cx).left(px(16.)).top(px(BANNER - size / 2.)).size(px(size));
         div()
             .relative()
             .w_full()
             .rounded(round)
             .bg(p.panel)
-            .child(portrait(who, photo, behind, true, None, cx))
+            .child(portrait(who, photo, Some(behind.into_any_element()), true, None, cx))
             .child(div().px_4().pt_1().pb_4().text_color(p.secondary).child(doing))
-            .child(self.over(Kind::Banner, cx).top_0().left_0().w_full().h(px(BANNER)).rounded_t(round).test_support())
-            .child(self.over(Kind::Photo, cx).left(px(16.)).top(px(BANNER - size / 2.)).size(px(size)).rounded_full())
+            .child(over_photo.rounded_full().block_mouse_except_scroll().test_support())
             .child(div().absolute().top(px(BANNER + 12.)).right(px(12.)).child(self.controls(
                 Kind::Photo,
                 has_photo,

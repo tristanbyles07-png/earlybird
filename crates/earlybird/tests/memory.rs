@@ -5,6 +5,8 @@
 
 mod desk;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use desk::{Desk, pause, until};
@@ -120,7 +122,32 @@ fn the_window_is_where_it_was() {
     assert!(unsafe { IsZoomed(ada.window("Earlybird")) }.as_bool());
 }
 
-/// It once ran on for up to 17 seconds after its window had gone, though not every time.
+/// Keeps the whole PC busy for as long as this is there.
+struct Busy(Arc<AtomicBool>);
+
+impl Busy {
+    fn start() -> Self {
+        let on = Arc::new(AtomicBool::new(true));
+        for _ in 0..std::thread::available_parallelism().unwrap().get() + 2 {
+            let on = on.clone();
+            std::thread::spawn(move || {
+                while on.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        Self(on)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// It once ran on for up to 17 seconds after its window had gone, though not every time. On a busy PC it did so for
+/// another reason: threads that only run when nothing else wants to were in no hurry to end.
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn it_ends_soon_after_its_window_closes() {
@@ -132,6 +159,7 @@ fn it_ends_soon_after_its_window_closes() {
     assert!(!bo.sees_away("Ada", "Bo"));
     for time in 0..6 {
         pause(A_MOMENT);
+        let _busy = (time >= 3).then(Busy::start);
         let start = Instant::now();
         // As the cross in the corner does.
         unsafe { PostMessageW(Some(ada.window("Earlybird")), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();

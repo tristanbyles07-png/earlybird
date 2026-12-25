@@ -9,6 +9,7 @@ use earlybird_core::{
     Backup, ChannelKind, EventId, Key, MAX_REPLIES, Node, ServerId, ShareId, files_shared_in, now_ms,
 };
 use earlybird_net::{Client, Reach, Update};
+use earlybird_voice::SoundCheck;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::{Escape, InputEvent, InputState, MoveUp, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -95,6 +96,8 @@ pub struct Earlybird {
     pub remembering: Task<()>,
     /// The voice call we are in, if any.
     pub call: Option<Call>,
+    /// While we test our microphone and headphones.
+    pub sound_check: Option<SoundCheck>,
     pub stage: Stage,
     /// Kept from one call to the next.
     pub muted: bool,
@@ -220,7 +223,8 @@ impl Earlybird {
     ) -> Self {
         let (design, light) = design::kept(&client.node());
         let (look, looks) = looks::kept(&client.node());
-        let always_move = client.node().setting(ALWAYS_MOVE).as_deref() == Some("on");
+        // They play unless someone chose otherwise: a GIF that stays still looks broken to whoever picked it.
+        let always_move = client.node().setting(ALWAYS_MOVE).as_deref() != Some("off");
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
@@ -285,6 +289,7 @@ impl Earlybird {
             window_at: None,
             remembering: Task::ready(()),
             call: None,
+            sound_check: None,
             stage: Stage::default(),
             muted: false,
             deafened: false,

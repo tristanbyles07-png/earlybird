@@ -39,6 +39,7 @@ mod settings;
 mod sidebar;
 mod simple;
 mod skies;
+mod soundcheck;
 mod sounds;
 mod stage;
 mod status;
@@ -59,7 +60,14 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::label::Label;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    THREAD_SET_INFORMATION, TerminateProcess,
+};
 
 actions!(
     earlybird,
@@ -185,6 +193,29 @@ fn main() {
 /// Ends the program at once. By now everything is kept and friends know we left. Returning from `main` would also let
 /// the graphics driver tidy up, and NVIDIA's keeps the program running for up to 17 seconds to do that.
 fn end() {
+    hurry();
     // SAFETY: a plain call on this process. Windows takes back all it has, and nothing of ours runs after it.
     let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+}
+
+/// Has all our threads go first. Each has to run once more to end, and some that are not ours only run when nothing else
+/// wants to. On a busy PC, they kept the program for more than ten seconds.
+fn hurry() {
+    // SAFETY: plain calls. The entry says how large it is, and all that is opened here is closed.
+    unsafe {
+        let Ok(threads) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else { return };
+        let ours = GetCurrentProcessId();
+        let mut thread = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut next = Thread32First(threads, &mut thread);
+        while next.is_ok() {
+            if thread.th32OwnerProcessID == ours
+                && let Ok(opened) = OpenThread(THREAD_SET_INFORMATION, false, thread.th32ThreadID)
+            {
+                let _ = SetThreadPriority(opened, THREAD_PRIORITY_HIGHEST);
+                let _ = CloseHandle(opened);
+            }
+            next = Thread32Next(threads, &mut thread);
+        }
+        let _ = CloseHandle(threads);
+    }
 }
