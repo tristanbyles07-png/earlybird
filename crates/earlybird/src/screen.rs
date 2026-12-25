@@ -26,6 +26,7 @@ use crate::theme::palette;
 pub struct Sharing {
     share: Share,
     name: String,
+    camera: bool,
     /// The computer's sound, for the call to send.
     pub sound: Option<async_channel::Receiver<Vec<f32>>>,
     /// The preview of it, and whether that is there or put away.
@@ -36,6 +37,10 @@ pub struct Sharing {
 type Pictures = async_channel::Receiver<Arc<VideoFrame>>;
 
 impl Sharing {
+    pub fn title(&self) -> &'static str {
+        if self.camera { "Showing your camera" } else { "Sharing your screen" }
+    }
+
     /// What is sent: what, to how many, and the numbers from the last second.
     pub fn lines(&self, (watchers, loss): (usize, f32)) -> Vec<String> {
         let stats = self.share.stats();
@@ -137,7 +142,7 @@ impl Earlybird {
         let settings = ShareSettings { fps: choice.fps, quality: choice.quality };
         let (pictures, queued) = async_channel::bounded(8);
         let (samples, sound) = async_channel::bounded(100);
-        let name = short(&source.name());
+        let (name, camera) = (short(&source.name()), matches!(source, Source::Camera { .. }));
         let share = Share::start(source.clone(), settings, pictures, choice.sound.then_some(samples))?;
         let control = share.control();
         let bitrate = settings.quality.bitrate(settings.fps);
@@ -149,7 +154,7 @@ impl Earlybird {
         call.session.share_sound(sound.clone());
         let app = cx.weak_entity();
         let mirror = cx.new(|cx| Mirror::new(app, source, spot, cx));
-        call.sharing = Some(Sharing { share, name, sound, mirror, mirrored });
+        call.sharing = Some(Sharing { share, name, camera, sound, mirror, mirrored });
         self.follow_mirror(window, cx);
         self.chime(Chime::Live);
         Ok(())
@@ -319,7 +324,7 @@ pub fn status(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
                         .text_size(letters(12., cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.bright)
-                        .child("Sharing your screen"),
+                        .child(sharing.title()),
                 )
                 .children(sharing.lines((watchers, loss)).into_iter().map(|line| div().child(line)))
                 .when(!sharing.mirrored, |this| {

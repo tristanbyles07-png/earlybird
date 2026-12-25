@@ -1,4 +1,4 @@
-//! What can be shared: each screen, and each open window of another program.
+//! What can be shared: each screen, and each open window of another program. Cameras are found elsewhere.
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -27,6 +27,11 @@ pub enum Source {
         title: String,
         minimized: bool,
     },
+    /// The id is what Windows calls it.
+    Camera {
+        id: String,
+        name: String,
+    },
     /// A made-up screen, for tests and test builds.
     Pattern,
 }
@@ -37,6 +42,7 @@ impl Source {
             Source::Screen { number, main: true, .. } => format!("Screen {number} (main)"),
             Source::Screen { number, .. } => format!("Screen {number}"),
             Source::Window { title, .. } => title.clone(),
+            Source::Camera { name, .. } => name.clone(),
             Source::Pattern => "Test pattern".into(),
         }
     }

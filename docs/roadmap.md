@@ -14,7 +14,7 @@ Not promised, and not in order. [Open an issue](https://github.com/tristanbyles0
 use.
 
 - **In the chat:** videos that play in the conversation itself
-- **In calls:** cameras, and viewers who pass a stream on, so that one person's upload no longer sets how many
+- **In calls:** a camera and a screen at the same time, and viewers who pass a stream on, so that one person's upload no longer sets how many
   can watch
 - **Files:** whoever has a file helps to pass it on. [Why not yet](decisions/0004-files-come-from-the-sharer.md)
 - **Add-ons:** small programs that add a button, a panel or a game to a server. They would run walled off, and get only what
@@ -41,6 +41,7 @@ use.
 - [x] Push-to-talk, with a key or a button of the mouse, whichever program is in front
 - [x] Noise cancelling with AI on your own PC, and a test of your own sound
 - [x] Screen sharing with a preview, the resolution and the frame rate, also without a graphics card's help
+- [x] Your camera instead of a screen
 - [x] Streams watched in the app, in full screen or in a window of their own, and never with a call in their sound
 - [x] A soundboard, and sound packs in one file
 

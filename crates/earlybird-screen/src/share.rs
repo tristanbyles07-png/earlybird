@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, bail};
 use earlybird_core::priority::ahead_of_others;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 
 use crate::VideoFrame;
+use crate::camera::Camera;
 use crate::capture::{Capture, Captured};
 use crate::d3d::{Colour, Converter, Gpu};
 use crate::encoder::{Encoder, EncoderSettings};
@@ -172,7 +173,7 @@ impl Share {
         frames: async_channel::Sender<Arc<VideoFrame>>,
         sound: Option<async_channel::Sender<Vec<f32>>>,
     ) -> Result<Self> {
-        let wanted = sound.as_ref().map(|_| Wanted::of(&source));
+        let wanted = sound.as_ref().and_then(|_| Wanted::of(&source));
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             key_wanted: AtomicBool::new(false),
@@ -280,7 +281,11 @@ fn share(
     let mut resized_since = None;
     while !shared.stop.load(Ordering::Relaxed) {
         if input.closed() {
-            *lock(&shared.problem) = Some("The window you were sharing was closed.".into());
+            let why = match input {
+                Input::Camera { .. } => "Your camera is gone, so nobody sees it any more.",
+                _ => "The window you were sharing was closed.",
+            };
+            *lock(&shared.problem) = Some(why.into());
             break;
         }
         // Wait for a new picture, or for the moment the one in hand may be sent.
@@ -368,7 +373,20 @@ fn send_size(source: (u32, u32), quality: Quality) -> (u32, u32) {
 /// Where pictures come from.
 pub(crate) enum Input {
     Live(Capture),
-    Pattern { pattern: Box<Pattern>, texture: ID3D11Texture2D, count: u64, due: Instant, interval: Duration },
+    /// With the number of the picture that was last taken, and what that is in.
+    Camera {
+        camera: Arc<Camera>,
+        size: (u32, u32),
+        taken: u64,
+        texture: ID3D11Texture2D,
+    },
+    Pattern {
+        pattern: Box<Pattern>,
+        texture: ID3D11Texture2D,
+        count: u64,
+        due: Instant,
+        interval: Duration,
+    },
 }
 
 impl Input {
@@ -385,6 +403,13 @@ impl Input {
                     interval: Duration::from_secs(1) / fps.max(1),
                 }
             }
+            Source::Camera { .. } if quietly => bail!("a camera would show a light"),
+            Source::Camera { id, .. } => {
+                let camera = Camera::open(id)?;
+                let size = camera.newest(0).context("the camera sends no picture")?.0.size;
+                let texture = gpu.texture(size.0, size.1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+                Input::Camera { camera, size, taken: 0, texture }
+            }
             _ => Input::Live(Capture::new(gpu, source, quietly)?),
         })
     }
@@ -392,17 +417,23 @@ impl Input {
     fn size(&self) -> (u32, u32) {
         match self {
             Input::Live(capture) => capture.size(),
+            Input::Camera { size, .. } => *size,
             Input::Pattern { pattern, .. } => (pattern.width, pattern.height),
         }
     }
 
     pub fn closed(&self) -> bool {
-        matches!(self, Input::Live(capture) if capture.closed())
+        match self {
+            Input::Live(capture) => capture.closed(),
+            Input::Camera { camera, .. } => camera.ended().is_some(),
+            Input::Pattern { .. } => false,
+        }
     }
 
     pub fn wait(&mut self, patience: Duration) {
         match self {
             Input::Live(capture) => capture.wait(patience),
+            Input::Camera { camera, taken, .. } => camera.wait(*taken, patience),
             Input::Pattern { due, .. } => {
                 let until = due.saturating_duration_since(Instant::now());
                 std::thread::sleep(if until.is_zero() { patience } else { patience.min(until) });
@@ -413,6 +444,7 @@ impl Input {
     pub fn has_new(&self) -> bool {
         match self {
             Input::Live(capture) => capture.has_new(),
+            Input::Camera { camera, taken, .. } => camera.newest(*taken).is_some(),
             Input::Pattern { due, .. } => Instant::now() >= *due,
         }
     }
@@ -420,24 +452,30 @@ impl Input {
     pub fn take<T>(&mut self, gpu: &Gpu, with: impl FnOnce(Captured<'_>) -> Result<T>) -> Result<Option<T>> {
         match self {
             Input::Live(capture) => capture.take(with),
+            Input::Camera { camera, size, taken, texture } => {
+                let Some((still, number)) = camera.newest(*taken) else { return Ok(None) };
+                *taken = number;
+                if *size != still.size {
+                    *size = still.size;
+                    *texture = gpu.texture(size.0, size.1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+                }
+                upload(gpu, texture, &still.pixels, size.0);
+                with(Captured { texture, size: *size }).map(Some)
+            }
             Input::Pattern { pattern, texture, count, due, interval } => {
                 pattern.draw(*count);
                 *count += 1;
                 *due = (*due + *interval).max(Instant::now());
-                unsafe {
-                    gpu.context.UpdateSubresource(
-                        &*texture,
-                        0,
-                        None,
-                        pattern.pixels.as_ptr().cast(),
-                        pattern.width * 4,
-                        0,
-                    );
-                }
+                upload(gpu, texture, &pattern.pixels, pattern.width);
                 with(Captured { texture, size: (pattern.width, pattern.height) }).map(Some)
             }
         }
     }
+}
+
+/// Puts pixels into a texture of exactly their size.
+fn upload(gpu: &Gpu, texture: &ID3D11Texture2D, pixels: &[u8], width: u32) {
+    unsafe { gpu.context.UpdateSubresource(texture, 0, None, pixels.as_ptr().cast(), width * 4, 0) };
 }
 
 /// From captured texture to encoded picture, for one size of source.

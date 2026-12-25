@@ -156,8 +156,8 @@ Already have it? It offers you the new version by itself.
 
 Ideas, not promises. [Say which one you want](https://github.com/tristanbyles07-png/earlybird/issues), or bring your own.
 
-- **In the chat:** pictures and videos shown in the conversation, pasting from the clipboard, searching messages
-- **In calls:** cameras, push-to-talk, and passing a stream on so that more people can watch
+- **In the chat:** videos that play in the conversation itself
+- **In calls:** a camera and a screen at the same time, and passing a stream on so that more people can watch
 - **Files:** friends who already have a file help to pass it on
 - **Add-ons:** small extras anyone can write and share, each allowed only what you agree to
 - **Trust:** updates signed with a key kept off GitHub, and an independent security review

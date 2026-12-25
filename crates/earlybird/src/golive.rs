@@ -91,6 +91,19 @@ fn sources() -> Vec<Source> {
     std::iter::once(Source::Pattern).chain(windows.split(';').filter_map(window)).collect()
 }
 
+/// Sends the cameras there are, once they are found. Test builds never look for real ones.
+fn cameras() -> async_channel::Receiver<Vec<Source>> {
+    let (sender, found) = async_channel::bounded(1);
+    if cfg!(feature = "driver") {
+        let one = |name: String| Source::Camera { id: name.clone(), name };
+        let _ = sender.try_send(std::env::var("EARLYBIRD_TEST_CAMERA").ok().map(one).into_iter().collect());
+    } else {
+        // Without them there are still the screens.
+        let _ = earlybird_screen::cameras(sender);
+    }
+    found
+}
+
 struct GoLive {
     app: Entity<Earlybird>,
     focus: FocusHandle,
@@ -107,6 +120,7 @@ struct GoLive {
     live: Option<Preview>,
     _watching: Task<()>,
     _glimpsing: Task<()>,
+    _finding: Task<()>,
     _closing: Subscription,
 }
 
@@ -158,6 +172,16 @@ impl GoLive {
                 }
             }
         });
+        let found = cameras();
+        let finding = cx.spawn(async move |this, cx| {
+            let Ok(cameras) = found.recv().await else { return };
+            // They come last, so that the others keep their places. No glimpse of them: that would turn them on.
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.glimpses.extend(cameras.iter().map(|_| None));
+                this.sources.extend(cameras);
+                cx.notify();
+            });
+        });
         let closing = cx.on_release(|this, cx| {
             let pictures: Vec<_> = this.glimpses.drain(..).flatten().chain(this.picture.take()).collect();
             // Not while a window is being drawn: they could not be taken out of that one.
@@ -176,6 +200,7 @@ impl GoLive {
             live: None,
             _watching: Task::ready(()),
             _glimpsing: glimpsing,
+            _finding: finding,
             _closing: closing,
         };
         this.look(scale, cx);
@@ -229,10 +254,21 @@ impl GoLive {
         chosen.or_else(|| self.sources.iter().filter_map(of).max()).unwrap_or(Quality::P1440)
     }
 
+    fn is_camera(&self) -> bool {
+        matches!(self.sources.get(self.chosen), Some(Source::Camera { .. }))
+    }
+
     fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.sources.get(self.chosen).cloned() else { return };
         // What was asked for is remembered, whatever this screen can do.
-        let (asked, choice) = (self.choice, Choice { quality: self.choice.quality.min(self.best()), ..self.choice });
+        let (asked, choice) = (
+            self.choice,
+            Choice {
+                quality: self.choice.quality.min(self.best()),
+                sound: self.choice.sound && !self.is_camera(),
+                ..self.choice
+            },
+        );
         window.close_dialog(cx);
         self.app.update(cx, |app, cx| {
             let saved = asked.save(&app.client.node());
@@ -248,6 +284,7 @@ impl GoLive {
         let (source, on) = (&self.sources[n], n == self.chosen);
         let (icon, name) = match source {
             Source::Window { title, .. } => (IconName::AppWindow, title.clone()),
+            Source::Camera { name, .. } => (IconName::Camera, name.clone()),
             _ => (IconName::Monitor, source.name()),
         };
         let round = if skies { px(10.) } else { px(4.) };
@@ -305,7 +342,9 @@ impl GoLive {
     fn preview(&self, height: f32, cx: &App) -> Div {
         let p = palette(cx);
         let minimized = matches!(self.sources.get(self.chosen), Some(Source::Window { minimized: true, .. }));
-        let words = |text: SharedString| div().px_6().text_center().text_color(p.secondary).child(text);
+        let words = |text: SharedString| {
+            div().w_full().px_6().whitespace_normal().text_center().text_color(p.secondary).child(text)
+        };
         let round = if is_skies(cx) { px(20.) } else { px(8.) };
         let frame = div().w_full().h(px(height)).rounded(round).bg(p.rail).overflow_hidden();
         let frame = frame.flex().items_center().justify_center();
@@ -343,7 +382,7 @@ fn said(source: &Source) -> (String, Option<String>) {
                 _ => (title.clone(), None),
             }
         }
-        Source::Pattern => (source.name(), None),
+        Source::Camera { .. } | Source::Pattern => (source.name(), None),
     }
 }
 
@@ -365,10 +404,13 @@ impl Render for GoLive {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (skies, sizes) = (is_skies(cx), Sizes::now(cx));
-        let screens = self.sources.iter().filter(|s| !matches!(s, Source::Window { .. })).count();
+        let is_camera = |source: &Source| matches!(source, Source::Camera { .. });
+        let all = self.sources.len();
+        let cameras = self.sources.iter().position(is_camera).unwrap_or(all);
+        let screens = self.sources[..cameras].iter().filter(|s| !matches!(s, Source::Window { .. })).count();
         let mut list =
             div().id("share-sources").w_full().flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1().pr_1();
-        for (title, group) in [("SCREENS", 0..screens), ("APPS", screens..self.sources.len())] {
+        for (title, group) in [("SCREENS", 0..screens), ("CAMERAS", cameras..all), ("APPS", screens..cameras)] {
             if !group.is_empty() {
                 list = list.child(small_heading(title, cx).flex_none().px_2().pt_1());
                 list = list.children(group.map(|n| self.row(n, cx)).collect::<Vec<_>>());
@@ -415,15 +457,17 @@ impl Render for GoLive {
         let how = div().flex().gap(px(28.)).child(part(sharp, qualities)).child(part(often, rates));
 
         let app = matches!(self.sources.get(self.chosen), Some(Source::Window { .. }));
+        let silent = self.for_calls || self.is_camera();
         let sound = if app { "Share the app's sound too" } else { "Share the computer's sound too" };
         let calls = match (self.for_calls, app) {
+            _ if self.is_camera() => "A camera has no sound: you are heard through your microphone, as always.",
             (true, _) => "This app is for calls, so its sound is never shared.",
             (_, true) => "Nobody hears your call twice: it is never part of the sound.",
             (_, false) => "Calls are left out: this one, and those in Discord and other apps for calls.",
         };
         let switch = Switch::new("sound")
-            .checked(self.choice.sound && !self.for_calls)
-            .disabled(self.for_calls)
+            .checked(self.choice.sound && !silent)
+            .disabled(silent)
             .accessibility_label(sound)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
                 this.choice.sound = *on;

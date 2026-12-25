@@ -225,7 +225,7 @@ fn screens(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + u
                 .test_support()
                 .min_w_0()
                 .child(div().flex_none().size(px(9.)).rounded_full().bg(rgb(0xFF6B6B)))
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Sharing your screen"))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(sharing.title()))
                 .child(div().min_w_0().truncate().child(what))
                 .child(div().min_w_0().truncate().text_color(white().opacity(0.75)).child(rest.join(" · ")))
                 .when(!sharing.mirrored, |this| {

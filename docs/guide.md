@@ -198,6 +198,8 @@ in front. **Minimize** it to save the work of drawing it: your stream goes on, a
 **Show preview**, beside "Sharing your screen", brings it back. Earlybird remembers
 where you put it, and whether you minimized it.
 
+- **Your camera** is in the same list, below your screens. It turns on when you choose it
+  there, and off once you stop. You show either a screen or your camera, one at a time.
 - Each person watching gets their own copy, so three people at 6 Mbit/s need
   18 Mbit/s of your upload. Everyone gets the same quality: someone whose
   connection cannot keep up skips ahead, without slowing the others.
@@ -218,6 +220,7 @@ where you put it, and whether you minimized it.
 - H.264 only (no AV1).
 
 Sharing has been tried between copies on one computer with a made-up picture.
+Cameras have been tried with a film in the place of one, never with a real one.
 Capturing a window, and capturing one program's sound, have been tested.
 Capturing a whole screen and its sound has not, and no real screen has crossed
 between two computers yet.

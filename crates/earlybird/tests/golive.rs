@@ -179,7 +179,12 @@ fn going_live_shows_what_will_be_shared() {
     let game = Plain::open("Test game", 40, (640, 360), GREEN);
     let notes = Plain::open("Test notes, with a name that goes on for longer than fits", 700, (300, 420), BLUE);
     let windows = format!("{}:{};{}:{}", game.window, game.title, notes.window, notes.title);
-    let mut ada = Desk::open("golive", "ada", (1200, 780), &[("EARLYBIRD_TEST_WINDOWS", windows)]);
+    let mut ada = Desk::open(
+        "golive",
+        "ada",
+        (1200, 780),
+        &[("EARLYBIRD_TEST_WINDOWS", windows), ("EARLYBIRD_TEST_CAMERA", "Test camera".into())],
+    );
     let bo = Desk::open("golive", "bo", (1200, 780), &[]);
     ada.go_by("Ada");
     bo.go_by("Bo");
@@ -213,6 +218,11 @@ fn going_live_shows_what_will_be_shared() {
     drop(notes);
     until("a window that closes is no longer shown", || ada.part("preview").is_none());
     ada.picture("closed");
+
+    ada.click("Test camera");
+    until("a camera that does not start says so", || ada.part("preview").is_none());
+    pause(2800);
+    ada.picture("camera");
 
     ada.click("Test pattern");
     ada.click("720p");

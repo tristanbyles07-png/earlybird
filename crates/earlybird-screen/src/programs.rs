@@ -77,11 +77,13 @@ pub(crate) enum Wanted {
 }
 
 impl Wanted {
-    pub fn of(source: &Source) -> Self {
+    /// Nothing for a camera: whoever is in it is heard through the microphone.
+    pub fn of(source: &Source) -> Option<Self> {
         match source {
-            Source::Screen { .. } => Self::Everything,
-            Source::Window { handle, .. } => Self::Program(program_of(*handle)),
-            Source::Pattern => Self::Tone,
+            Source::Screen { .. } => Some(Self::Everything),
+            Source::Window { handle, .. } => Some(Self::Program(program_of(*handle))),
+            Source::Camera { .. } => None,
+            Source::Pattern => Some(Self::Tone),
         }
     }
 }

@@ -11,6 +11,7 @@
 - Paste a picture or files with Ctrl+V to share them, such as a screenshot. What you paste is saved in `Pictures\Earlybird`
 - Push-to-talk: be heard only while you hold a key or a button of your mouse, whichever program is in front. In
   Settings, under Voice and screen
+- Show your camera instead of a screen: it is in the same list. One at a time, for now
 - Search what was said, on every server and in every conversation, with Ctrl+F. A click takes you to the message
 - Pin messages, so that everyone in a channel finds them again behind the pin at its top. On a server, whoever looks after
   messages can do that. Friends on older versions do not see what is pinned
