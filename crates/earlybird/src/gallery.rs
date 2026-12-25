@@ -2,10 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use anyhow::anyhow;
 use earlybird_core::{PictureId, ShareId};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -213,6 +215,11 @@ impl Gallery {
     }
 }
 
+/// Opens something that someone else may have made. Should it ever trip up what opens it, that must not end the program.
+fn safely<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("it cannot be opened")))
+}
+
 /// Pictures as they are drawn, from the bytes of a file. Slow for a long GIF: keep it off the screen's thread.
 pub fn ready(data: &[u8], pixels: u32) -> anyhow::Result<Arc<Reel>> {
     Ok(reel(open(data, pixels)?))
@@ -358,7 +365,7 @@ impl Earlybird {
         let work = work()?;
         self.gallery.slots.borrow_mut().insert(key, Slot::Opening);
         cx.spawn(async move |this, cx| {
-            let opened = cx.background_executor().spawn(async move { work() }).await;
+            let opened = cx.background_executor().spawn(async move { safely(work) }).await;
             let _ = this.update(cx, |this, cx| {
                 let slot = match opened {
                     Ok(picture) => Slot::Ready {
@@ -385,7 +392,13 @@ mod tests {
     use gpui_kit::RenderImage;
     use image::{Delay, Frame, RgbaImage};
 
-    use super::{Arc, Reel};
+    use super::{Arc, Reel, safely};
+
+    #[test]
+    fn a_picture_that_trips_us_up_is_only_not_shown() {
+        assert_eq!(safely(|| Ok(1)).unwrap(), 1);
+        assert!(safely(|| Ok([1][std::hint::black_box(9)])).is_err());
+    }
 
     #[test]
     fn each_picture_shows_for_its_time_and_the_first_follows_the_last() {

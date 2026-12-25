@@ -2,6 +2,7 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use earlybird_core::MAX_PICTURE_BYTES;
@@ -18,6 +19,11 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OPEN_BYTES: u64 = 512 * 1024 * 1024;
 /// What the frames of one that is shown in the conversation may take, all together.
 const MAX_SHOWN_BYTES: usize = 96 * 1024 * 1024;
+/// Pixels that are gone through for one picture that moves. A minute of full HD takes less. A small file can claim to be
+/// huge and change thousands of times, which would keep the PC busy for minutes.
+const MAX_WORK: u64 = 2_000_000_000;
+/// The same, on a slow PC. It then shows what it got through.
+const MAX_TIME: Duration = Duration::from_secs(15);
 /// Largest side of a picture that arrives. Ours are smaller.
 pub const MAX_SIDE: u32 = 1024;
 
@@ -115,13 +121,16 @@ fn limits() -> Limits {
 
 /// Every frame of an animation at `size`, and how many milliseconds each lasts.
 fn frames<'a>(
-    decoder: impl AnimationDecoder<'a>,
+    decoder: impl AnimationDecoder<'a> + ImageDecoder,
     shape: impl Fn(&RgbaImage) -> RgbaImage,
     most: usize,
 ) -> Result<Vec<(RgbaImage, u32)>> {
     let mut kept: Vec<(RgbaImage, u32)> = Vec::new();
     let mut every = 1;
-    for (n, frame) in decoder.into_frames().enumerate() {
+    let start = Instant::now();
+    let (width, height) = decoder.dimensions();
+    let enough = MAX_WORK / (u64::from(width) * u64::from(height)).max(1);
+    for (n, frame) in decoder.into_frames().take(enough.max(1) as usize).enumerate() {
         let frame = match frame {
             Ok(frame) => frame,
             // Some GIFs end in the middle. What came before is fine.
@@ -137,6 +146,9 @@ fn frames<'a>(
         if kept.len() > most {
             halve(&mut kept);
             every *= 2;
+        }
+        if start.elapsed() > MAX_TIME {
+            break;
         }
     }
     ensure!(!kept.is_empty(), "that picture is empty");
@@ -240,12 +252,16 @@ fn prepare_bytes(file: &[u8], kind: Kind) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Opens a picture that arrived, no wider or higher than `largest`. The frames have blue first, as they are drawn.
-pub fn open(data: &[u8], largest: u32) -> Result<Vec<Frame>> {
-    let mut limits = Limits::default();
+/// What a picture that arrived may take.
+fn arrived() -> Limits {
+    let mut limits = limits();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_OPEN_BYTES);
+    limits
+}
+
+/// Opens a picture that arrived, no wider or higher than `largest`. The frames have blue first, as they are drawn.
+pub fn open(data: &[u8], largest: u32) -> Result<Vec<Frame>> {
     let within = |(w, h): (u32, u32)| {
         ensure!(w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE, "a picture of an unexpected size");
         Ok(fitted((w, h), (largest, largest)))
@@ -254,18 +270,31 @@ pub fn open(data: &[u8], largest: u32) -> Result<Vec<Frame>> {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(data))?;
             let size = within(decoder.dimensions())?;
-            decoder.set_limits(limits)?;
-            frames(decoder, |picture| fill(picture, size), Kind::Photo.max_frames())?
+            decoder.set_limits(arrived())?;
+            let most = most_frames(size).min(Kind::Photo.max_frames());
+            frames(decoder, |picture| fill(picture, size), most)?
         }
         ImageFormat::Png => {
             let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Png);
-            reader.limits(limits);
+            reader.limits(arrived());
             let picture = reader.decode()?.into_rgba8();
             vec![(fill(&picture, within(picture.dimensions())?), 0)]
         }
         _ => bail!("a picture of an unexpected kind"),
     };
     Ok(pictures.into_iter().map(to_draw).collect())
+}
+
+/// How many frames of this size are kept at once.
+fn most_frames(size: (u32, u32)) -> usize {
+    (MAX_SHOWN_BYTES / (size.0 as usize * size.1 as usize * 4).max(1)).max(2)
+}
+
+/// The first frame of a picture that arrived, as large as it is.
+pub fn first(data: &[u8]) -> Result<DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    reader.limits(arrived());
+    Ok(reader.decode()?)
 }
 
 fn to_draw((mut picture, ms): (RgbaImage, u32)) -> Frame {
@@ -286,8 +315,7 @@ pub fn open_file(path: &Path, room: (u32, u32)) -> Result<Vec<Frame>> {
     let size = std::fs::metadata(path).context("cannot open that file")?.len();
     ensure!(size <= MAX_FILE_BYTES, "that file is too large to show");
     let file = std::fs::read(path).context("cannot open that file")?;
-    let each = room.0 as usize * room.1 as usize * 4;
-    let most = (MAX_SHOWN_BYTES / each.max(1)).clamp(2, 600);
+    let most = most_frames(room).min(600);
     let shape = |picture: &RgbaImage| {
         let (w, h) = picture.dimensions();
         if w == 0 || h == 0 { picture.clone() } else { fill(picture, fitted((w, h), room)) }
@@ -496,5 +524,97 @@ mod tests {
         let huge = to_png(RgbaImage::from_pixel(MAX_SIDE + 1, 4, RED)).unwrap();
         assert!(open(&huge, 96).is_err());
         assert!(open(&gif(2, 50, (MAX_SIDE + 1, 4)), 96).is_err());
+    }
+
+    /// A picture that is made to keep a PC busy: a huge one that hardly changes, thousands of times.
+    fn bomb(side: u16, count: usize) -> Vec<u8> {
+        let mut file = b"GIF89a".to_vec();
+        file.extend([side.to_le_bytes(), side.to_le_bytes()].concat());
+        file.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..count {
+            // One pixel at the top left.
+            file.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
+        }
+        file.push(0x3B);
+        file
+    }
+
+    #[test]
+    fn a_picture_cannot_keep_a_pc_busy_or_fill_its_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bomb.gif");
+        std::fs::write(&path, bomb(4000, 3000)).unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size < 50_000, "a small file");
+        let start = Instant::now();
+        let frames = open_file(&path, (420, 320)).unwrap();
+        // Without a limit it takes many minutes.
+        assert!(start.elapsed() < MAX_TIME * 2, "it took {:?}", start.elapsed());
+        assert!((100..=125 * 100).contains(&length(&frames)), "{} ms of it are kept", length(&frames));
+        let frames = open(&bomb(1024, 60), 1024).unwrap();
+        let bytes: usize = frames.iter().map(|frame| frame.buffer().len()).sum();
+        assert!(bytes <= MAX_SHOWN_BYTES + 4 * 1024 * 1024, "{} frames take {bytes} bytes", frames.len());
+        // One that claims to be larger than there is memory for is not opened.
+        std::fs::write(&path, bomb(u16::MAX, 2)).unwrap();
+        assert!(open_file(&path, (420, 320)).is_err());
+    }
+
+    /// Set `EARLYBIRD_ATTACK_SECONDS` to go on for longer.
+    #[test]
+    fn damaged_pictures_do_no_harm() {
+        let time = std::env::var("EARLYBIRD_ATTACK_SECONDS").ok().and_then(|text| text.parse().ok()).unwrap_or(3);
+        let small = DynamicImage::from(wide()).thumbnail(90, 60);
+        let packed = |picture: DynamicImage, format| {
+            let mut data = Vec::new();
+            picture.write_to(&mut Cursor::new(&mut data), format).unwrap();
+            data
+        };
+        let good = [
+            packed(small.to_rgb8().into(), ImageFormat::Jpeg),
+            packed(small.clone(), ImageFormat::WebP),
+            packed(small, ImageFormat::Png),
+            gif(4, 50, (60, 40)),
+        ];
+        let good = &good;
+        let attack = move |thread: u64| {
+            let mut dice = 0x9E37_79B9_7F4A_7C15 ^ (thread + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let mut roll = move |below: usize| {
+                dice ^= dice << 13;
+                dice ^= dice >> 7;
+                dice ^= dice << 17;
+                (dice % below as u64) as usize
+            };
+            let (mut tried, mut opened) = (0, 0);
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(time) {
+                let mut file = good[roll(good.len())].clone();
+                for _ in 0..=roll(6) {
+                    let at = roll(file.len());
+                    match roll(5) {
+                        0 => file[at] = roll(256) as u8,
+                        1 => file[at] ^= 1 << roll(8),
+                        2 => file[at] = [0, 0xFF, 0x7F, 0x80][roll(4)],
+                        3 => file.truncate(at.max(12)),
+                        _ => {
+                            let part = file[at..(at + roll(32)).min(file.len())].to_vec();
+                            let to = roll(file.len());
+                            file.splice(to..to, part);
+                        }
+                    }
+                }
+                tried += 1;
+                // A thread that panics fails the test.
+                let shared = unpack(&file, Clone::clone, 20).is_ok();
+                opened += u32::from(open(&file, 96).is_ok() || shared);
+            }
+            (tried, opened)
+        };
+        let done: Vec<(u32, u32)> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..4).map(|thread| scope.spawn(move || attack(thread))).collect();
+            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+        });
+        let (tried, opened) = done.iter().fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+        println!("{tried} damaged pictures, {opened} of them opened");
+        assert!(tried > 100 && opened > 0 && opened < tried);
     }
 }
