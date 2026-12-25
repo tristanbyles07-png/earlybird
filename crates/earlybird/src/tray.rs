@@ -32,6 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::app::Earlybird;
+use crate::dialogs;
 use crate::install::{self, Places};
 use crate::notices::{self, Target};
 use crate::theme::palette;
@@ -356,7 +357,7 @@ impl Earlybird {
             while let Ok(asked) = asked.recv().await {
                 let done = this.update_in(cx, |this, window, cx| match asked {
                     Asked::Open => this.come_forward(window, cx),
-                    Asked::Quit => this.quit(cx),
+                    Asked::Quit => this.quit(window, cx),
                     Asked::Go(target) => {
                         this.come_forward(window, cx);
                         this.follow(target, window, cx);
@@ -370,8 +371,30 @@ impl Earlybird {
     }
 
     /// Ends the program because someone asked for that.
-    pub fn quit(&mut self, cx: &mut Context<Self>) {
-        cx.quit();
+    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_end(window, cx) {
+            cx.quit();
+        }
+    }
+
+    /// Whether nobody is left with half a file if we end now. If someone is, it asks.
+    fn may_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.client.is_handing_out() {
+            return true;
+        }
+        self.come_forward(window, cx);
+        // Asking to quit twice asks once.
+        window.close_all_dialogs(cx);
+        dialogs::confirm(
+            "A file is still on its way",
+            "Something you shared is not with your friends yet, nor in the mailbox for them. If you quit now, it goes on \
+             when you open Earlybird again.",
+            "Quit anyway",
+            |_, _, cx| cx.quit(),
+            window,
+            cx,
+        );
+        false
     }
 
     /// Has the icon show how much there is to read or answer.
@@ -396,7 +419,7 @@ impl Earlybird {
             (node.display_name().is_some() && stays(&node), node.setting(TOLD).is_some())
         };
         if !goes_on {
-            return true;
+            return self.may_end(window, cx);
         }
         if told {
             self.hide(window, cx)
@@ -490,7 +513,7 @@ impl Render for Explained {
             Button::new("quit-instead").ghost().label("Quit instead").on_click(cx.listener(|this, _, window, cx| {
                 this.app.update(cx, |app, cx| {
                     app.choose_stays(false, window, cx);
-                    app.quit(cx);
+                    app.quit(window, cx);
                 });
             }));
         let keep = Button::new("keep-running")

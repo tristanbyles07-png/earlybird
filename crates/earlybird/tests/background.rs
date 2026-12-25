@@ -145,6 +145,74 @@ fn it_goes_on_without_a_window() {
     assert!(start.elapsed() < Duration::from_secs(2), "she left without a word");
 }
 
+/// What the card of the only file in the chat says about it.
+fn card(desk: &Desk) -> String {
+    desk.select("role:article")
+        .into_iter()
+        .map(|card| card.label)
+        .find(|label| label.starts_with("trip.bin: "))
+        .unwrap_or_default()
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn quitting_asks_while_a_file_is_on_its_way() {
+    let files = tempfile::tempdir().unwrap();
+    let (trip, mailbox) = (files.path().join("trip.bin"), files.path().join("mailbox"));
+    std::fs::create_dir(&mailbox).unwrap();
+    std::fs::write(&trip, vec![7; 20_000_000]).unwrap();
+    // The mailbox takes the first piece, and then the connection breaks.
+    std::fs::write(mailbox.join("few"), "1").unwrap();
+    let settings = [
+        ("EARLYBIRD_TEST_MAILBOX", mailbox.display().to_string()),
+        ("EARLYBIRD_TEST_SHARE", trip.display().to_string()),
+    ];
+    let ada = Desk::open("background", "ada-sends", SIZE, &settings);
+    let bo = Desk::open("background", "bo-leaves", SIZE, &settings);
+    ada.go_by("Ada");
+    bo.go_by("Bo");
+    ada.meet(&bo);
+    keep_running(&ada);
+    ada.go_to("Friends");
+    ada.click("Channel general");
+    bo.close();
+    ada.tell("move id:chat");
+    ada.key("f9");
+    ada.key("f10");
+    until("she is asked", || ada.part("share").is_some());
+    pause(300);
+    ada.key("enter");
+    until("it is on its way", || card(&ada).contains("leaving it for Bo"));
+    close(&ada);
+    until("it explains", || ada.part("keep-running").is_some());
+    ada.press("keep-running");
+    until("the window has gone", || is_hidden(&ada));
+
+    by_the_clock(&ada, WM_COMMAND, QUIT);
+    until("the window is back, and asks", || !is_hidden(&ada) && ada.part("ok").is_some());
+    pause(300);
+    ada.picture("on-its-way");
+    ada.press("cancel");
+    pause(500);
+    assert!(!ada.ended());
+
+    // Now the rest gets there, and nothing is in the way.
+    std::fs::remove_file(mailbox.join("few")).unwrap();
+    until_long("it is in the mailbox", || card(&ada).contains("You can close Earlybird"));
+    by_the_clock(&ada, WM_COMMAND, QUIT);
+    until("the program ends", || ada.ended());
+}
+
+/// As `until`, for what is tried again only now and then.
+fn until_long(what: &str, mut happened: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !happened() {
+        assert!(start.elapsed() < Duration::from_secs(60), "never happened: {what}");
+        pause(100);
+    }
+    println!("ok   {what}");
+}
+
 fn ada_comes_back(ada: &Desk) {
     by_the_clock(ada, WM_APP, 0);
     until("it comes forward", || !is_hidden(ada));
