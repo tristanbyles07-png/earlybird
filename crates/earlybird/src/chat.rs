@@ -568,7 +568,8 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         Piece::Tag(_) => false,
     });
     let around = (!words.is_empty()).then(|| {
-        let around = div().max_w(px(BUBBLE)).children(words);
+        // It gets narrower than its words where there is little room, as beside a stream, so that they wrap.
+        let around = div().min_w_0().max_w(px(BUBBLE)).children(words);
         if bare {
             return around;
         }

@@ -106,6 +106,19 @@ fn a_screen_is_watched_where_the_chat_is() {
     ada.click("Channel general");
     ada.write("look at this");
     ada.key("enter");
+    if bo.in_skies() {
+        // There is little room for the chat, so what is said has to wrap.
+        let long = "this goes on for longer than fits on one line beside a stream";
+        ada.write(long);
+        ada.key("enter");
+        let label = format!("Ada: {long}");
+        until("it arrives", || bo.shows(&label));
+        pause(400);
+        let (said, shot) = (bo.called(&label).unwrap(), bo.picture("beside"));
+        // The room to the right of a message has nothing in it: it looks the same beside the words and below them.
+        let [beside, below] = [0.5, 0.99].map(|down| shot.at(&said, 0.985, down));
+        assert!(alike(beside, below), "the message runs off the edge: {beside:?} is not {below:?}");
+    }
 
     println!("the controls");
     point_at_stage(&bo);
