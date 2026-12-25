@@ -8,11 +8,15 @@ use std::time::{Duration, Instant};
 
 use earlybird_core::{PictureId, ShareId};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, EntityId, Global, Img, ObjectFit, RenderImage, div, img, px};
+use gpui_kit::{
+    AnyElement, App, Context, DevicePixels, Div, EntityId, Global, Img, ObjectFit, RenderImage, SvgSize, div, img, px,
+    size,
+};
 
 use image::Frame;
 
 use crate::app::Earlybird;
+use crate::birds::drawing::{Drawing, SLEEP, sleeping};
 use crate::pictures::open;
 
 /// The crow, and a closer look at it for where it is tiny.
@@ -122,6 +126,8 @@ pub enum Spot {
     Row,
     /// The photo on a profile.
     Photo,
+    /// The same for a bird as large as in the bird maker.
+    Portrait,
     /// Across the top of a profile.
     Banner,
     /// In a line of text, alone on one, or in the list to pick from.
@@ -135,6 +141,7 @@ impl Spot {
         match self {
             Self::Row => 40.,
             Self::Photo => 80.,
+            Self::Portrait => 160.,
             Self::Banner => 340.,
             Self::Emoji => 48.,
             Self::Sticker => 160.,
@@ -149,6 +156,9 @@ enum Source {
     Shared(ShareId),
     Crow,
     SmallCrow,
+    Bird(Drawing),
+    /// What rises from someone asleep, in this colour.
+    Sleeping(u32),
 }
 
 enum Slot {
@@ -218,6 +228,20 @@ pub fn reel(frames: Vec<Frame>) -> Arc<Reel> {
     Arc::new(Reel(pictures.collect()))
 }
 
+/// Something that moves only once, from `since` on. Its last picture stays.
+pub fn draw_once(reel: &Reel, since: Instant, cx: &App) -> Option<AnyElement> {
+    let (last, end) = reel.0.last()?;
+    let time = since.elapsed();
+    let picture = if cx.reduce_motion() || time >= *end {
+        last
+    } else {
+        let (picture, left) = reel.at(time)?;
+        Clock::wake_in(left, cx);
+        picture
+    };
+    Some(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element())
+}
+
 /// Fills the space it is given. `shape` rounds its corners; a GIF plays only if `moving`.
 pub fn draw(reel: &Reel, moving: bool, shape: impl FnOnce(Img) -> Img, cx: &App) -> Option<AnyElement> {
     let picture = if moving && reel.0.len() > 1 && !cx.reduce_motion() {
@@ -264,6 +288,49 @@ impl Earlybird {
     /// Whether that was tried and there is nothing to see.
     pub fn cannot_be_shown(&self, id: ShareId, pixels: u32) -> bool {
         matches!(self.gallery.slots.borrow().get(&(Source::Shared(id), pixels)), Some(Slot::Unusable))
+    }
+
+    /// A bird, this many pixels wide.
+    pub fn drawing(&self, drawing: Drawing, pixels: u32, cx: &mut Context<Self>) -> Option<Arc<Reel>> {
+        let steps = move || (drawing.steps(), drawing.high());
+        self.draw_steps(Source::Bird(drawing), pixels, steps, cx)
+    }
+
+    /// The same, if it has been drawn already.
+    pub fn drawn_before(&self, drawing: Drawing, pixels: u32) -> Option<Arc<Reel>> {
+        match self.gallery.slots.borrow().get(&(Source::Bird(drawing), pixels)) {
+            Some(Slot::Ready { picture, .. }) => Some(picture.clone()),
+            _ => None,
+        }
+    }
+
+    /// What rises from someone asleep.
+    pub fn sleeping(&self, colour: u32, pixels: u32, cx: &mut Context<Self>) -> Option<Arc<Reel>> {
+        let steps = move || (sleeping(colour), SLEEP[3] / SLEEP[2]);
+        self.draw_steps(Source::Sleeping(colour), pixels, steps, cx)
+    }
+
+    /// Makes pictures of drawings, and of how high they are for their width.
+    fn draw_steps(
+        &self,
+        source: Source,
+        pixels: u32,
+        steps: impl FnOnce() -> (Vec<(String, Duration)>, f32) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Reel>> {
+        let renderer = cx.svg_renderer();
+        let work = move || {
+            let (steps, high) = steps();
+            let size = size(DevicePixels(pixels as i32), DevicePixels((pixels as f32 * high).round() as i32));
+            let mut end = Duration::ZERO;
+            let pictures = steps.into_iter().map(|(svg, time)| {
+                end += time;
+                let parsed = renderer.parse_svg(svg.as_bytes())?;
+                Ok((renderer.render_parsed(&parsed, SvgSize::ExactSize(size))?, end))
+            });
+            Ok(Arc::new(Reel(pictures.collect::<anyhow::Result<_>>()?)))
+        };
+        self.open_once(source, pixels, || Some(work), cx)
     }
 
     /// Our logo.

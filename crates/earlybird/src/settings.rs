@@ -22,11 +22,12 @@ use crate::pages::{self, boxed, head, note, part};
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, notices, sounds, tray, voice};
+use crate::{chimes, dialogs, files, install, looks, mood, notices, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     You,
+    Bird,
     Look,
     Voice,
     Sounds,
@@ -39,8 +40,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [(Self, IconName, &'static str); 10] = [
+    pub const ALL: [(Self, IconName, &'static str); 11] = [
         (Self::You, IconName::CircleUserRound, "You"),
+        (Self::Bird, IconName::Bird, "Your bird"),
         (Self::Look, IconName::Palette, "Look"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
@@ -505,7 +507,9 @@ impl Settings {
             ))
             .child(shown)
             .child(called);
-        div().flex().flex_col().gap_6().child(running).child(told).child(self.mailbox(cx))
+        let asleep = self.app.update(cx, |app, cx| mood::asleep_after(app, cx));
+        let asleep = part("FALL ASLEEP AFTER A QUIET", cx).child(asleep);
+        div().flex().flex_col().gap_6().child(asleep).child(running).child(told).child(self.mailbox(cx))
     }
 
     fn identity(&self, cx: &mut Context<Self>) -> Div {
@@ -699,8 +703,8 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| *name);
         let (about, page) = match self.open {
-            // Has a page of its own, in `you.rs`.
-            Section::You => return div(),
+            // They have pages of their own, in `you.rs` and `birds/maker.rs`.
+            Section::You | Section::Bird => return div(),
             Section::Look => (
                 "Two looks, one app. Everything works the same in both, and only you see which one you use.",
                 self.look(cx),

@@ -19,7 +19,7 @@ use crate::design::{corner, is_skies};
 use crate::dialogs::{big_code, confirm, focus_later};
 use crate::model::Who;
 use crate::notices::{Notice, Target};
-use crate::profile::{self, Pointed, face, light, small_heading};
+use crate::profile::{self, Pointed, face_and_sign, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
 use crate::{chat, home, replies, skies};
@@ -216,6 +216,10 @@ impl Earlybird {
             // They are looking at it.
             return;
         }
+        if self.is_undisturbed() {
+            // It waits among the friends.
+            return;
+        }
         let title = match news {
             FriendNews::Asked => format!("{name} wants to be your friend"),
             FriendNews::Accepted => format!("You and {name} are friends now"),
@@ -290,9 +294,8 @@ fn person(
     cx: &mut Context<Earlybird>,
 ) -> Stateful<Div> {
     let p = palette(cx);
-    let (key, at) = (who.key, Pointed::Member(who.key));
-    let online = app.client.is_online(&key);
-    let photo = face(app, who, 32., app.pointed == Some(at), cx);
+    let at = Pointed::Member(who.key);
+    let photo = face_and_sign(app, who, 32., app.pointed == Some(at), p.bg, cx);
     div()
         .id(("friend", n))
         .aria_label(format!("Friend {}", who.name))
@@ -305,7 +308,7 @@ fn person(
         .rounded(corner(8., cx))
         .hover(|s| s.bg(p.hover))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
-        .child(photo.relative().child(light(online, 32., p.bg, cx)))
+        .child(photo)
         .child(
             div()
                 .flex_1()
@@ -347,13 +350,13 @@ fn nobody(app: &Earlybird, text: &'static str, add: bool, cx: &mut Context<Early
 
 fn doing(app: &Earlybird, key: &Key) -> String {
     match app.client.is_online(key) {
-        true => app.client.status_of(key).line().unwrap_or_else(|| "Online".into()),
+        true => app.doing(key).unwrap_or_else(|| "Online".into()),
         false => "Offline".into(),
     }
 }
 
-pub fn sorted(friends: Vec<Friend>) -> Vec<(Who, Friend)> {
-    let mut people: Vec<_> = friends.into_iter().map(|friend| (Who::befriended(&friend), friend)).collect();
+pub fn sorted(node: &Node, friends: Vec<Friend>) -> Vec<(Who, Friend)> {
+    let mut people: Vec<_> = friends.into_iter().map(|friend| (Who::befriended(node, &friend), friend)).collect();
     people.sort_by_key(|(who, _)| who.name.to_lowercase());
     people
 }
@@ -365,7 +368,8 @@ fn list_of_friends(app: &Earlybird, all: bool, cx: &mut Context<Earlybird>) -> A
                     without being on a server together.";
         return nobody(app, text, true, cx).into_any_element();
     }
-    let shown: Vec<_> = sorted(friends).into_iter().filter(|(who, _)| all || app.client.is_online(&who.key)).collect();
+    let shown = sorted(&app.client.node(), friends);
+    let shown: Vec<_> = shown.into_iter().filter(|(who, _)| all || app.client.is_online(&who.key)).collect();
     if shown.is_empty() {
         return nobody(app, "None of your friends are here right now.", false, cx).into_any_element();
     }
@@ -435,8 +439,9 @@ fn list_of_requests(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
     if all.is_empty() {
         return nobody(app, "Nobody is waiting for an answer.", false, cx).into_any_element();
     }
-    let kind =
-        |wanted: fn(&Standing) -> bool| sorted(all.iter().filter(|friend| wanted(&friend.standing)).cloned().collect());
+    let kind = |wanted: fn(&Standing) -> bool| {
+        sorted(&app.client.node(), all.iter().filter(|friend| wanted(&friend.standing)).cloned().collect())
+    };
     let groups = [
         ("THEY ASKED YOU", kind(|standing| *standing == Standing::Asking)),
         ("YOU ASKED THEM", kind(|standing| matches!(standing, Standing::Asked { .. }))),

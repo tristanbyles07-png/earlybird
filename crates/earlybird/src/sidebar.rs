@@ -17,7 +17,7 @@ use crate::format::{colour, initials};
 use crate::model::Who;
 use crate::order::movable;
 use crate::pages::{self, Page, Place};
-use crate::profile::{self, Pointed, face, light};
+use crate::profile::{self, Pointed, face_and_sign};
 use crate::server::{confirm_leaving, may_leave};
 use crate::settings::Section;
 use crate::skies::view::View;
@@ -361,8 +361,8 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
     let p = palette(cx);
     let me = Who::me(&app.client.node());
     let key = me.key;
-    let doing = app.client.status_of(&key).line().unwrap_or_else(|| "Online".into());
-    let photo = face(app, &me, 32., app.pointed == Some(Pointed::Me), cx);
+    let doing = app.doing(&key).unwrap_or_else(|| "Online".into());
+    let photo = face_and_sign(app, &me, 32., app.pointed == Some(Pointed::Me), p.panel, cx);
     div()
         .p(px(6.))
         .flex()
@@ -383,7 +383,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
                 .hover(|s| s.bg(p.hover))
                 .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
                 .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
-                .child(photo.relative().child(light(true, 32., p.panel, cx)))
+                .child(photo)
                 .child(
                     div()
                         .flex_1()

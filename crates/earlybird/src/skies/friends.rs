@@ -92,7 +92,7 @@ fn requests(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec
     ];
     for turn in turns {
         let these = all.iter().filter(|friend| turn(&friend.standing)).cloned().collect();
-        for (who, friend) in friends::sorted(these) {
+        for (who, friend) in friends::sorted(&app.client.node(), these) {
             let title = match friend.standing {
                 Standing::Asking => format!("{} asks to be your friend", who.name),
                 Standing::Ignored => format!("You ignore {}", who.name),
@@ -108,14 +108,15 @@ fn requests(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec
 }
 
 fn people(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
-    let mut people = friends::sorted(all.iter().filter(|friend| friend.is_friend()).cloned().collect());
+    let mut people =
+        friends::sorted(&app.client.node(), all.iter().filter(|friend| friend.is_friend()).cloned().collect());
     // Whoever is here comes first.
     people.sort_by_key(|(who, _)| !app.client.is_online(&who.key));
     let over = palette(cx).hover;
     let rows = people.into_iter().map(|(who, _)| {
         let key = who.key;
         let doing = match app.client.is_online(&key) {
-            true => app.client.status_of(&key).line().unwrap_or_else(|| "Here now".into()),
+            true => app.doing(&key).unwrap_or_else(|| "Here now".into()),
             false => "Away".into(),
         };
         let write = Button::new("write")

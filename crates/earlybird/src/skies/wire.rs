@@ -9,19 +9,21 @@ use gpui_kit::*;
 
 use super::moves;
 use crate::app::Earlybird;
+use crate::birds::Shown;
+use crate::birds::drawing::{BOX, WIRE};
 use crate::model::Who;
-use crate::profile::{self, face};
+use crate::profile;
 use crate::voice::Person;
 
 /// The ring around whoever is talking.
 const RING: f32 = 3.;
 /// How much room the names below a wire take.
-const NAMES: f32 = 20.;
+const NAMES: f32 = 22.;
 
 /// How a wire hangs. All of it in pixels.
 #[derive(Clone, Copy)]
 pub struct Wire {
-    /// How large a face is, and how far it is from one to the next while there is room.
+    /// How wide a bird is, and how far it is from one to the next while there is room.
     pub size: f32,
     pub step: f32,
     /// How far the middle hangs down.
@@ -71,13 +73,9 @@ impl Wire {
         self.size + 2. * RING
     }
 
-    fn legs(&self) -> f32 {
-        (self.size * 0.2).round()
-    }
-
-    /// How high the ends of the wire are, from the top.
+    /// How high the ends of the wire are, from the top. A tall hat reaches above that.
     fn ends(&self) -> f32 {
-        self.size + 5. + self.legs()
+        (self.size * 1.2).round() + 5.
     }
 
     fn hangs(&self, x: f32) -> f32 {
@@ -105,10 +103,24 @@ impl Wire {
     }
 }
 
+/// A wire with nobody on it, as wide and high as what it goes into. Its ends are `sag` above its middle.
+pub fn strand(sag: f32, ink: Hsla) -> impl IntoElement {
+    let line = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let wide = bounds.size.width;
+        let mut path = PathBuilder::stroke(px(2.5));
+        path.move_to(bounds.origin);
+        path.curve_to(bounds.origin + point(wide, px(0.)), bounds.origin + point(wide / 2., px(2. * sag)));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, ink);
+        }
+    };
+    canvas(|_, _, _| (), line).size_full()
+}
+
 /// The wire with everybody on it. `from`: what tells their ids apart from those on other wires.
 pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mut Context<Earlybird>) -> Div {
     let gold = hang.gold;
-    let (size, seat, legs) = (hang.size, hang.seat(), hang.legs());
+    let (size, seat) = (hang.size, hang.seat());
     let seats = hang.seats(people.len());
     let left_out = people.len() - seats.len();
     let step = if seats.len() > 1 { seats[1] - seats[0] } else { hang.step };
@@ -127,23 +139,20 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
     let last = seats.len();
     for (n, (x, one)) in seats.into_iter().zip(people).enumerate() {
         let y = hang.hangs(x);
-        let leg = |to: f32| div().absolute().left(px(x + to)).top(px(y - legs)).w(px(2.)).h(px(legs)).bg(hang.ink);
-        wire = wire.child(leg(-5.)).child(leg(3.));
-        let top = y - seat - legs + RING + 1.;
-        let outer = div().absolute().left(px(x - seat / 2.)).top(px(top)).size(px(seat));
-        let place = div().size_full().relative().rounded_full().flex().items_center().justify_center();
+        // Its toes go around the wire.
+        let high = size * WIRE / BOX;
+        let top = y - high;
+        let outer = div().absolute().left(px(x - size / 2.)).top(px(top)).w(px(size)).h(px(high));
         // The last seat, if there are more people than fit.
         if left_out > 0 && n + 1 == last {
-            let more = div().size(px(size)).rounded_full().flex().items_center().justify_center();
+            let more = div().absolute().bottom_0().size(px(size)).rounded_full().flex().items_center().justify_center();
             let more = more.bg(rgb(0x2D2D48)).text_color(white()).text_size(px(size * 0.32));
-            wire = wire.child(
-                outer.child(place.child(more.font_weight(FontWeight::BOLD).child(format!("+{}", left_out + 1)))),
-            );
+            wire = wire.child(outer.child(more.font_weight(FontWeight::BOLD).child(format!("+{}", left_out + 1))));
             break;
         }
         let (key, name) = (one.who.key, one.who.name.clone());
         let tip = name.clone();
-        let mut signs = div().absolute().bottom(px(0.)).right(px(-3.)).flex().gap(px(1.));
+        let mut signs = div().absolute().bottom(px(size * 0.1)).right(px(-3.)).flex().gap(px(1.));
         for sign in one.signs {
             let mark = (size * 0.4).clamp(16., 20.);
             signs = signs.child(
@@ -158,13 +167,17 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
             );
         }
         let landed = one.landed;
+        let around = size * 0.84 + 2. * RING;
+        let ring = div().absolute().left(px((size - around) / 2.)).top(px(size * 0.52 - around / 2.)).size(px(around));
+        let ring = one.talking.then(|| ring.rounded_full().border(px(RING)).border_color(gold).bg(gold.opacity(0.3)));
+        let shown = Shown { size, whole: true, moving: one.talking, ink: hang.ink };
         let outer = outer.child(
-            place
+            div()
+                .size_full()
+                .relative()
                 .id(("voice-person", from + n))
                 .aria_label(one.label)
                 .test_support()
-                .border(px(RING))
-                .border_color(if one.talking { gold } else { transparent_black() })
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.9))
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -175,7 +188,8 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                     profile::show(app, key, server, window, cx);
                 }))
                 // A photo that moves does so while they speak.
-                .child(face(app, &one.who, size, one.talking, cx))
+                .children(ring)
+                .child(app.bird(&one.who, shown, cx))
                 .child(signs),
         );
         wire = wire.child(match landed {
@@ -187,7 +201,7 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
                 div()
                     .absolute()
                     .left(px(x - step / 2.))
-                    .top(px(y + 5.))
+                    .top(px(y + 7.))
                     .w(px(step))
                     .px(px(1.))
                     .text_center()

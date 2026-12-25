@@ -158,6 +158,14 @@ pub const LOOK: Crop = Crop {
     ground: 14.,
     sun: (0.74, Most(70., ALL), 50.),
 };
+/// Behind the bird that somebody makes.
+pub const STAND: Crop = Crop {
+    land: Most(190., 0.42),
+    sky: [0.4, 0.76],
+    tall: Most(170., 0.42),
+    ground: 84.,
+    sun: (0.74, Most(180., 0.45), 64.),
+};
 /// The whole window, before there is anything else in it.
 pub const FIRST: Crop = Crop {
     land: Most(f32::MAX, 0.24),

@@ -149,9 +149,11 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         let on = |key: &&earlybird_core::Key| **key != node.me() && app.client.is_online(key);
         match state {
             Some(state) => state.members.keys().filter(on).map(|key| Who::on(state, key)).collect(),
-            None => {
-                node.friends().filter(|f| f.is_friend() && app.client.is_online(&f.key)).map(Who::befriended).collect()
-            }
+            None => node
+                .friends()
+                .filter(|f| f.is_friend() && app.client.is_online(&f.key))
+                .map(|f| Who::befriended(&node, f))
+                .collect(),
         }
     };
     here.sort_by_key(|who| who.name.to_lowercase());

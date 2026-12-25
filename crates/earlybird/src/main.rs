@@ -4,6 +4,7 @@
 mod about;
 mod app;
 mod automod;
+mod birds;
 mod card;
 mod channels;
 mod chat;
@@ -21,11 +22,14 @@ mod gallery;
 mod golive;
 mod home;
 mod install;
+#[cfg(feature = "driver")]
+mod larger;
 mod looks;
 mod members;
 mod memory;
 mod mirror;
 mod model;
+mod mood;
 mod notices;
 mod order;
 mod pages;
@@ -183,6 +187,8 @@ fn main() {
         match client {
             Ok(client) => gpui_kit::open_window(options, cx, move |window, cx| {
                 main_window.set(Some(window.window_handle().window_id()));
+                #[cfg(feature = "driver")]
+                larger::than_the_screen(window);
                 cx.new(|cx| app::Earlybird::new(client, dir, reach, hidden, window, cx))
             })
             .detach_and_log_err(cx),

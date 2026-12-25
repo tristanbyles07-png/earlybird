@@ -10,7 +10,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
 use crate::model::Who;
-use crate::profile::{self, Pointed, badge, face, light};
+use crate::profile::{self, Pointed, badge, face_and_sign};
 use crate::roles::{self, Tint, tinted};
 use crate::sidebar::{COLUMN, heading};
 use crate::theme::palette;
@@ -35,8 +35,8 @@ fn person(
     let p = palette(cx);
     let key = who.key;
     let at = Pointed::Member(key);
-    let photo = face(app, &who, 32., app.pointed == Some(at), cx);
-    let doing = app.client.status_of(&key).line().filter(|_| online);
+    let photo = face_and_sign(app, &who, 32., app.pointed == Some(at), p.sidebar, cx);
+    let doing = app.doing(&key).filter(|_| online);
     let name = tinted(&who.name, who.tint, cx);
     div()
         .id(("member", index))
@@ -58,7 +58,7 @@ fn person(
         .hover(|s| s.bg(p.hover).text_color(p.bright).opacity(1.))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, Some(server), window, cx)))
-        .child(photo.relative().child(light(online, 32., p.sidebar, cx)))
+        .child(photo)
         .child(
             div()
                 .flex_1()

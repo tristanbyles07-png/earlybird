@@ -14,13 +14,13 @@ use super::{Ink, Kind, below, button, count};
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::style;
 use crate::model::{self, Who};
-use crate::profile::{self, Pointed, face};
+use crate::profile::{self, Pointed, face_and_sign};
 use crate::screen::Place;
 use crate::settings::Section;
 use crate::sidebar::{tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
-use crate::{channels, events, friends, pages, roles, talks, voice};
+use crate::{birds, channels, events, friends, pages, roles, talks, voice};
 
 /// How wide it is, up to where the conversation begins, and how much of that stays free on the left.
 pub const WIDE: f32 = 284.;
@@ -437,13 +437,10 @@ pub fn talks_beside(
         .collect()
 }
 
-/// Someone's face. Of those who are away there is only an outline.
+/// Someone's face, and whether they can be reached.
 pub fn person(app: &Earlybird, who: &Who, size: f32, cx: &mut Context<Earlybird>) -> Div {
-    let here = app.client.is_online(&who.key) || who.key == app.client.node().me();
-    if !here {
-        return profile::outline(app, who, size, cx);
-    }
-    face(app, who, size, app.pointed == Some(Pointed::Member(who.key)), cx)
+    let pointed = app.pointed == Some(Pointed::Member(who.key));
+    face_and_sign(app, who, size, pointed, birds::around_sign(cx), cx)
 }
 
 /// Who we are, our microphone, and the way to the settings.
@@ -451,8 +448,8 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
     let ink = Ink::behind(cx);
     let me = Who::me(&app.client.node());
     let key = me.key;
-    let doing = app.client.status_of(&key).line().unwrap_or_else(|| "Set a status".into());
-    let photo = face(app, &me, 40., app.pointed == Some(Pointed::Me), cx);
+    let doing = app.doing(&key).unwrap_or_else(|| "Set a status".into());
+    let photo = face_and_sign(app, &me, 44., app.pointed == Some(Pointed::Me), birds::around_sign(cx), cx);
     let who = div()
         .id("me")
         .aria_label("Your profile")

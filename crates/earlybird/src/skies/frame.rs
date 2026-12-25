@@ -14,9 +14,9 @@ use crate::app::Earlybird;
 use crate::design::{heading, style};
 use crate::model::Who;
 use crate::pages::{self, Place};
-use crate::profile::{self, Pointed, face};
+use crate::profile::{self, Pointed, face_and_sign};
 use crate::theme::palette;
-use crate::{channels, chat, dialogs, friends, talks};
+use crate::{birds, channels, chat, dialogs, friends, talks};
 
 /// How high the bar across the top is.
 pub const TOP: f32 = 84.;
@@ -257,7 +257,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
             .hover(|s| s.bg(style.over_sky))
             .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
             .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
-            .child(face(app, &me, 40., app.pointed == Some(Pointed::Me), cx));
+            .child(face_and_sign(app, &me, 40., app.pointed == Some(Pointed::Me), birds::around_sign(cx), cx));
         [above(side::gear(cx)), above(face)]
     });
     div()

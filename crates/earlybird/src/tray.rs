@@ -312,7 +312,7 @@ fn start(data: &Path, asked: Sender<Asked>) {
     let _ = std::thread::Builder::new().name("earlybird-tray".into()).spawn(run);
 }
 
-fn native(window: &Window) -> Option<HWND> {
+pub fn native(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,

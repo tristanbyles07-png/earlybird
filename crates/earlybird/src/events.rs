@@ -520,6 +520,9 @@ impl Earlybird {
                 })
                 .collect()
         };
+        if self.is_undisturbed() {
+            return;
+        }
         for (server, title, when) in found {
             let app = cx.entity();
             let note = Notification::info(format!("{title}, {when}")).autohide(false).on_click(move |_, window, cx| {

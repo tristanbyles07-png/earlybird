@@ -12,11 +12,10 @@ use crate::model::Who;
 use crate::profile::{self, Pointed, badge};
 use crate::roles::{Tint, readable, tinted};
 
-/// What is above a group. Those who are only here, or away, are listed for nothing else.
+/// What is above a group. Those who are only here, or gone, are listed for nothing else.
 fn heading(group: &Group, ink: Ink) -> impl IntoElement + use<> {
     let words = match (group.name.as_str(), group.tint, group.here) {
         ("Online", None, true) => "Here",
-        ("Offline", None, false) => "Away",
         (name, ..) => name,
     };
     words_above(group.label(), words.to_owned(), group.people.len(), ink)
@@ -58,7 +57,7 @@ fn person(
 ) -> impl IntoElement + use<> {
     let key = who.key;
     let at = Pointed::Member(key);
-    let doing = app.client.status_of(&key).line().filter(|_| here);
+    let doing = app.doing(&key).filter(|_| here);
     let photo = side::person(app, &who, 40., cx);
     div()
         .id(("member", index))

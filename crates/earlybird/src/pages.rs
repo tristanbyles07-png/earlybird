@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::birds::maker;
 use crate::design::{Design, heading, is_skies, style};
 use crate::gallery::Clock;
 use crate::profile::small_heading;
@@ -99,6 +100,8 @@ pub struct Inside {
     /// Stays in sight below it, however far down one is.
     foot: Option<AnyView>,
     draft: Draft,
+    /// It takes all the room there is, and scrolls by itself.
+    fills: bool,
 }
 
 /// Whether what is written on a page has been saved. The page itself and whoever has it open both hold it.
@@ -145,13 +148,19 @@ impl Draft {
 impl Inside {
     /// A page on which something is written first, and saved then.
     pub fn draft(page: impl Into<AnyView>, draft: Draft) -> Self {
-        Self { page: page.into(), foot: None, draft }
+        Self { page: page.into(), foot: None, draft, fills: false }
     }
 
     /// The same, with something below it. `draw` makes that, if there is anything.
     pub fn with_foot<T: Render>(page: Entity<T>, draft: Draft, draw: DrawFoot<T>, cx: &mut App) -> Self {
         let foot = cx.new(|cx| Foot { _changes: cx.observe(&page, |_, _, cx| cx.notify()), page: page.clone(), draw });
-        Self { page: page.into(), foot: Some(foot.into()), draft }
+        Self { page: page.into(), foot: Some(foot.into()), draft, fills: false }
+    }
+
+    /// Gives it all the room there is. It has to see to its scrolling itself.
+    #[must_use]
+    pub fn filling(self) -> Self {
+        Self { fills: true, ..self }
     }
 }
 
@@ -172,7 +181,7 @@ impl<T: Render> Render for Foot<T> {
 
 impl From<AnyView> for Inside {
     fn from(page: AnyView) -> Self {
-        Self { page, foot: None, draft: Draft::default() }
+        Self { page, foot: None, draft: Draft::default(), fills: false }
     }
 }
 
@@ -226,14 +235,12 @@ pub fn view(app: &Earlybird, cx: &App) -> Option<AnyElement> {
         .id("page")
         .aria_label(format!("{kind}: {}", open.place.title()))
         .test_support()
-        .track_scroll(&open.scroll)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
         .px(px(28.))
-        .pt(px(26.))
-        .pb(px(28.))
-        .child(open.inside.page.clone());
+        .pt(px(26.));
+    let page = if open.inside.fills { page } else { page.track_scroll(&open.scroll).overflow_y_scroll().pb(px(28.)) };
+    let page = page.child(open.inside.page.clone());
     let whole = div().flex_1().min_w_0().h_full().flex().flex_col().bg(style(cx).sheet);
     Some(whole.child(page).children(open.inside.foot.clone()).into_any_element())
 }
@@ -314,6 +321,7 @@ impl Render for Plain {
 fn inside(app: &mut Earlybird, place: Place, window: &mut Window, cx: &mut Context<Earlybird>) -> Inside {
     let (server, page) = match place {
         Place::App(Section::You) => return you::page(app, false, window, cx),
+        Place::App(Section::Bird) => return maker::page(app, cx),
         Place::App(section) => return settings::page(app, section, window, cx).into(),
         Place::Server(server, page) => (server, page),
     };

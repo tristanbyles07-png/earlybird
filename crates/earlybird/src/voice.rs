@@ -49,6 +49,8 @@ pub struct Call {
     pub numbers: Option<Vec<String>>,
     /// How loud everyone is, as the session was last told.
     pub volumes: Volumes,
+    /// When our microphone last heard us, or when we joined.
+    pub heard: Instant,
     _watch: Task<()>,
 }
 
@@ -154,6 +156,7 @@ impl Earlybird {
             room,
             numbers: None,
             volumes: Volumes::default(),
+            heard: Instant::now(),
             _watch: watch,
         });
         self.apply_volumes();
@@ -189,6 +192,9 @@ impl Earlybird {
         }
         let Some(call) = &mut self.call else { return false };
         let status = call.session.status();
+        if status.talking {
+            call.heard = Instant::now();
+        }
         if status != call.status {
             call.status = status;
             cx.notify();
@@ -273,7 +279,7 @@ impl Earlybird {
     /// Moves the call to the chosen devices without leaving it, so sharing carries on.
     fn switch_devices(&mut self) -> Result<()> {
         let Some(call) = self.call.take() else { return Ok(()) };
-        let Call { session, status, sharing, watching, room, numbers, _watch, .. } = call;
+        let Call { session, status, sharing, watching, room, numbers, heard, _watch, .. } = call;
         // The old devices are let go before the new ones are opened.
         drop(session);
         let session = self.start_session().inspect_err(|_| self.client.leave_voice())?;
@@ -281,7 +287,7 @@ impl Earlybird {
             session.share_sound(sharing.sound.clone());
         }
         let volumes = Volumes::default();
-        self.call = Some(Call { session, status, sharing, watching, room, numbers, volumes, _watch });
+        self.call = Some(Call { session, status, sharing, watching, room, numbers, volumes, heard, _watch });
         self.apply_volumes();
         Ok(())
     }

@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 use earlybird_core::{
-    AssetKind, EventId, Friend, Key, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
+    AssetKind, Bird, EventId, Friend, Key, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
 };
 use gpui_kit::SharedString;
 
@@ -19,6 +19,8 @@ pub struct Who {
     pub key: Key,
     pub name: SharedString,
     pub pictures: Pictures,
+    /// None, if they never chose one.
+    pub bird: Option<Bird>,
     /// The colours of their role, where that is known.
     pub tint: Option<Tint>,
 }
@@ -29,17 +31,24 @@ impl Who {
             key: *key,
             name: state.name_of(key).into(),
             pictures: state.pictures_of(key),
+            bird: state.bird_of(key),
             tint: roles::tint_of(state, key),
         }
     }
 
     pub fn me(node: &Node) -> Self {
         let name = node.display_name().unwrap_or_default().into();
-        Self { key: node.me(), name, pictures: node.my_pictures(), tint: None }
+        Self { key: node.me(), name, pictures: node.my_pictures(), bird: node.my_bird(), tint: None }
     }
 
-    pub fn befriended(friend: &Friend) -> Self {
-        Self { key: friend.key, name: friend.look.name.clone().into(), pictures: friend.look.pictures, tint: None }
+    pub fn befriended(node: &Node, friend: &Friend) -> Self {
+        Self {
+            key: friend.key,
+            name: friend.look.name.clone().into(),
+            pictures: friend.look.pictures,
+            bird: node.bird_of_friend(&friend.key),
+            tint: None,
+        }
     }
 
     /// Going by `server` if it knows them, then by any other we share with them, or by what they told us as a friend.
@@ -51,7 +60,7 @@ impl Who {
             let mut states = ids.into_iter().filter_map(|id| node.server(&id));
             states.find(|state| state.names.contains_key(key)).map(|state| Self::on(state, key))
         };
-        let friend = || node.friend(key).map(Self::befriended);
+        let friend = || node.friend(key).map(|friend| Self::befriended(node, friend));
         on(server.into_iter().chain(node.my_servers()).collect()).or_else(friend).or_else(|| on(node.talks()))
     }
 }

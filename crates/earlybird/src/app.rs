@@ -1,5 +1,6 @@
 //! The window's state and what the person can do in it.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::birds::Moods;
 use crate::chimes::Chimes;
 use crate::design::{self, Design, Light};
 use crate::format::hex;
@@ -118,6 +120,8 @@ pub struct Earlybird {
     pub gallery: Gallery,
     pub parts: Parts,
     pub moves: Moves,
+    /// What everybody was when they were last drawn.
+    pub moods: RefCell<Moods>,
     pub friends: friends::Page,
     /// The boxes at home, to answer each server from there.
     pub answers: Answers,
@@ -134,6 +138,8 @@ pub struct Earlybird {
     _listen: Task<()>,
     /// What happens now and then: see `keep_time`.
     pub clockwork: Task<()>,
+    /// Looks at whether we are awake.
+    minding: Task<()>,
     /// Newer versions, and looking for them.
     pub updates: Entity<Updates>,
     watching: Task<()>,
@@ -219,6 +225,7 @@ impl Earlybird {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.remind_to_back_up(window, cx);
                 this.clockwork = Self::keep_time(window, cx);
+                this.minding = Self::mind_mood(window, cx);
                 this.say_if_updated(window, cx);
                 this.say_what_is_new(window, cx);
                 this.watching = Self::watch_for_updates(window, cx);
@@ -337,6 +344,7 @@ impl Earlybird {
             gallery: Gallery::default(),
             parts: Parts::new(&cx.entity(), cx),
             moves: Moves::default(),
+            moods: RefCell::default(),
             friends: friends::Page::new(window, cx),
             answers: Answers::new(),
             making_card: None,
@@ -347,6 +355,7 @@ impl Earlybird {
             subscriptions,
             _listen: Task::ready(()),
             clockwork: Task::ready(()),
+            minding: Task::ready(()),
             updates: cx.new(|_| Updates::new(reach)),
             watching: Task::ready(()),
             hidden: false,
