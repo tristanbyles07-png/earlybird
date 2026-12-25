@@ -77,7 +77,7 @@ fn choices(part: Part) -> Vec<(&'static str, Option<u32>)> {
         Part::Colour => COLOURS.to_vec(),
         Part::FeatherColour => FEATHER_COLOURS.to_vec(),
         Part::BeakColour => BEAK_COLOURS.to_vec(),
-        Part::EyeColour => EYE_COLOURS.iter().map(|(name, iris, _)| (*name, Some(*iris))).collect(),
+        Part::EyeColour => EYE_COLOURS.to_vec(),
     }
 }
 
@@ -97,9 +97,17 @@ fn picked(bird: Bird, part: Part, number: usize) -> Bird {
     if part != Part::Kind {
         return bird;
     }
-    let own = [Part::Colour, Part::Feathers, Part::FeatherColour, Part::Beak, Part::BeakColour, Part::Markings];
-    let bird = own.into_iter().fold(bird, |bird, part| bird.with(part, 0));
-    bird.with(Part::Eyes, KINDS.get(number).map_or(0, |kind| kind.eyes))
+    let own = [
+        Part::Colour,
+        Part::Feathers,
+        Part::FeatherColour,
+        Part::Eyes,
+        Part::EyeColour,
+        Part::Beak,
+        Part::BeakColour,
+        Part::Markings,
+    ];
+    own.into_iter().fold(bird, |bird, part| bird.with(part, 0))
 }
 
 /// A bird that nobody chose. `chance` gives a number below the one it is given. Most have little on them, as they would
@@ -539,14 +547,15 @@ impl Render for Maker {
 mod tests {
     use earlybird_core::{Bird, Part};
 
-    use super::{KINDS, choices, is_seen, picked, surprise};
+    use super::{choices, is_seen, picked, surprise};
 
     #[test]
     fn another_kind_comes_as_it_is_but_keeps_what_it_wears() {
         let mine = Bird::default().with(Part::Hat, 3).with(Part::Colour, 4).with(Part::Beak, 2).with_picture(true);
+        let mine = mine.with(Part::Eyes, 5).with(Part::EyeColour, 3);
         let owl = picked(mine, Part::Kind, 1);
         assert_eq!((owl.get(Part::Kind), owl.get(Part::Hat), owl.picture), (1, 3, true));
-        assert_eq!((owl.get(Part::Colour), owl.get(Part::Beak), owl.get(Part::Eyes)), (0, 0, KINDS[1].eyes));
+        assert_eq!([Part::Colour, Part::Beak, Part::Eyes, Part::EyeColour].map(|part| owl.get(part)), [0; 4]);
         // Anything else leaves the rest alone.
         assert_eq!(picked(owl, Part::Colour, 2), owl.with(Part::Colour, 2));
     }
@@ -554,7 +563,7 @@ mod tests {
     #[test]
     fn one_can_only_choose_what_is_seen() {
         let crow = Bird::default();
-        assert!(!is_seen(Part::EyeColour, &crow, false) && is_seen(Part::EyeColour, &crow.with(Part::Eyes, 1), false));
+        assert!(is_seen(Part::EyeColour, &crow, false) && !is_seen(Part::EyeColour, &crow.with(Part::Eyes, 1), false));
         assert!(is_seen(Part::Hat, &crow, true) && !is_seen(Part::Glasses, &crow, true));
     }
 

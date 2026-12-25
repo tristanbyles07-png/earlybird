@@ -182,7 +182,7 @@ struct Coat {
 }
 
 impl Coat {
-    fn of(bird: &Bird, kind: &Kind, eyes: &Eyes) -> Self {
+    fn of(bird: &Bird, kind: &Kind) -> Self {
         let own = one(&COLOURS, bird.get(Part::Colour)).1;
         let or = |shade: fn(u32, f32) -> u32, part: f32, by_itself: Option<u32>| {
             own.map(|own| shade(own, part)).or(by_itself).unwrap_or(kind.body)
@@ -199,11 +199,7 @@ impl Coat {
         } else {
             body
         };
-        let rim = if eyes.iris {
-            darker(if kind.mask.is_some() { body } else { face }, 0.42)
-        } else {
-            kind.rim.filter(|_| own.is_none()).unwrap_or(darker(face, 0.14))
-        };
+        let rim = kind.rim.filter(|_| own.is_none()).unwrap_or(darker(face, 0.14));
         let around = own.map(|own| format!("#{:06x}", darker(own, 0.55)));
         let by_itself = match own {
             Some(own) => Some(if kind.top.is_some() { cap } else { own }),
@@ -286,7 +282,7 @@ impl Drawing {
     }
 
     fn coat(&self) -> Coat {
-        Coat::of(&self.bird, self.kind(), one(&EYES, self.bird.get(Part::Eyes)))
+        Coat::of(&self.bird, self.kind())
     }
 
     fn feet(&self, page: &mut Page) {
@@ -375,10 +371,12 @@ impl Drawing {
         page.group("", (1. - pose.asleep) * (1. - shut), |page| {
             page.put(eyes.white, "#fff", "");
             if eyes.iris {
-                let (_, iris, edge) = *one(&EYE_COLOURS, bird.get(Part::EyeColour));
-                page.fill(IRIS_OUT, edge);
+                // Dark only while they are open: around shut eyes it looks like glasses.
+                page.fill(eyes.rim, darker(coat.face, 0.42));
+                let iris = one(&EYE_COLOURS, bird.get(Part::EyeColour)).1.unwrap_or(kind.iris);
+                page.fill(IRIS_OUT, darker(iris, 0.2));
                 page.fill(IRIS_IN, iris);
-                page.fill(PUPIL, 0x33190F);
+                page.fill(PUPIL, 0x24121A);
                 page.put(GLINT, "#fff", "");
             }
             page.line(eyes.lines, &line, 2.4, "");

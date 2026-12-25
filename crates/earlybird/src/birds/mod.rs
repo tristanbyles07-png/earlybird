@@ -334,8 +334,7 @@ mod tests {
                 |bird| Drawing { bird, whole, layer: Layer::All, from: Mood::Here, mood: Mood::Here, sun: None };
             let high = (80. * still(Bird::default()).high()) as i32;
             let draw = |drawing: Drawing| picture(&renderer, &drawing.steps()[0].0, 80, high);
-            // Its iris is only seen in an eye that has one.
-            let start = Bird::default().with(Part::Eyes, 1);
+            let start = Bird::default();
             for (part, count) in CHOICES {
                 let mut seen: Vec<Vec<u8>> = Vec::new();
                 for choice in 0..count {
@@ -377,6 +376,20 @@ mod tests {
             let feathers = bird.get(Part::FeatherColour);
             assert!((1..FEATHER_COLOURS.len()).contains(&feathers));
             assert_eq!(bird.with(Part::FeatherColour, 0), Bird::default());
+        }
+    }
+
+    #[test]
+    fn every_kind_has_eyes_of_a_colour_that_suits_it() {
+        assert!(EYES[0].iris, "what they have by themselves");
+        for (number, kind) in KINDS.iter().enumerate() {
+            let look = |mood| {
+                let bird = of_kind(number);
+                Drawing { bird, whole: true, layer: Layer::All, from: mood, mood, sun: None }.steps()[0].0.clone()
+            };
+            let iris = format!("#{:06x}", kind.iris);
+            assert!(look(Mood::Here).contains(&iris), "{}", kind.name);
+            assert_ne!(look(Mood::Here), look(Mood::Away), "{}", kind.name);
         }
     }
 
@@ -425,6 +438,6 @@ mod tests {
     }
 
     fn of_kind(number: usize) -> Bird {
-        Bird::default().with(Part::Kind, number).with(Part::Eyes, KINDS[number].eyes)
+        Bird::default().with(Part::Kind, number)
     }
 }

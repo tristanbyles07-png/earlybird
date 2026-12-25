@@ -27,8 +27,8 @@ pub struct Kind {
     pub pointed: bool,
     pub long_tail: bool,
     pub beak_colour: u32,
-    /// The eyes it has by itself.
-    pub eyes: usize,
+    /// The colour of its eyes.
+    pub iris: u32,
 }
 
 pub struct Eyes {
@@ -98,11 +98,10 @@ pub const CROWN: &str = "M32 9C44 9 54 15.6 57.3 25.5C57.9 27.4 58 29.4 58 31.5C
 pub const ROUND: &str = "M7.4 32.5A24.6 24.6 0 1 1 56.6 32.5A24.6 24.6 0 1 1 7.4 32.5Z";
 pub const MASK: &str = "M7.6 28.5A12.4 12.4 0 1 1 32.4 28.5A12.4 12.4 0 1 1 7.6 28.5ZM31.6 28.5A12.4 12.4 0 1 1 56.4 28.5A12.4 12.4 0 1 1 31.6 28.5ZM26 28A6 7 0 1 1 38 28A6 7 0 1 1 26 28Z";
 pub const IRIS_OUT: &str =
-    "M12 28A7.8 7.8 0 1 1 27.6 28A7.8 7.8 0 1 1 12 28ZM36.4 28A7.8 7.8 0 1 1 52 28A7.8 7.8 0 1 1 36.4 28Z";
-pub const IRIS_IN: &str =
-    "M12.8 27.7A7 7 0 1 1 26.8 27.7A7 7 0 1 1 12.8 27.7ZM37.2 27.7A7 7 0 1 1 51.2 27.7A7 7 0 1 1 37.2 27.7Z";
+    "M11.9 28A7.9 7.9 0 1 1 27.7 28A7.9 7.9 0 1 1 11.9 28ZM36.3 28A7.9 7.9 0 1 1 52.1 28A7.9 7.9 0 1 1 36.3 28Z";
+pub const IRIS_IN: &str = "M12.7 27.7A7.1 7.1 0 1 1 26.9 27.7A7.1 7.1 0 1 1 12.7 27.7ZM37.1 27.7A7.1 7.1 0 1 1 51.3 27.7A7.1 7.1 0 1 1 37.1 27.7Z";
 pub const PUPIL: &str =
-    "M14.5 28A5.3 5.3 0 1 1 25.1 28A5.3 5.3 0 1 1 14.5 28ZM38.9 28A5.3 5.3 0 1 1 49.5 28A5.3 5.3 0 1 1 38.9 28Z";
+    "M14.6 28A5.2 5.2 0 1 1 25 28A5.2 5.2 0 1 1 14.6 28ZM39 28A5.2 5.2 0 1 1 49.4 28A5.2 5.2 0 1 1 39 28Z";
 pub const GLINT: &str = "M19.8 25.7A1.9 1.9 0 1 1 23.6 25.7A1.9 1.9 0 1 1 19.8 25.7ZM44.2 25.7A1.9 1.9 0 1 1 48 25.7A1.9 1.9 0 1 1 44.2 25.7Z";
 /// On glasses.
 pub const SHINE: &str = "M14.3 29.5L18.8 22.5L21 22.5L16.5 29.5ZM38.7 29.5L43.2 22.5L45.4 22.5L40.9 29.5Z";
@@ -132,7 +131,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: true,
         long_tail: true,
         beak_colour: 0xFFC233,
-        eyes: 0,
+        iris: 0xFFC21C,
     },
     Kind {
         name: "Owl",
@@ -153,7 +152,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: false,
         beak_colour: 0x5B4034,
-        eyes: 1,
+        iris: 0xFFB020,
     },
     Kind {
         name: "Blue jay",
@@ -174,7 +173,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: true,
         beak_colour: 0x47506F,
-        eyes: 0,
+        iris: 0x3F93EE,
     },
     Kind {
         name: "Cardinal",
@@ -192,7 +191,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: true,
         beak_colour: 0xFFA04A,
-        eyes: 0,
+        iris: 0xFFA53A,
     },
     Kind {
         name: "Robin",
@@ -213,7 +212,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: false,
         beak_colour: 0xFFCF4D,
-        eyes: 0,
+        iris: 0xC98A4E,
     },
     Kind {
         name: "Chickadee",
@@ -234,7 +233,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: false,
         beak_colour: 0x5B6079,
-        eyes: 0,
+        iris: 0xA9754A,
     },
     Kind {
         name: "Goldfinch",
@@ -255,7 +254,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: false,
         beak_colour: 0xFF9C50,
-        eyes: 0,
+        iris: 0xB8702A,
     },
     Kind {
         name: "Parrot",
@@ -276,7 +275,7 @@ pub const KINDS: [Kind; 8] = [
         pointed: false,
         long_tail: true,
         beak_colour: 0xF8E8C6,
-        eyes: 0,
+        iris: 0xFF9A3A,
     },
 ];
 
@@ -526,20 +525,20 @@ pub const EXTRAS: [Extra; 7] = [
 
 pub const EYES: [Eyes; 8] = [
     Eyes {
+        name: "Natural",
+        white: "",
+        rim: "M10.9 28A8.9 8.9 0 1 1 28.7 28A8.9 8.9 0 1 1 10.9 28ZM35.3 28A8.9 8.9 0 1 1 53.1 28A8.9 8.9 0 1 1 35.3 28Z",
+        iris: true,
+        lines: "",
+        lids: "M11.9 28A7.9 7.9 0 1 1 27.7 28A7.9 7.9 0 1 1 11.9 28ZM36.3 28A7.9 7.9 0 1 1 52.1 28A7.9 7.9 0 1 1 36.3 28Z",
+    },
+    Eyes {
         name: "White",
         white: "M13.1 28A6.7 8 0 1 1 26.5 28A6.7 8 0 1 1 13.1 28ZM37.5 28A6.7 8 0 1 1 50.9 28A6.7 8 0 1 1 37.5 28Z",
         rim: "M12 28A7.8 9.1 0 1 1 27.6 28A7.8 9.1 0 1 1 12 28ZM36.4 28A7.8 9.1 0 1 1 52 28A7.8 9.1 0 1 1 36.4 28Z",
         iris: false,
         lines: "",
         lids: "M13.2 28A6.6 7.9 0 1 1 26.4 28A6.6 7.9 0 1 1 13.2 28ZM37.6 28A6.6 7.9 0 1 1 50.8 28A6.6 7.9 0 1 1 37.6 28Z",
-    },
-    Eyes {
-        name: "With pupils",
-        white: "",
-        rim: "M11.1 28A8.7 8.7 0 1 1 28.5 28A8.7 8.7 0 1 1 11.1 28ZM35.5 28A8.7 8.7 0 1 1 52.9 28A8.7 8.7 0 1 1 35.5 28Z",
-        iris: true,
-        lines: "",
-        lids: "M12.1 28A7.7 7.7 0 1 1 27.5 28A7.7 7.7 0 1 1 12.1 28ZM36.5 28A7.7 7.7 0 1 1 51.9 28A7.7 7.7 0 1 1 36.5 28Z",
     },
     Eyes {
         name: "Round",
@@ -776,12 +775,12 @@ pub const BEAK_COLOURS: [Colour; 6] = [
     ("Cream", Some(0xF6E3C0)),
     ("Slate", Some(0x4F5670)),
 ];
-/// The iris, and the edge around it.
-pub const EYE_COLOURS: [(&str, u32, u32); 6] = [
-    ("Yellow", 0xFFC21C, 0xE8950F),
-    ("Orange", 0xFF9A3A, 0xD96A16),
-    ("Green", 0x7FD06A, 0x3F9440),
-    ("Blue", 0x74BDF6, 0x2F74C4),
-    ("Brown", 0xB07A4A, 0x6F4424),
-    ("Red", 0xF27060, 0xB3322C),
+pub const EYE_COLOURS: [Colour; 7] = [
+    ("Natural", None),
+    ("Yellow", Some(0xF9E04B)),
+    ("Orange", Some(0xFF8A2B)),
+    ("Green", Some(0x7FD06A)),
+    ("Blue", Some(0x74BDF6)),
+    ("Brown", Some(0xB07A4A)),
+    ("Red", Some(0xF27060)),
 ];
