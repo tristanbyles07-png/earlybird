@@ -206,9 +206,11 @@ between two computers yet.
 
 ## While you are away
 
-Closing the window does not end Earlybird. It waits by the clock as a small crow, so
-messages and files still reach you. Windows may keep the crow behind the little arrow
-there. Drag it out to always see it.
+Closing the window closes Earlybird. What friends write meanwhile reaches you when you
+open it again. If you would rather have it at once, choose **Keep it running in the
+background** on your profile page in Settings. Earlybird then waits by the clock as a
+small crow, and messages and files still reach you. Windows may keep the crow behind the
+little arrow there. Drag it out to always see it.
 
 - **Click the crow** to open the window again. Opening Earlybird from its icon does the same.
 - **Right-click it** to quit.

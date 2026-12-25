@@ -25,12 +25,12 @@ use crate::pages::{Draft, Inside, Place, boxed, foot, head, note, part, warning}
 use crate::pictures::{self, Kind};
 use crate::profile::{BANNER, cover, pick_file, portrait};
 use crate::server::view_card;
-use crate::settings::Section;
+use crate::settings::{Section, choice};
 use crate::skies::sky::{self, Scenery};
 use crate::skies::view::View;
 use crate::status::{self, Shown};
 use crate::theme::palette;
-use crate::{card, friends};
+use crate::{card, friends, tray};
 
 /// Which of the views is behind our photo, if it is one of them.
 const VIEW: &str = "profile/view";
@@ -415,6 +415,30 @@ impl You {
             ))
     }
 
+    /// What the cross in the corner of the window does. This counts at once.
+    fn closing(&self, cx: &mut Context<Self>) -> Div {
+        let stays = tray::stays(&self.app.read(cx).client.node());
+        let ways = [(false, "Close Earlybird"), (true, "Keep it running in the background")];
+        let ways = ways.map(|(way, label)| {
+            choice(("closing", usize::from(way)), label, way == stays, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.app.update(cx, |app, cx| app.choose_stays(way, window, cx));
+                    cx.notify();
+                },
+            ))
+        });
+        let about = match stays {
+            false => "Nothing reaches you until you open it again. Friends' messages wait for you.",
+            true => {
+                "It waits by the clock as a small crow, and messages and files still reach you. Click the crow to come \
+                 back, or right-click it to quit. A call ends when you close the window."
+            }
+        };
+        part("WHEN YOU CLOSE THE WINDOW", cx)
+            .child(div().flex().flex_wrap().gap_2().children(ways))
+            .child(note(about, cx))
+    }
+
     /// What stays in sight below the page.
     fn below(&self, cx: &mut Context<Self>) -> Div {
         let save = self.draft.button("save-profile", "Save", self.changed(cx));
@@ -469,6 +493,7 @@ impl Render for You {
             .child(part("NAME", cx).child(Input::new(&self.name)))
             .child(part("WHAT YOU ARE UP TO, IN YOUR OWN WORDS", cx).child(Input::new(&self.words)))
             .child(div().flex().flex_col().gap_2().child(game).child(music))
+            .child(self.closing(cx))
             .child(part("BEHIND YOUR PHOTO", cx).child(self.views(view, cx)).child(self.controls(
                 Kind::Banner,
                 has_banner,

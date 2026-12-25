@@ -65,8 +65,8 @@ the channel is marked until they have read it.
 <td width="50%" valign="top">
 <img src="docs/images/away.png" alt="Settings called While you are away: keep running when the window is closed, and which messages Windows notifies about">
 <h3>There when you are not looking</h3>
-Close the window and Earlybird waits by the clock. Windows tells you about messages, calls that start, friend requests and
-events. You choose which ones.
+If you like, Earlybird waits by the clock once you close its window. Windows tells you about messages, calls that start,
+friend requests and events. You choose which ones.
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/menu.png" alt="The menu under a server's name: invite friends, server settings, events, and other servers to go to">

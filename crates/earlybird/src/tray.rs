@@ -9,8 +9,6 @@ use std::time::Duration;
 use async_channel::Sender;
 use earlybird_core::Node;
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use image::imageops::FilterType;
@@ -33,9 +31,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::app::Earlybird;
 use crate::dialogs;
-use crate::install::{self, Places};
 use crate::notices::{self, Target};
-use crate::theme::palette;
 
 const CLASS: PCWSTR = w!("EarlybirdBackground");
 /// From another copy: come forward.
@@ -54,8 +50,6 @@ const QUIT: u32 = 2;
 
 /// The setting for what closing the window does.
 const STAYS: &str = "window/stays";
-/// Whether they have been told that it goes on.
-const TOLD: &str = "window/told";
 
 /// What someone wants of the window, from outside of it.
 pub enum Asked {
@@ -325,12 +319,9 @@ fn native(window: &Window) -> Option<HWND> {
     }
 }
 
-/// Whether Earlybird goes on when its window is closed. In tests, only once that is chosen.
+/// Whether Earlybird goes on when its window is closed. Only once that is chosen: a cross in the corner closes things.
 pub fn stays(node: &Node) -> bool {
-    match node.setting(STAYS).as_deref() {
-        Some(chosen) => chosen == "on",
-        None => !cfg!(feature = "driver"),
-    }
+    node.setting(STAYS).as_deref() == Some("on")
 }
 
 impl Earlybird {
@@ -399,7 +390,8 @@ impl Earlybird {
 
     /// Has the icon show how much there is to read or answer.
     pub fn tell_tray(&self, new: usize) {
-        let look = Look { shown: stays(&self.client.node()), new };
+        // Windows may have started it out of sight, and the crow is the way in then.
+        let look = Look { shown: self.hidden || stays(&self.client.node()), new };
         let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
         if *shown != look {
             *shown = look;
@@ -413,19 +405,15 @@ impl Earlybird {
 
     /// The window is to be closed. If Earlybird goes on without it, it is only hidden.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (goes_on, told) = {
+        let goes_on = {
             let node = self.client.node();
             // Someone who has not even said their name has nothing to wait for.
-            (node.display_name().is_some() && stays(&node), node.setting(TOLD).is_some())
+            node.display_name().is_some() && stays(&node)
         };
         if !goes_on {
             return self.may_end(window, cx);
         }
-        if told {
-            self.hide(window, cx)
-        } else {
-            self.explain(window, cx)
-        }
+        self.hide(window, cx);
         false
     }
 
@@ -466,69 +454,6 @@ impl Earlybird {
             });
         })
         .detach();
-    }
-
-    /// Said once, the first time the window is closed.
-    fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.client.node().set_setting(TOLD, "yes");
-        let (app, places) = (cx.entity(), install::installed_here());
-        let explained = cx.new(|_| Explained { app, places });
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title("Earlybird keeps running").w(px(460.)).child(explained.clone())
-        });
-    }
-}
-
-struct Explained {
-    app: Entity<Earlybird>,
-    /// Where it is installed, if this is that copy.
-    places: Option<Places>,
-}
-
-impl Render for Explained {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let about = "Closing the window leaves it by the clock, as a small crow, so messages and files still reach you. \
-                     Windows may put the crow behind the little arrow there. Click it to open the window again, or \
-                     right-click it to quit.";
-        let with_windows = self.places.clone().map(|places| {
-            let label = "Start with Windows";
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    Switch::new("start-with-windows")
-                        .checked(places.starts_with_windows())
-                        .accessibility_label(label)
-                        .on_click(cx.listener(move |this, on: &bool, window, cx| {
-                            let done = places.start_with_windows(*on);
-                            this.app.update(cx, |app, cx| app.report(done, window, cx));
-                            cx.notify();
-                        })),
-                )
-                .child(label)
-        });
-        let quit =
-            Button::new("quit-instead").ghost().label("Quit instead").on_click(cx.listener(|this, _, window, cx| {
-                this.app.update(cx, |app, cx| {
-                    app.choose_stays(false, window, cx);
-                    app.quit(window, cx);
-                });
-            }));
-        let keep = Button::new("keep-running")
-            .primary()
-            .label("Keep running")
-            .on_click(cx.listener(|this, _, window, cx| this.app.update(cx, |app, cx| app.hide(window, cx))));
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(div().text_color(p.secondary).child(about))
-            .children(with_windows)
-            .child(div().text_color(p.muted).child("You can change this in Settings, under While you are away."))
-            // The first of them has the keyboard, and that is not to be the one that quits.
-            .child(div().flex().flex_row_reverse().gap_2().child(keep).child(quit))
     }
 }
 

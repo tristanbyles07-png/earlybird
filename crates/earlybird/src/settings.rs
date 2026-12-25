@@ -137,7 +137,7 @@ pub fn ring(on: bool, cx: &App) -> Div {
 }
 
 /// One of a few things to choose from. The one chosen stands out.
-fn choice(id: impl Into<ElementId>, label: &'static str, on: bool, cx: &App) -> Button {
+pub fn choice(id: impl Into<ElementId>, label: &'static str, on: bool, cx: &App) -> Button {
     Button::new(id).label(label).selected(on).when(on, |this| this.primary().bg(palette(cx).accent))
 }
 

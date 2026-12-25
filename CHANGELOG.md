@@ -7,9 +7,17 @@
 - While you share your screen, a small preview shows what others see, wherever you are in the app. Drag it anywhere in the
   window. It pauses while another window is in front, and you can minimize it to save the work
 
+- On your profile page in Settings, you choose whether closing the window closes Earlybird or keeps it running in the
+  background
+
 ### Better
 
 - In Skies, a screen you watch has round corners, like the rest of the app
+
+### Changed
+
+- The cross in the corner closes Earlybird, unless you choose otherwise. Before, it went on by the clock, which was easy to
+  miss. If you want that, choose it again on your profile page
 
 ## 0.2.1 - 2026-12-25
 

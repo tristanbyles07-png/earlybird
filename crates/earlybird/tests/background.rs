@@ -83,13 +83,7 @@ fn it_goes_on_without_a_window() {
     ada.meet(&bo);
     keep_running(&ada);
 
-    // The first time, it says what closing does.
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some() && ada.part("quit-instead").is_some());
-    pause(300);
-    ada.picture("explained");
-    assert!(!is_hidden(&ada));
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
     assert!(!ada.ended());
 
@@ -184,8 +178,6 @@ fn quitting_asks_while_a_file_is_on_its_way() {
     ada.key("enter");
     until("it is on its way", || card(&ada).contains("leaving it for Bo"));
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some());
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
 
     by_the_clock(&ada, WM_COMMAND, QUIT);
@@ -225,8 +217,6 @@ fn a_second_start_brings_the_first_forward() {
     ada.go_by("Cy");
     keep_running(&ada);
     close(&ada);
-    until("it explains", || ada.part("keep-running").is_some());
-    ada.press("keep-running");
     until("the window has gone", || is_hidden(&ada));
 
     // Windows starting it changes nothing.
@@ -265,19 +255,39 @@ fn a_second_start_brings_the_first_forward() {
 
 #[test]
 #[ignore = "opens windows on this desktop"]
-fn it_can_quit_instead() {
-    let ada = Desk::open("background", "di", SIZE, &[("EARLYBIRD_TEST_HELD_BACK", "yes".into())]);
+fn the_cross_closes_it_unless_one_chooses_otherwise() {
+    let ada = Desk::open("background", "di", SIZE, &[]);
     ada.go_by("Di");
-    keep_running(&ada);
+    let choose = |desk: &Desk, way: &str| {
+        desk.key("ctrl-,");
+        until("the profile is open", || desk.shows("Keep it running in the background"));
+        pause(300);
+        desk.picture("profile");
+        desk.click(way);
+        pause(300);
+    };
+    choose(&ada, "Keep it running in the background");
+    until("there is a crow by the clock", || ada.said("tray: Earlybird"));
     close(&ada);
-    until("it explains", || ada.part("quit-instead").is_some());
-    // It is gone before it can say that it was clicked.
-    ada.try_press("quit-instead");
+    until("it is only hidden", || is_hidden(&ada));
+    ada_comes_back(&ada);
+    choose(&ada, "Close Earlybird");
+    close(&ada);
     until("it ends", || ada.ended());
-    // And from now on, closing does that.
-    let ada = Desk::open_with(ada.close(), "background", "di-again", SIZE, &[]);
-    until("Di is still Di", || ada.shows("Create a server"));
-    pause(500);
+
+    // Started by Windows, it still waits out of sight, with a way in.
+    let ada = Desk::open_hidden(ada.close(), "background", "di-hidden", SIZE);
+    until("there is a crow", || ada.said("tray: Earlybird"));
+    pause(1000);
+    assert!(is_hidden(&ada));
+    ada_comes_back(&ada);
+    until("the crow goes, as closing ends it", || ada.said("tray: nothing"));
     close(&ada);
-    until("it ends at once", || ada.ended());
+    until("it ends as well", || ada.ended());
+
+    // Nobody who never chose is left with a program they cannot see.
+    let new = Desk::open("background", "new", SIZE, &[("EARLYBIRD_TEST_HELD_BACK", "yes".into())]);
+    new.go_by("New");
+    close(&new);
+    until("it ends at once", || new.ended());
 }

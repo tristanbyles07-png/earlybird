@@ -164,7 +164,7 @@ fn main() {
         .detach();
         let (display_id, window_bounds) =
             memory::window_place(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
-        let ready = |client: &Client| client.node().display_name().is_some() && tray::stays(&client.node());
+        let ready = |client: &Client| client.node().display_name().is_some();
         let hidden = hidden && client.as_ref().is_ok_and(ready);
         let options = WindowOptions {
             show: !hidden,
