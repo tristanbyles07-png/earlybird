@@ -245,8 +245,11 @@ fn a_name_a_status_and_a_view_are_changed_on_one_page() {
     // What is typed goes where it was asked for.
     ada.write("Down by the sea");
     ada.press("show-game");
+    ada.scroll("Show the game I'm playing", 2000);
+    pause(300);
     ada.click("Rooftops at dusk");
     until("it is chosen", || ada.shows("Rooftops at dusk, chosen"));
+    ada.scroll("Rooftops at dusk, chosen", -2000);
     pause(300);
     let card = ada.part("banner-here").unwrap();
     assert!(is_dusk(&ada.picture("changed"), &card), "the card does not show it");

@@ -250,8 +250,7 @@ impl Settings {
             .flex_col()
             .gap_6()
             .child(div().flex().gap(px(BETWEEN)).children(lists))
-            .child(self.when_heard(cx))
-            .child(self.noise(cx))
+            .child(div().flex().gap(px(BETWEEN)).child(self.when_heard(cx).w(wide)).child(self.noise(cx).w(wide)))
             .child(gauge.clone())
             .child(note(
                 "Sound and shared screens go straight to the people in a channel, encrypted on the way. \
@@ -318,13 +317,13 @@ impl Settings {
                 .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx)))
         });
         let about = if by_key {
-            "It works whichever program is in front, so choose one you do not type with, such as the right Ctrl key or a \
-             button on the side of your mouse. In the test below you are heard without it."
+            "Works whichever program is in front, so choose one you do not type with, such as a button on the side of \
+             your mouse. The test below hears you without it."
         } else {
             "The microphone opens by itself when you talk."
         };
         part("YOU ARE HEARD", cx)
-            .child(div().flex().items_center().gap_2().children(choices).children(chosen))
+            .child(div().flex().flex_wrap().items_center().gap_2().children(choices).children(chosen))
             .child(note(about, cx))
     }
 
