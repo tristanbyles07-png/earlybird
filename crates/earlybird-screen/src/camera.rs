@@ -403,10 +403,35 @@ pub(crate) mod tests {
         assert_eq!(upright(&data, (4, 1), 8), None);
     }
 
+    /// Needs no graphics card, unlike a preview or a share of it.
+    #[test]
+    fn a_camera_sends_its_pictures_until_it_is_gone() {
+        let folder = tempfile::tempdir().unwrap();
+        let film = folder.path().join("alone.mp4");
+        write_film(&film, (640, 480)).unwrap();
+        let camera = Camera::open(&format!("file:{}", film.display())).unwrap();
+        let (still, count) = camera.newest(0).unwrap();
+        assert_eq!((still.size, still.pixels.len()), ((640, 480), 640 * 480 * 4));
+        for ((x, y), colour) in [((160, 360), [0, 0, 255]), ((480, 360), [255, 0, 0]), ((320, 40), [255; 3])] {
+            let pixel = &still.pixels[(y * 640 + x) * 4..][..3];
+            assert!(pixel.iter().zip(colour).all(|(is, was)| is.abs_diff(was) <= 12), "at {x},{y}: {pixel:?}");
+        }
+        camera.wait(count, Duration::from_secs(2));
+        assert!(camera.newest(count).is_some(), "there is only one");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while camera.ended().is_none() {
+            assert!(Instant::now() < deadline, "still going");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(camera.ended().unwrap(), "the camera is gone");
+    }
+
     #[test]
     fn a_camera_that_is_not_there_says_so() {
         let error = Camera::open("nothing").err().unwrap().to_string();
-        assert!(error.contains("the camera does not start"), "{error}");
+        // On a PC that keeps programs from cameras, such as GitHub's, that is what one has to know.
+        let told = ["the camera does not start", "Windows does not let desktop apps use the camera"];
+        assert!(told.iter().any(|why| error.contains(why)), "{error}");
         // Looking for them turns none on, and works without any.
         list().unwrap();
     }
