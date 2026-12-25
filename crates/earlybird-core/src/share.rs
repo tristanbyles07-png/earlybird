@@ -128,6 +128,9 @@ impl Contents {
 fn check_name(name: &str) -> Result<()> {
     ensure!(!name.is_empty() && name.encode_utf16().count() <= MAX_NAME, "a name is empty or too long");
     ensure!(!name.contains(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c)), "a name has odd characters in it");
+    // They turn what follows around, so that a program can look like a picture: "photo-gpj.exe" shows as "photo-exe.jpg".
+    let turns = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    ensure!(!name.contains(turns), "a name has signs in it that hide how it ends");
     ensure!(!name.ends_with(['.', ' ']), "a name ends with a dot or a space");
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
     let numbered = |start: &str| {
@@ -160,7 +163,8 @@ fn changed_ms(metadata: &Metadata) -> u64 {
 }
 
 pub fn from_ms(ms: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(ms)
+    // Whoever sends it can claim any date. Windows knows none past the year 30828.
+    UNIX_EPOCH.checked_add(Duration::from_millis(ms)).unwrap_or(UNIX_EPOCH)
 }
 
 /// Opens a file that was shared, if it is still what it was then.
@@ -359,6 +363,21 @@ mod tests {
 
     fn gathered(paths: &[PathBuf], keep_out: &Path) -> Result<Gathered> {
         gather(paths, keep_out, &mut |_, _| true)
+    }
+
+    #[test]
+    fn a_name_cannot_hide_how_it_ends() {
+        for sign in ['\u{202E}', '\u{202D}', '\u{2067}', '\u{2069}'] {
+            assert!(check_name(&format!("photo-{sign}gpj.exe")).is_err());
+        }
+        // Names in languages written from right to left are fine.
+        assert!(check_name("\u{5EA}\u{5DE}\u{5D5}\u{5E0}\u{5D4}\u{200F}.jpg").is_ok());
+    }
+
+    #[test]
+    fn any_date_someone_claims_is_taken() {
+        assert_eq!(from_ms(1_000), UNIX_EPOCH + Duration::from_secs(1));
+        assert_eq!(from_ms(u64::MAX), UNIX_EPOCH);
     }
 
     #[test]
