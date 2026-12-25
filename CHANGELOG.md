@@ -37,7 +37,9 @@ they change to this one too.
 - It can start with Windows, out of sight, once it is installed. That is off until you turn it on
 - All of this is in Settings, under While you are away
 - What you say reaches friends who are away, also if you have left by the time they come back. It waits in a mailbox online,
-  locked so that only they can read it. The same goes for files and folders up to 100 MB. Both of you need this version
+  locked so that only they can read it, and is deleted there once they have it. The same goes for files and folders up to
+  100 MB. Both of you need this version, and to be among the people around whoever publishes Earlybird: friends, their
+  friends, and people on the same servers. For anyone else, things arrive once both are online, as before
 - Files up to 100 MB come by themselves, and wait in Earlybird until you save them. Settings turns either off
 - Earlybird says when something is not in the mailbox yet, and when you can close it. Quitting while a file is on its way asks
   first

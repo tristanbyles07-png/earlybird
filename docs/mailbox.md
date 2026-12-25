@@ -25,6 +25,10 @@ Whoever runs it can keep someone out, with their whole key in small letters and 
 | All messages waiting | 400 MB, 20 MB from one person |
 | How long | 30 days, then it is thrown away |
 
+It holds only what someone still has to get. Friends who are online together send things straight to each other. What waits is
+deleted as soon as everyone it is for has it on their own PC, where it stays in the chat, and an hourly clearing takes what
+nobody came for.
+
 A full mailbox loses nothing: things go straight to a friend once both are online, as without one.
 
 ## Trying it on your computer

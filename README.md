@@ -78,9 +78,9 @@ thing, and Ctrl+K finds any server, channel, person or setting.
 </table>
 
 **Nobody misses anything.** What you say now reaches friends who were away, even if you have left by the time they come back,
-and so do files up to 100 MB. They wait in a [mailbox](docs/mailbox.md) for 30 days at most, locked on your PC before they
-leave it. The mailbox is for the people around whoever publishes Earlybird: friends, friends of friends, and people on the
-same servers. For anyone else, things arrive once both are online.
+and so do files up to 100 MB. They wait in a [mailbox](docs/mailbox.md), locked on your PC before they leave it, and are
+deleted there once your friends have them, or after 30 days. The mailbox is for the people around whoever publishes
+Earlybird: friends, friends of friends, and people on the same servers. For anyone else, things arrive once both are online.
 
 It also closes at once, plays friends' GIF photos, and lets you put your servers in your own order. All of it is in the
 [changelog](CHANGELOG.md).
