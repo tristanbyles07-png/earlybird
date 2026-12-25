@@ -29,6 +29,8 @@
 
 - In Skies, the three buttons in the corner of the window did nothing: minimize, maximize and close. They work again, and in
   both looks they now also work while a dialog is open
+- Sometimes a friend had all of a file and your Earlybird did not hear of it. It then left another copy in the mailbox, and
+  asked before quitting for no reason
 
 ### Changed
 

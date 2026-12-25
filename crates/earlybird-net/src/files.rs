@@ -376,6 +376,8 @@ pub(crate) async fn fetch(
     drop((write, needed, coming));
     work.finish().await?;
     network?;
+    // Letting go before their last word would look as if we broke off, and they would think that we do not have it.
+    tokio::spawn(async move { timeout(ANSWER, recv.read_exact(&mut [0])).await.is_ok() });
     Ok(lock(&job.progress.missed).clone())
 }
 
