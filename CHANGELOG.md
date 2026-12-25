@@ -48,6 +48,18 @@ Works together with 0.2.1, 0.2.0 and 0.1.1.
 - Scroll bars are slim and round, in the colours of the app
 - In Skies, a small sign beside a bird shows that it is talking, instead of a golden circle behind it
 
+### Safer
+
+- A picture made to keep your PC busy no longer can. Before, one small GIF could stop all other pictures from opening for
+  many minutes
+- Should a picture ever trip up what opens it, it is not shown, and Earlybird goes on
+- Windows takes its own parts only from its own folder. Before, a file called like one of them, in the folder you start
+  Earlybird from, would have run with it
+- A file cannot hide how its name ends any more, such as a program that looks like a picture
+- A wrong date on a file no longer stops it from arriving
+- Strangers who connect in a crowd, or claim to send a lot, can no longer fill your memory
+- There is still no limit to how large a file you share may be
+
 ### Fixed
 
 - In Skies, the three buttons in the corner of the window did nothing: minimize, maximize and close. They work again, and in

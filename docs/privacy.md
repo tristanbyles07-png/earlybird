@@ -44,7 +44,20 @@ does not.
   Rust that uses `unsafe` code. Only members in your channel can send it audio.
   Streams are decoded by Windows' own H.264 decoder, and only from the person
   you chose to watch. Pictures in the conversation are opened inside Earlybird, by
-  libraries written in Rust, and Windows makes the still of a video.
+  libraries written in Rust. A picture that is damaged, or made to keep your PC
+  busy, is not shown or shown in part. The still of a video is made by a helper of
+  Windows, outside Earlybird.
+- **What friends write is only ever text.** There are no links, formatting or
+  pictures from the internet in a conversation, so a message can neither run
+  anything nor tell someone your IP address.
+- **Files from friends can still be harmful**, as from anywhere else. Earlybird
+  never opens them, refuses names that hide how they end, and marks them as coming
+  from someone else, so that Windows asks before it runs a program. It does not
+  scan them. Only open what you trust.
+- **Attacks we try ourselves:** damaged pictures and sound,
+  files beside the program that are called like parts of Windows, database
+  commands as messages, and a crowd of strangers who send nonsense. That shows
+  that these do nothing. It does not show that there is nothing else.
 - **Your identity key** is encrypted on disk by Windows (DPAPI) for your Windows
   account on this PC, so someone who copies your data folder cannot act as you.
   This does not stop a program running under your account, which can ask Windows
