@@ -278,11 +278,6 @@ impl Desk {
         self.tell(&format!("click id:{id}"));
     }
 
-    /// The same, for what closes the copy.
-    pub fn try_press(&self, id: &str) {
-        let _ = self.ask(&format!("click id:{id}"));
-    }
-
     pub fn write(&self, text: &str) {
         self.tell(&format!("type {text}"));
     }
