@@ -80,8 +80,8 @@ would. Leave the mouse and keyboard alone until they are done:
 cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
 
-To run one group, add `--test` and its name: `calls`, `files`, `friends`, `golive`,
-`looks`, `memory`, `popouts`, `servers`, `skies`, `updates` or `watching`.
+To run one group, add `--test` and its name: `background`, `calls`, `files`, `friends`, `golive`,
+`looks`, `memory`, `popouts`, `servers`, `skies`, `tags`, `updates` or `watching`.
 
 They run in Skies, the usual look. Run them once more in the other one, as all of them have
 to pass in both:

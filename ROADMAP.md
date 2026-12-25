@@ -33,6 +33,7 @@ means built and tested.
 - [x] Seeing a server as a role
 - [x] Saying why someone was kicked or banned
 - [x] Replying to several messages at once
+- [x] Tagging people with `@`, and `@everyone`
 - [x] A rules screen
 - [x] More than one owner
 
@@ -65,7 +66,6 @@ Not promised, and not in order. Open an issue to say what you would use.
 - **Files:** whoever has a file helps to pass it on. [Why not yet](docs/decisions/0004-files-come-from-the-sharer.md)
 - **Add-ons:** small programs that add a button, a panel or a game to a server. They would run walled off, and get only what
   each person agrees to. How is still to be [written down](docs/decisions/README.md#proposing-a-bigger-change) first
-- **On the desktop:** Windows notifications, staying in the tray, starting with Windows
 - **Trust:** updates signed with a key kept off GitHub, a signed program that Windows does not warn about, limits on how much
   a member can send, and an independent security review
 

@@ -31,7 +31,7 @@ pub struct Main {
 pub struct Outside {
     place: (ServerId, EventId),
     app: WeakEntity<Earlybird>,
-    window: AnyWindowHandle,
+    pub window: AnyWindowHandle,
 }
 
 /// What a conversation is called: a channel, or the people in it.
@@ -97,6 +97,11 @@ impl Earlybird {
             window.activate_window();
             go(app, window, cx);
         })
+    }
+
+    /// The conversation that this window shows, if it is one with only that.
+    pub fn shown_beside(&self, window: AnyWindowHandle) -> Option<(ServerId, EventId)> {
+        self.outside.iter().find(|outside| outside.window == window).map(|outside| outside.place)
     }
 
     /// The same, but leaves the windows as they are.

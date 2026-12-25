@@ -62,7 +62,7 @@ fn gather(app: &Earlybird, server: ServerId) -> Option<Panel> {
         .max_by_key(|(message, _)| message.ts);
     let said = newest.map(|(message, channel)| {
         let who = if message.author == node.me() { "You".to_owned() } else { state.name_of(&message.author) };
-        (format!("{who} in {}", channel.name), model::preview(&message.text))
+        (format!("{who} in {}", channel.name), model::preview(state, &message.text))
     });
     Some(Panel {
         server,

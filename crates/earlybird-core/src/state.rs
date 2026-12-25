@@ -11,7 +11,7 @@ use crate::event::Removal;
 use crate::role::MAX_ROLES;
 use crate::{
     Action, Asset, AssetKind, AutoMod, Body, EventId, Gathering, Invite, Key, PictureId, Pictures, Power, Role,
-    RoleInfo, ServerId, valid_asset_name,
+    RoleInfo, ServerId, Tag, valid_asset_name,
 };
 
 /// Longest name and description of something planned, how long it may last, and how many may be ahead.
@@ -150,6 +150,14 @@ impl ServerState {
 
     pub fn name_of(&self, key: &Key) -> String {
         self.names.get(key).cloned().unwrap_or_else(|| crate::short(key))
+    }
+
+    /// What follows the `@`.
+    pub fn name_tagged(&self, tag: &Tag) -> String {
+        match tag {
+            Tag::Person(key) => self.name_of(key),
+            Tag::Everyone => "everyone".to_owned(),
+        }
     }
 
     pub fn pictures_of(&self, key: &Key) -> Pictures {

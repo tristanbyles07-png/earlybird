@@ -50,7 +50,7 @@ better picture.
 
 | | |
 |---|---|
-| **Servers and channels** | Replies, reactions, threads, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
+| **Servers and channels** | Replies, reactions, threads, tagging people with `@`, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
 | **Roles** | A name, a colour or two, and what its people may do: delete messages, remove people, look after channels and more. Each can have its own place in the member list |
 | **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
 | **Voice** | Click a channel to join. Full-range sound at 256 kbit/s, and a volume for each person. AI on your PC takes out typing, clicks and fans, and a test lets you hear what your friends will |
@@ -136,7 +136,6 @@ Ideas, not promises. [Say which one you want](https://github.com/tristanbyles07-
 - **In calls:** cameras, push-to-talk, and passing a stream on so that more people can watch
 - **Files:** friends who already have a file help to pass it on
 - **Add-ons:** small extras anyone can write and share, each allowed only what you agree to
-- **On the desktop:** Windows notifications, and staying in the tray
 - **Trust:** updates signed with a key kept off GitHub, and an independent security review
 
 The [roadmap](ROADMAP.md) has what is done and what was left out on purpose.

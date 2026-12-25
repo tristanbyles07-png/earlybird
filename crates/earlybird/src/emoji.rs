@@ -13,6 +13,8 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters, style};
 use crate::gallery::{Clock, Spot, draw};
+use crate::tagging;
+use crate::tags::{self, Taggable};
 use crate::theme::palette;
 
 /// Every computer has these. The words are what they are found by.
@@ -134,8 +136,8 @@ fn pressable(app: &Earlybird, id: ElementId, custom: Custom, size: f32, cx: &mut
         .into_any_element()
 }
 
-/// The words of a message, with any emoji among them.
-pub fn text(app: &Earlybird, text: &str, cx: &mut Context<Earlybird>) -> Div {
+/// The words of a message, with any emoji and tags among them. `on_colour` if they lie on one, as our own do in Skies.
+pub fn text(app: &Earlybird, text: &str, on_colour: bool, cx: &mut Context<Earlybird>) -> Div {
     let size = style(cx).said;
     let line_height = (size * 1.45).round();
     let block = div().text_size(px(size)).line_height(px(line_height));
@@ -148,6 +150,7 @@ pub fn text(app: &Earlybird, text: &str, cx: &mut Context<Earlybird>) -> Div {
         && found.iter().all(|piece| match piece {
             Piece::Text(words) => words.trim().is_empty(),
             Piece::Custom(_) | Piece::Shared(_) => true,
+            Piece::Tag(_) => false,
         });
     let mut lines = vec![Vec::new()];
     for (n, piece) in found.into_iter().enumerate() {
@@ -161,6 +164,11 @@ pub fn text(app: &Earlybird, text: &str, cx: &mut Context<Earlybird>) -> Div {
                 let one = pressable(app, ("custom", n).into(), custom, size, cx);
                 if let Some(line) = lines.last_mut() {
                     line.push(div().mr(px(2.)).child(one).into_any_element());
+                }
+            }
+            Piece::Tag(tag) => {
+                if let Some(line) = lines.last_mut() {
+                    line.push(tagging::shown(app, ("tag", n).into(), tag, on_colour, cx));
                 }
             }
             // Shown as a card below.
@@ -403,8 +411,9 @@ pub fn encode(text: &str, usable: &[Custom]) -> String {
     out + rest
 }
 
-/// The other way around, for changing a message. An emoji its name would not bring back stays as it is stored.
-pub fn decode(text: &str, usable: &[Custom]) -> String {
+/// The other way around, for changing a message, with its tags too. What would not come back that way stays as it is
+/// stored.
+pub fn decode(text: &str, usable: &[Custom], people: &[Taggable]) -> String {
     let word = |piece: Piece| match piece {
         Piece::Text(text) => text.to_owned(),
         Piece::Custom(custom) => {
@@ -412,6 +421,7 @@ pub fn decode(text: &str, usable: &[Custom]) -> String {
             if encode(&typed, usable) == custom.to_string() { typed } else { custom.to_string() }
         }
         Piece::Shared(shared) => shared.to_string(),
+        Piece::Tag(tag) => tags::decode(&tag, people).unwrap_or_else(|| tag.to_string()),
     };
     pieces(text).into_iter().map(word).collect()
 }
@@ -445,9 +455,9 @@ mod tests {
         let usable = [one("crow", 1), one("Wave", 2)];
         let sent = encode("at 10:30: hi :crow::wave: :none: :", &usable);
         assert_eq!(sent, format!("at 10:30: hi {}{} :none: :", usable[0], usable[1]));
-        assert_eq!(decode(&sent, &usable), "at 10:30: hi :crow::Wave: :none: :");
+        assert_eq!(decode(&sent, &usable, &[]), "at 10:30: hi :crow::Wave: :none: :");
         // One we can no longer type is kept whole.
-        assert_eq!(decode(&sent, &usable[1..]), format!("at 10:30: hi {}:Wave: :none: :", usable[0]));
+        assert_eq!(decode(&sent, &usable[1..], &[]), format!("at 10:30: hi {}:Wave: :none: :", usable[0]));
         assert_eq!(encode("", &usable), "");
     }
 }
