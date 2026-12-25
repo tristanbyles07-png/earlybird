@@ -85,7 +85,7 @@ Earlybird: friends, friends of friends, and people on the same servers. For anyo
 It also closes at once, plays friends' GIF photos, and lets you put your servers in your own order. All of it is in the
 [changelog](CHANGELOG.md).
 
-<sub>This page is about 0.2.0. The download badge at the top says which version you get. 0.2.0 and 0.1.1 work together.</sub>
+<sub>This page is about 0.2.1. The download badge at the top says which version you get. 0.2.1, 0.2.0 and 0.1.1 work together.</sub>
 
 ## Everything it does
 

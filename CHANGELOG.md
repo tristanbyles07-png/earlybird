@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.2.1 - 2026-12-25
+
+Works together with 0.2.0 and 0.1.1.
 
 ### Fixed
 
