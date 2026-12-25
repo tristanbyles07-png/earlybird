@@ -65,6 +65,13 @@ A server is for everyone together. Its messages come from any member who has the
 and is online, so whoever made it does not have to be there. When someone joins
 for the first time, a member has to be online.
 
+If a friend is away, what you say waits for them in a mailbox online, locked so that
+only they can read it. They get it when they come back, even if you have left by
+then. As long as the line under the message box says **Not in the mailbox yet**, keep
+Earlybird open for a moment. The mailbox is for whoever published this Earlybird,
+their friends, and friends of those. For others, and when it is full, both of you have to
+be online, or someone who shares a server with you both. Friends on 0.1.1 do not look in it.
+
 Messages stay on your PC when you close Earlybird, private ones too. It opens again
 where you left it, with whatever you had not finished writing.
 
@@ -95,8 +102,17 @@ Whoever may look after roles can only hand out what they may do themselves.
 
 Drag a file or a folder into the chat, or use the button beside the message box.
 It stays on your computer, and the message holds a card with its name and size.
-However large it is, sharing it takes a moment, as nothing is uploaded. Friends fetch them straight from you, so keep them where they are
-and Earlybird open until they have. There is no size limit. A download that is
+However large it is, sharing it takes a moment. Friends fetch it straight from you, so
+keep it where it is and Earlybird open until they have. There is no size limit.
+
+Up to 100 MB, and 1,000 files, it also waits in the mailbox for friends who are away.
+The card says when it is there and you can close Earlybird, and quitting before that asks
+first. On your side, files of that
+size come by themselves and wait in Earlybird, 5 GB at most: click **Save** to put one
+in Downloads, or the button beside it to choose where. When there is no room left, the
+oldest go first, and you can still download them for as long as they are shared.
+
+Larger ones wait for a click on **Download**. A download that is
 interrupted goes on where it stopped. Earlybird needs as much free space on the
 disk as the files take, and says so before it starts.
 
@@ -203,8 +219,8 @@ While you are in Earlybird but in another chat, private messages and messages th
 pop up in the window instead.
 
 **Settings, under While you are away**, has all of it: which messages you hear about, whether
-what was written is shown, and whether closing the window quits instead. Once Earlybird is
-installed it can also start with Windows, out of sight.
+what was written is shown, whether closing the window quits instead, and whether you use the
+mailbox. Once Earlybird is installed it can also start with Windows, out of sight.
 
 ## Back up your identity, or move to another PC
 

@@ -4,6 +4,8 @@ mod calls;
 mod files;
 mod screens;
 
+pub use files::Away;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -11,13 +13,14 @@ use std::thread::JoinHandle;
 use anyhow::{Context, Result, ensure};
 use earlybird_core::{Backup, Key, Node, Pictures, ServerId, SignedEvent, Ticket};
 
-use crate::files::{Board, Download, Fetch};
-use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Reach, Said, Shared, Update, hub, lock};
+use crate::files::{Board, Download};
+use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Mailbox, Reach, Said, Shared, Update, hub, lock};
 
 /// A running copy of Earlybird: local data plus its connections.
 pub struct Client {
     shared: Arc<Shared>,
     reach: Reach,
+    mailbox: Mailbox,
     network: Network,
 }
 
@@ -33,8 +36,7 @@ struct Network {
 }
 
 impl Network {
-    fn start(shared: Arc<Shared>, reach: Reach) -> Result<Self> {
-        let secret = lock(&shared.node).secret_key();
+    fn start(shared: Arc<Shared>, reach: Reach, mailbox: Mailbox) -> Result<Self> {
         let (commands, command_queue) = async_channel::unbounded();
         let (update_queue, updates) = async_channel::unbounded();
         // Old audio is worthless, so these are short and drop what does not fit.
@@ -51,12 +53,13 @@ impl Network {
         let (ready, started) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("earlybird-net".into())
-            .spawn(move || hub::run(shared, secret, reach, command_queue, update_queue, audio, ready))?;
+            .spawn(move || hub::run(shared, reach, mailbox, command_queue, update_queue, audio, ready))?;
         started.recv().context("the network stopped while starting")??;
         Ok(Self { commands, updates, heard, said, share_heard, share_said, thread: Some(thread) })
     }
 
-    /// Says goodbye and waits until every connection is closed.
+    /// Leaves what is still to be left in the mailbox, says goodbye, and waits until every connection is closed. That takes
+    /// 7 seconds at most.
     fn stop(&mut self) {
         let _ = self.commands.try_send(Command::Stop);
         if let Some(thread) = self.thread.take() {
@@ -73,10 +76,15 @@ impl Drop for Network {
 
 impl Client {
     pub fn start(dir: &Path, reach: Reach) -> Result<Self> {
+        Self::start_with(dir, reach, Mailbox::usual(reach))
+    }
+
+    /// The same, with a mailbox of one's choice.
+    pub fn start_with(dir: &Path, reach: Reach, mailbox: Mailbox) -> Result<Self> {
         let node = Node::open(dir)?;
         let downloads: Vec<Download> =
             node.downloads().and_then(|stored| postcard::from_bytes(&stored).ok()).unwrap_or_default();
-        let fetches = downloads.into_iter().map(|one| (one.what.id, Fetch::new(one))).collect();
+        let kept = node.kept_files().and_then(|stored| postcard::from_bytes(&stored).ok()).unwrap_or_default();
         let shared = Arc::new(Shared {
             node: Mutex::new(node),
             online: Mutex::default(),
@@ -84,11 +92,13 @@ impl Client {
             voice: Mutex::default(),
             screen: Mutex::default(),
             status: Mutex::default(),
-            files: Mutex::new(Board { fetches, ..Default::default() }),
+            files: Mutex::new(Board::open(downloads, kept)),
+            files_dir: dir.join("files"),
             guests: Mutex::default(),
+            mail: Mutex::default(),
         });
-        let network = Network::start(shared.clone(), reach)?;
-        Ok(Self { shared, reach, network })
+        let network = Network::start(shared.clone(), reach, mailbox.clone())?;
+        Ok(Self { shared, reach, mailbox, network })
     }
 
     /// Becomes the person in `backup`, on a copy that has not been used yet. The network knows us by our key, so it
@@ -100,7 +110,7 @@ impl Client {
         );
         self.network.stop();
         let restored = self.node().restore(backup);
-        self.network = Network::start(self.shared.clone(), self.reach)?;
+        self.network = Network::start(self.shared.clone(), self.reach, self.mailbox.clone())?;
         restored
     }
 
@@ -116,6 +126,35 @@ impl Client {
 
     pub fn is_online(&self, key: &Key) -> bool {
         lock(&self.shared.online).contains(key)
+    }
+
+    /// Whether what this person lacks will go to the mailbox, as far as we know.
+    pub fn has_mail_for(&self, who: &Key) -> bool {
+        lock(&self.shared.mail).takes_for(who)
+    }
+
+    /// Whether something we said on a server is on its way to the mailbox, for people who are away.
+    pub fn is_leaving(&self, server: &ServerId) -> bool {
+        lock(&self.shared.mail).unleft.contains(server)
+    }
+
+    /// Whether there is a mailbox that we may use.
+    pub fn has_mailbox(&self) -> bool {
+        self.mailbox != Mailbox::None && lock(&self.shared.mail).standing != hub::Standing::Shut
+    }
+
+    /// Changes whether things are left in the mailbox for people who are away.
+    pub fn set_leaves_mail(&self, on: bool) -> Result<()> {
+        self.node().set_leaves_mail(on)?;
+        self.send(Command::Letters);
+        Ok(())
+    }
+
+    /// Changes whether small files that friends share are fetched without being asked for.
+    pub fn set_fetches_files(&self, on: bool) -> Result<()> {
+        self.node().set_fetches_files(on)?;
+        self.send(Command::Look);
+        Ok(())
     }
 
     /// Makes a change to a server or a conversation and sends it to whoever should have it.

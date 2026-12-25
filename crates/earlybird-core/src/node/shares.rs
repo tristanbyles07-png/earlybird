@@ -49,7 +49,7 @@ impl Node {
     }
 
     /// Whether the message it belongs to is still there and still has it.
-    fn stands(&self, kept: &KeptShare, id: &ShareId) -> bool {
+    pub(super) fn stands(&self, kept: &KeptShare, id: &ShareId) -> bool {
         self.server(&kept.place).is_some_and(|state| {
             let message = state.message(&kept.message).filter(|message| message.author == self.me());
             state.members.contains_key(&self.me())

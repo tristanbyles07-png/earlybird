@@ -28,6 +28,7 @@ use.
 **Talking**
 
 - [x] End-to-end encrypted private and group messages. For a friend who is offline, mutual friends hold a locked copy
+- [x] Messages and files up to 100 MB reach friends who were away, through a [mailbox](mailbox.md)
 - [x] Threads and a list of all of them, replies to several messages at once, and tags with `@` and `@everyone`
 - [x] Friends with short codes, and short invites such as `Earlybird/KJEvSVbhk`
 - [x] Files and folders of any size, at full speed, that make room for calls and streams
@@ -63,4 +64,4 @@ use.
 - What needs something Earlybird does not have: staying in a call while switching accounts, channels laid out for pictures,
   and streams from other programs.
 
-The first list came from [Fluxer's roadmap](https://fluxer.com/roadmap), fitted to an app with no server.
+The first list came from [Fluxer's roadmap](https://fluxer.com/roadmap), fitted to an app whose copies talk to each other directly.

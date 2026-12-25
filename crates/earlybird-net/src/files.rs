@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,11 +15,12 @@ use anyhow::{Context, Result, bail, ensure};
 use earlybird_core::share::{
     Contents, Entry, MAX_CONTENTS_BYTES, PART, from_ms, is_still, open_part, open_shared, place,
 };
-use earlybird_core::{Key, PictureId, ShareId, Shared};
+use earlybird_core::{EventId, FileLoad, Key, PictureId, ServerId, ShareId, Shared};
+use earlybird_mailbox::PIECE;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedMutexGuard, mpsc};
-use tokio::task::{AbortHandle, spawn_blocking};
+use tokio::task::{AbortHandle, JoinHandle, spawn_blocking};
 use tokio::time::timeout;
 
 use crate::lock;
@@ -38,6 +40,8 @@ const AHEAD: usize = 512;
 const QUEUE: usize = 16;
 /// The end of what arrived before a crash may not have reached the disk.
 const DOUBTED: u64 = 4 * 1024 * 1024;
+/// The longest list of files that goes through the mailbox. It has to be in the first piece.
+const MAX_LIST: usize = 2 * 1024 * 1024;
 /// How many of the files that could not be fetched are named.
 const MAX_LISTED: usize = 100;
 
@@ -71,6 +75,8 @@ pub struct DownloadNow {
     pub done: u64,
     /// Bytes a second.
     pub speed: f64,
+    /// Nobody asked for it, and it is in a folder of ours until it is saved.
+    pub by_itself: bool,
 }
 
 #[derive(Default)]
@@ -133,6 +139,7 @@ impl Fetch {
             running: self.run.is_some(),
             done: self.progress.done.load(Ordering::Relaxed),
             speed: self.speed,
+            by_itself: false,
         }
     }
 
@@ -150,6 +157,26 @@ pub(crate) struct Board {
     pub fetches: BTreeMap<ShareId, Fetch>,
     pub sending: Vec<(ShareId, Key)>,
     pub runs: u64,
+    /// Those of `fetches` that came by themselves, into a folder of ours.
+    pub kept: BTreeMap<ShareId, Kept>,
+    /// What is not to be fetched by itself, or not again, and since when.
+    pub settled: BTreeMap<ShareId, u64>,
+}
+
+/// Something that came by itself, or is about to.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    /// The message it belongs to. It goes when that does.
+    pub place: ServerId,
+    pub message: EventId,
+    pub at: u64,
+}
+
+/// The same, on the disk.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct StoredKept {
+    kept: Vec<(Kept, Download)>,
+    settled: BTreeMap<ShareId, u64>,
 }
 
 impl Board {
@@ -169,8 +196,56 @@ impl Board {
         !self.sending.is_empty() || self.fetches.values().any(|fetch| fetch.run.is_some())
     }
 
+    /// What was asked for.
     pub fn downloads(&self) -> Vec<Download> {
-        self.fetches.values().map(|fetch| fetch.download.clone()).collect()
+        let asked = self.fetches.iter().filter(|(id, _)| !self.kept.contains_key(*id));
+        asked.map(|(_, fetch)| fetch.download.clone()).collect()
+    }
+
+    pub fn stored_kept(&self) -> StoredKept {
+        let kept = self.kept.iter();
+        let kept = kept.filter_map(|(id, kept)| Some((kept.clone(), self.fetches.get(id)?.download.clone())));
+        StoredKept { kept: kept.collect(), settled: self.settled.clone() }
+    }
+
+    pub fn open(downloads: Vec<Download>, stored: StoredKept) -> Self {
+        let mut board = Self { settled: stored.settled, ..Self::default() };
+        for (kept, download) in stored.kept {
+            let id = download.what.id;
+            // Unless someone cleared it away.
+            if download.state == DownloadState::Done && !download.into.exists() {
+                board.settled.insert(id, kept.at);
+                continue;
+            }
+            board.kept.insert(id, kept);
+            board.fetches.insert(id, Fetch::new(download));
+        }
+        board.fetches.extend(downloads.into_iter().map(|one| (one.what.id, Fetch::new(one))));
+        board
+    }
+
+    /// Which of those that came by themselves have to go for so much more to fit in `room`: the oldest. Nothing if it will
+    /// not fit, as others are still on their way.
+    pub fn in_the_way(&self, bytes: u64, room: u64) -> Option<Vec<ShareId>> {
+        let kept = self.kept.iter().filter_map(|(id, kept)| Some((kept.at, *id, &self.fetches.get(id)?.download)));
+        let mut kept: Vec<_> = kept.collect();
+        kept.sort_by_key(|(at, id, _)| (*at, *id));
+        let mut taken: u64 = kept.iter().map(|(.., download)| download.what.bytes).sum();
+        let mut gone = Vec::new();
+        for (_, id, download) in kept {
+            if taken + bytes <= room {
+                break;
+            }
+            if download.state == DownloadState::Done {
+                taken -= download.what.bytes;
+                gone.push(id);
+            }
+        }
+        (taken + bytes <= room).then_some(gone)
+    }
+
+    pub fn now(&self, id: &ShareId) -> Option<DownloadNow> {
+        Some(DownloadNow { by_itself: self.kept.contains_key(id), ..self.fetches.get(id)?.now() })
     }
 }
 
@@ -233,7 +308,7 @@ pub(crate) async fn fetch(
     if answer != [1] {
         return Err(Stopped::Failed("it is no longer shared".into()));
     }
-    let contents = match job.contents {
+    let contents = match job.contents.clone() {
         Some(contents) => contents,
         None => {
             let size = read_u32(&mut recv).await? as usize;
@@ -252,19 +327,8 @@ pub(crate) async fn fetch(
     };
     keep(&contents);
 
-    let (need, mut needed) = mpsc::channel(AHEAD);
     let (asked, mut coming) = mpsc::channel(AHEAD);
-    let (write, writes) = mpsc::channel(QUEUE);
-    // Both end by themselves when this run does, as their channels close.
-    let look = spawn_blocking({
-        let (what, into, contents, progress) =
-            (job.what.clone(), job.into.clone(), contents.clone(), job.progress.clone());
-        move || look_at_disk(&what, &into, &contents, &progress, &need)
-    });
-    let disk = spawn_blocking({
-        let (what, into, contents, progress) = (job.what, job.into, contents.clone(), job.progress.clone());
-        move || write_to_disk(&what, &into, &contents, &progress, writes, busy)
-    });
+    let Disk { mut needed, write, work } = Disk::start(&job, &contents, busy);
 
     let ask = async {
         while let Some((index, offset)) = needed.recv().await {
@@ -310,12 +374,178 @@ pub(crate) async fn fetch(
     };
     let network = tokio::try_join!(ask, receive);
     drop((write, needed, coming));
-    // What went wrong on the disk is why the network stopped, if both did.
-    for on_disk in [disk.await?, look.await?] {
-        on_disk.map_err(|error| Stopped::Failed(format!("{error:#}")))?;
-    }
+    work.finish().await?;
     network?;
     Ok(lock(&job.progress.missed).clone())
+}
+
+/// What is on the disk already, and what is written there.
+struct Disk {
+    /// The files that are not here entirely, and how much of each is.
+    needed: mpsc::Receiver<(usize, u64)>,
+    write: mpsc::Sender<Order>,
+    work: DiskWork,
+}
+
+/// Both end by themselves when a run does, as their channels close.
+struct DiskWork {
+    look: JoinHandle<Result<()>>,
+    disk: JoinHandle<Result<()>>,
+}
+
+impl Disk {
+    fn start(job: &Job, contents: &Arc<Contents>, busy: OwnedMutexGuard<()>) -> Self {
+        let (need, needed) = mpsc::channel(AHEAD);
+        let (write, writes) = mpsc::channel(QUEUE);
+        let about = || (job.what.clone(), job.into.clone(), contents.clone(), job.progress.clone());
+        let look = spawn_blocking({
+            let (what, into, contents, progress) = about();
+            move || look_at_disk(&what, &into, &contents, &progress, &need)
+        });
+        let disk = spawn_blocking({
+            let (what, into, contents, progress) = about();
+            move || write_to_disk(&what, &into, &contents, &progress, writes, busy)
+        });
+        Self { needed, write, work: DiskWork { look, disk } }
+    }
+}
+
+impl DiskWork {
+    /// What went wrong on the disk is why the network stopped, if both did. So this is asked first.
+    async fn finish(self) -> Result<(), Stopped> {
+        for on_disk in [self.disk.await?, self.look.await?] {
+            on_disk.map_err(|error| Stopped::Failed(format!("{error:#}")))?;
+        }
+        Ok(())
+    }
+}
+
+/// A piece that is on its way.
+pub(crate) type Coming = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send>>;
+
+/// Fetches what is not here yet from a share as one run of bytes. `piece` gets the piece with a number.
+pub(crate) async fn fetch_run(
+    job: Job,
+    load: &FileLoad,
+    piece: impl Fn(u32) -> Coming,
+    keep: impl FnOnce(&Arc<Contents>),
+) -> Result<Vec<String>, Stopped> {
+    let busy = job.busy.clone().lock_owned().await;
+    let mut here: Option<(u32, Vec<u8>)> = None;
+    let contents = match job.contents.clone() {
+        Some(contents) => contents,
+        None => {
+            let first = piece(0).await?;
+            let read = first.get(..load.list as usize).context("the list ended early");
+            let read = read.and_then(|list| Contents::read(&job.what, list));
+            let read = read.map_err(|error| Stopped::Failed(format!("{error:#}")))?;
+            here = Some((0, first));
+            Arc::new(read)
+        }
+    };
+    keep(&contents);
+    let mut starts = Vec::with_capacity(contents.entries.len());
+    let mut end = u64::from(load.list);
+    for entry in &contents.entries {
+        starts.push(end);
+        if let Entry::File { bytes, .. } = entry {
+            end += bytes;
+        }
+    }
+    if end != load.bytes {
+        return Err(Stopped::Failed("the list of files does not match".into()));
+    }
+    let Disk { mut needed, write, work } = Disk::start(&job, &contents, busy);
+    let receive = async {
+        while let Some((index, offset)) = needed.recv().await {
+            let Entry::File { bytes, .. } = &contents.entries[index] else { bail!("not a file") };
+            if write.send(Order::Open { index, offset }).await.is_err() {
+                return Ok(());
+            }
+            let (mut at, end) = (starts[index] + offset, starts[index] + bytes);
+            while at < end {
+                let number = u32::try_from(at / PIECE as u64)?;
+                if here.as_ref().is_none_or(|(there, _)| *there != number) {
+                    here = Some((number, piece(number).await?));
+                }
+                let from = (at % PIECE as u64) as usize;
+                let data = here.as_ref().and_then(|(_, data)| data.get(from..)).unwrap_or_default();
+                let data = &data[..data.len().min(CHUNK).min((end - at) as usize)];
+                ensure!(!data.is_empty(), "a piece is too short");
+                at += data.len() as u64;
+                if write.send(Order::Data(data.to_vec())).await.is_err() {
+                    return Ok(());
+                }
+            }
+            if write.send(Order::Close { whole: true }).await.is_err() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    };
+    let network = receive.await;
+    drop((write, needed));
+    work.finish().await?;
+    network?;
+    Ok(lock(&job.progress.missed).clone())
+}
+
+/// Something we share as one run of bytes, to be read a piece at a time.
+pub(crate) struct Run {
+    root: PathBuf,
+    list: Vec<u8>,
+    /// Each with where it starts.
+    files: Vec<(u64, Entry)>,
+    bytes: u64,
+}
+
+impl Run {
+    /// Nothing if the list of what is in it is too long.
+    pub fn new(root: PathBuf, list: Vec<u8>) -> Result<Option<Self>> {
+        if list.len() > MAX_LIST {
+            return Ok(None);
+        }
+        let mut bytes = list.len() as u64;
+        let mut files = Vec::new();
+        for entry in Contents::read_own(&list)?.entries {
+            if let Entry::File { bytes: more, .. } = &entry {
+                let start = bytes;
+                bytes += more;
+                files.push((start, entry));
+            }
+        }
+        Ok(Some(Self { root, list, files, bytes }))
+    }
+
+    /// Reads all of it once, to say what each piece should be. Fails if something is not what it was when it was shared.
+    pub fn load(&self, share: ShareId) -> Result<FileLoad> {
+        let count = self.bytes.div_ceil(PIECE as u64) as u32;
+        let pieces = (0..count).map(|number| Ok(FileLoad::hash(&self.piece(number)?))).collect::<Result<_>>()?;
+        Ok(FileLoad { share, list: self.list.len() as u32, bytes: self.bytes, pieces })
+    }
+
+    pub fn piece(&self, number: u32) -> Result<Vec<u8>> {
+        let from = u64::from(number) * PIECE as u64;
+        let to = (from + PIECE as u64).min(self.bytes);
+        let mut data = Vec::with_capacity((to - from) as usize);
+        if let Some(list) = self.list.get(from as usize..) {
+            data.extend_from_slice(&list[..list.len().min(PIECE)]);
+        }
+        for (start, entry) in &self.files {
+            let Entry::File { path, bytes, changed_ms } = entry else { continue };
+            let (first, last) = ((*start).max(from), (start + bytes).min(to));
+            if first >= last {
+                continue;
+            }
+            let mut file = open_shared(&self.root, path, *bytes, *changed_ms)?;
+            file.seek(SeekFrom::Start(first - start))?;
+            let had = data.len();
+            data.resize(had + (last - first) as usize, 0);
+            file.read_exact(&mut data[had..])?;
+            ensure!(is_still(&file.metadata()?, *bytes, *changed_ms), "it has changed since it was shared");
+        }
+        Ok(data)
+    }
 }
 
 async fn read_u32(recv: &mut RecvStream) -> Result<u32> {
@@ -455,13 +685,14 @@ pub(crate) fn clear_parts(what: &Shared, into: &Path) {
     }
 }
 
-/// Hands out a share, for as long as `root` says where it is: only while they may have it.
+/// Hands out a share, for as long as `root` says where it is: only while they may have it. Returns whether they have all
+/// of it now.
 pub(crate) async fn serve(
     mut send: SendStream,
     recv: &mut RecvStream,
     root: impl Fn() -> Option<PathBuf>,
     list: impl FnOnce() -> Result<Vec<u8>>,
-) -> Result<()> {
+) -> Result<bool> {
     // Calls, messages, pictures of people and screens go first.
     send.set_priority(-2)?;
     let mut wants_list = [0];
@@ -473,7 +704,7 @@ pub(crate) async fn serve(
             tracing::debug!("something shared was refused: {error:#}");
             send.write_all(&[0]).await?;
             send.finish()?;
-            return Ok(());
+            return Ok(false);
         }
     };
     send.write_all(&[1]).await?;
@@ -483,6 +714,7 @@ pub(crate) async fn serve(
     }
     let contents = spawn_blocking(move || Contents::read_own(&bytes)).await??;
     let mut asked = Instant::now();
+    let mut all = true;
     let mut at = root().context("no longer shared")?;
     loop {
         let mut request = [0; 12];
@@ -511,6 +743,7 @@ pub(crate) async fn serve(
                 Ok(read) => read,
                 Err(error) => {
                     tracing::debug!("a shared file could not be read: {error:#}");
+                    all = false;
                     send.write_all(&MISSED.to_le_bytes()).await?;
                     break;
                 }
@@ -518,6 +751,7 @@ pub(crate) async fn serve(
             if data.is_empty() {
                 // It is no good if someone wrote to it meanwhile.
                 let good = file.metadata().is_ok_and(|now| is_still(&now, total, changed));
+                all &= good;
                 send.write_all(&if good { WHOLE } else { MISSED }.to_le_bytes()).await?;
                 break;
             }
@@ -535,8 +769,7 @@ pub(crate) async fn serve(
     }
     send.finish()?;
     // Until they have it all, or are gone.
-    let _ = send.stopped().await;
-    Ok(())
+    Ok(matches!(send.stopped().await, Ok(None)) && all)
 }
 
 /// The next chunk of a file with this much left, which is empty only at its end.
@@ -544,4 +777,26 @@ fn read_some(mut file: File, left: u64) -> Result<(File, Vec<u8>)> {
     let mut data = vec![0; left.min(CHUNK as u64) as usize];
     file.read_exact(&mut data)?;
     Ok((file, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_make_room() {
+        let one = |n: u8, bytes, state| {
+            let what = Shared { id: [n; 32], folder: false, name: format!("{n}"), bytes, files: 1 };
+            let kept = Kept { place: [0; 32], message: [n; 32], at: n.into() };
+            (kept, Download { what, from: [1; 32], into: std::env::temp_dir(), state, missed: Vec::new() })
+        };
+        let (done, going) = (DownloadState::Done, DownloadState::Going);
+        let kept = vec![one(3, 20, done.clone()), one(1, 30, going), one(2, 30, done.clone()), one(4, 10, done)];
+        let board = Board::open(Vec::new(), StoredKept { kept, settled: BTreeMap::new() });
+        assert_eq!(board.in_the_way(10, 100), Some(vec![]));
+        assert_eq!(board.in_the_way(11, 100), Some(vec![[2; 32]]));
+        assert_eq!(board.in_the_way(50, 100), Some(vec![[2; 32], [3; 32]]));
+        // What is still on its way stays.
+        assert_eq!(board.in_the_way(71, 100), None);
+    }
 }

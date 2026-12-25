@@ -36,11 +36,17 @@ they change to this one too.
 - Private messages, and messages that tag you, pop up in the window while you are in another chat
 - It can start with Windows, out of sight, once it is installed. That is off until you turn it on
 - All of this is in Settings, under While you are away
+- What you say reaches friends who are away, also if you have left by the time they come back. It waits in a mailbox online,
+  locked so that only they can read it. The same goes for files and folders up to 100 MB. Both of you need this version
+- Files up to 100 MB come by themselves, and wait in Earlybird until you save them. Settings turns either off
+- Earlybird says when something is not in the mailbox yet, and when you can close it. Quitting while a file is on its way asks
+  first
 
 ### Better
 
 - Opening Earlybird while it already runs brings its window forward, instead of saying that it cannot start
 - Your name, photo, status and friend code are on one page, instead of in pop-ups
+- A profile no longer shows a key. Yours is in Settings, under Identity and backup, where only you see it
 - AutoMod is called the message filter now, and says what it does
 - Microphones and headphones are in two lists that open with a click, and take up a line instead of half a page
 - A stream never carries a call: not yours, nor one in Discord, TeamSpeak, Teams, Zoom or another app for calls. That goes for

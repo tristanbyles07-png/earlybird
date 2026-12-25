@@ -1877,6 +1877,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "earlybird-mailbox"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "data-encoding",
+ "ed25519-dalek",
+ "postcard",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "earlybird-net"
 version = "0.2.0"
 dependencies = [
@@ -1885,7 +1901,9 @@ dependencies = [
  "bytes",
  "data-encoding",
  "earlybird-core",
+ "earlybird-mailbox",
  "getrandom 0.4.4",
+ "http-body",
  "iroh",
  "postcard",
  "reqwest 0.13.5",

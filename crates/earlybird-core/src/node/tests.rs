@@ -9,6 +9,7 @@ use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 mod compat;
+mod mail;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -757,10 +758,10 @@ fn a_friend_holds_a_message_they_cannot_read() {
     let (a, b, h) = (ada.me(), bo.me(), hal.me());
     let talk = ada.open_talk(b).unwrap();
     ada.post(talk, talk, "meet at the old oak", None).unwrap();
-    assert_eq!(ada.delivery(&talk), Delivery { waiting: vec![b], holders: 0 });
+    assert_eq!(ada.delivery(&talk), Delivery { waiting: vec![b], mailed: vec![], holders: 0 });
     // Bo is away. Hal is here, and takes a copy.
     assert_eq!(hand_over(&mut ada, &mut hal, &[h]), 2);
-    assert_eq!(ada.delivery(&talk), Delivery { waiting: vec![b], holders: 1 });
+    assert_eq!(ada.delivery(&talk), Delivery { waiting: vec![b], mailed: vec![], holders: 1 });
     assert_eq!(hand_over(&mut ada, &mut hal, &[h]), 0, "once is enough");
     assert!(hal.talks().is_empty() && said_in(&hal, talk).is_empty());
     for file in std::fs::read_dir(h_dir.path()).unwrap().flatten() {

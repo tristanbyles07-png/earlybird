@@ -900,7 +900,14 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
     let (progress, talk) = {
         let node = app.client.node();
         let talk = app.server.filter(|id| node.talk(id).is_some());
-        (talk.and_then(|id| talks::progress(&node, &id)), talk.is_some())
+        let progress = match talk {
+            Some(id) => talks::progress(&node, &id, |who| app.client.has_mail_for(who)),
+            None => {
+                let leaving = app.server.is_some_and(|server| app.client.is_leaving(&server));
+                leaving.then(|| talks::NOT_LEFT_YET.into())
+            }
+        };
+        (progress, talk.is_some())
     };
     // Skies only says what somebody would want to know now.
     let tips = progress.or_else(|| (!skies).then(|| "Shift+Enter: new line · ↑: edit your last".into()));
@@ -951,7 +958,16 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                     .flex()
                     .justify_between()
                     .gap_3()
-                    .child(hint().min_w_0().truncate().children(tips))
+                    .child(
+                        hint()
+                            .id("where-it-is")
+                            .role(Role::Status)
+                            .aria_label(tips.clone().unwrap_or_default())
+                            .test_support()
+                            .min_w_0()
+                            .truncate()
+                            .children(tips),
+                    )
                     .children(locked.map(|locked| hint().flex_none().child(locked))),
             )
         })

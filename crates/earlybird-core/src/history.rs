@@ -49,6 +49,10 @@ impl<B> History<B> {
         self.events.iter().map(|((_, id), (body, _))| (id, body))
     }
 
+    pub fn iter_ids(&self) -> impl DoubleEndedIterator<Item = (Place, &B)> {
+        self.events.iter().map(|(place, (body, _))| (*place, body))
+    }
+
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&B, &SignedEvent)> {
         self.events.values().map(|(body, event)| (body, event))
     }

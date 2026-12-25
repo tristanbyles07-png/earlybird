@@ -81,16 +81,29 @@ pub fn beginning(node: &Node, id: &TalkId) -> &'static str {
     }
 }
 
-/// What is left to happen to what we said.
-pub fn progress(node: &Node, id: &TalkId) -> Option<String> {
-    let Delivery { waiting, holders } = node.delivery(id);
+/// What is on its way to the mailbox needs us a little longer.
+pub const NOT_LEFT_YET: &str = "Not in the mailbox yet. Keep Earlybird open.";
+
+/// What is left to happen to what we said. `takes_for` says whether the mailbox is there for someone.
+pub fn progress(node: &Node, id: &TalkId, takes_for: impl Fn(&Key) -> bool) -> Option<String> {
+    let Delivery { waiting, mailed, holders } = node.delivery(id);
     let state = node.server(id)?;
-    let names: Vec<String> = waiting.iter().map(|key| state.name_of(key)).collect();
-    let who = match names.len() {
-        0 => return None,
-        1..=3 => names.join(", "),
-        more => format!("{} people", more),
+    let who = |people: &[&Key]| match people.len() {
+        1..=3 => people.iter().map(|key| state.name_of(key)).collect::<Vec<_>>().join(", "),
+        more => format!("{more} people"),
     };
+    let rest: Vec<&Key> = waiting.iter().filter(|key| !mailed.contains(key)).collect();
+    if waiting.is_empty() {
+        return None;
+    }
+    if rest.is_empty() {
+        let who = who(&waiting.iter().collect::<Vec<_>>());
+        return Some(format!("Waiting for {who} in the mailbox. You can close Earlybird."));
+    }
+    if node.leaves_mail() && rest.iter().all(|key| takes_for(key)) {
+        return Some(NOT_LEFT_YET.into());
+    }
+    let who = who(&rest);
     Some(match holders {
         0 => format!("Not yet with {who}: sent when you are both here"),
         1 => format!("Not yet with {who}: 1 friend holds a locked copy"),
@@ -411,5 +424,43 @@ impl Render for Picker {
                     ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use earlybird_core::{Node, ParcelKey};
+
+    use super::progress;
+
+    #[test]
+    fn what_we_said_says_where_it_is() {
+        let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let [mut ada, mut bo] = folders.each_ref().map(|folder| Node::open(folder.path()).unwrap());
+        ada.set_display_name("Ada").unwrap();
+        bo.set_display_name("Bo").unwrap();
+        let (server, _) = ada.create_server("Friends").unwrap();
+        bo.join(ada.invite(server, 60_000).unwrap()).unwrap();
+        for _ in 0..2 {
+            let missing = ada.missing_for(&server, &bo.vector(&server));
+            bo.ingest(server, earlybird_core::Checked::all(missing), true).unwrap();
+            std::mem::swap(&mut ada, &mut bo);
+        }
+        let talk = ada.open_talk(bo.me()).unwrap();
+        assert_eq!(progress(&ada, &talk, |_| true), None);
+        ada.post(talk, talk, "hello", None).unwrap();
+        let old = "Not yet with Bo: sent when you are both here";
+        assert_eq!(progress(&ada, &talk, |_| false).unwrap(), old);
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), "Not in the mailbox yet. Keep Earlybird open.");
+        let now = earlybird_core::now_ms();
+        for one in ada.pack(ada.lacking(now)) {
+            ada.was_left(ParcelKey::lock(&one.load).unwrap().0.id, one, now).unwrap();
+        }
+        let left = "Waiting for Bo in the mailbox. You can close Earlybird.";
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), left);
+        // Nothing more is left there once that is turned off.
+        ada.set_leaves_mail(false).unwrap();
+        ada.post(talk, talk, "and this", None).unwrap();
+        assert_eq!(progress(&ada, &talk, |_| true).unwrap(), old);
     }
 }

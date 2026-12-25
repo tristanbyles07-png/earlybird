@@ -14,6 +14,7 @@ What was hard to choose, or would be costly to change: what was chosen, what els
 | [8](0008-video-inside-the-window.md) | Video goes into the window past the interface |
 | [9](0009-noise-is-taken-out-by-a-network.md) | Noise is taken out by a small network on this PC |
 | [10](0010-two-designs.md) | One app, two looks |
+| [11](0011-a-mailbox-for-those-who-are-away.md) | A mailbox for those who are away |
 
 ## Proposing a bigger change
 

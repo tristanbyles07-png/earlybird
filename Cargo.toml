@@ -1,12 +1,13 @@
 [workspace]
 members = [
+    "crates/earlybird-mailbox",
     "crates/earlybird-core",
     "crates/earlybird-net",
     "crates/earlybird-voice",
     "crates/earlybird-screen",
     "crates/earlybird",
 ]
-exclude = ["vendor"]
+exclude = ["vendor", "crates/earlybird-mailbox/worker"]
 resolver = "2"
 
 [workspace.package]

@@ -144,7 +144,7 @@ pub(crate) enum TalkKind {
     Channel,
 }
 
-fn random<const N: usize>() -> Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).map_err(|e| anyhow!("no random numbers: {e}"))?;
     Ok(bytes)
@@ -165,24 +165,34 @@ pub(crate) fn unlock(key: &[u8; 32], locked: &[u8], about: &[u8]) -> Result<Vec<
         .map_err(|_| anyhow!("it does not open"))
 }
 
-/// The key that `from` and `to` both can make, and nobody else, to lock a talk's key for the other. Made with X25519
-/// from their identity keys.
-fn shared_key(secret: &SecretKey, other: &Key, from: &Key, to: &Key, talk: &TalkId) -> Result<[u8; 32]> {
+/// The label for locking a talk's key for one of its people.
+const FOR_ONE: &str = "earlybird 2026-12 talk key for one person";
+
+/// The key that `from` and `to` both can make, and nobody else, to lock something for the other: `label` says what kind of
+/// thing, and `about` which one. Made with X25519 from their identity keys.
+pub(crate) fn shared_key(
+    label: &str,
+    secret: &SecretKey,
+    other: &Key,
+    from: &Key,
+    to: &Key,
+    about: &[u8],
+) -> Result<[u8; 32]> {
     let theirs = PublicKey::from_bytes(other)?.as_verifying_key().to_montgomery();
     let shared = theirs.mul_clamped(secret.as_signing_key().to_scalar_bytes()).to_bytes();
     // From a key made to give the same secret with everyone.
     ensure!(shared != [0; 32], "that is not a proper key");
-    Ok(blake3::derive_key("earlybird 2026-12 talk key for one person", &[shared, *from, *to, *talk].concat()))
+    Ok(blake3::derive_key(label, &[&shared[..], from, to, about].concat()))
 }
 
-fn round_up(text: &[u8]) -> Vec<u8> {
+pub(crate) fn round_up(text: &[u8]) -> Vec<u8> {
     let mut out = (text.len() as u32).to_le_bytes().to_vec();
     out.extend(text);
     out.resize(out.len().next_multiple_of(ROUND), 0);
     out
 }
 
-fn round_down(text: &[u8]) -> Result<&[u8]> {
+pub(crate) fn round_down(text: &[u8]) -> Result<&[u8]> {
     let (length, rest) = text.split_first_chunk::<4>().context("too short")?;
     rest.get(..u32::from_le_bytes(*length) as usize).context("too short")
 }
@@ -338,7 +348,7 @@ impl Talk {
                 let mine = *me.public().as_bytes();
                 let place = people.iter().position(|who| *who == mine);
                 if let Some(locked) = place.and_then(|place| locked.get(place))
-                    && let Ok(wrap) = shared_key(me, &author, &author, &mine, &self.id)
+                    && let Ok(wrap) = shared_key(FOR_ONE, me, &author, &author, &mine, &self.id)
                     && let Ok(key) = unlock(&wrap, locked, &self.id)
                     && let Ok(key) = <[u8; 32]>::try_from(key)
                 {
@@ -398,7 +408,8 @@ impl Talk {
         ensure!(people.len() <= most, "at most {most} people can be in one");
         let key: [u8; 32] = random()?;
         let mine = *me.public().as_bytes();
-        let locked = people.iter().map(|who| lock(&shared_key(me, who, &mine, who, &self.id)?, &key, &self.id));
+        let locked =
+            people.iter().map(|who| lock(&shared_key(FOR_ONE, me, who, &mine, who, &self.id)?, &key, &self.id));
         let locked = locked.collect::<Result<_>>()?;
         self.event(me, Content::Keys { salt, people: people.iter().copied().collect(), locked })
     }

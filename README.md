@@ -5,7 +5,7 @@
 # Earlybird
 
 **Chat, calls, screen sharing and files of any size, straight between you and your friends.**<br>
-No account. No server. No subscription.
+No account. No subscription. Nothing to rent or host.
 
 [![Release](https://img.shields.io/github/v/release/tristanbyles07-png/earlybird?label=download)](https://github.com/tristanbyles07-png/earlybird/releases/latest)
 [![CI](https://github.com/tristanbyles07-png/earlybird/actions/workflows/ci.yml/badge.svg)](https://github.com/tristanbyles07-png/earlybird/actions/workflows/ci.yml)
@@ -22,9 +22,9 @@ One file. Run it, pick a name, invite a friend.
 
 </div>
 
-Most chat apps put a company's computer between you and your friends. Earlybird leaves it out. Your PCs talk to each other
-directly, and everyone in a server keeps a copy of it. There is nothing to rent, nothing to host, and nobody to sell you a
-better picture.
+Most chat apps put a company's computer between you and your friends. With Earlybird your PCs talk to each other directly,
+and everyone in a server keeps a copy of it. There is nothing to rent, nothing to host, and nobody to sell you a better
+picture. Only what a friend missed while they were away waits online, locked so that nobody but them can open it.
 
 > [!NOTE]
 > This is an early version, made for small groups of friends. It has not had an independent security review.
@@ -77,6 +77,11 @@ thing, and Ctrl+K finds any server, channel, person or setting.
 </tr>
 </table>
 
+**Nobody misses anything.** What you say now reaches friends who were away, even if you have left by the time they come back,
+and so do files up to 100 MB. They wait in a [mailbox](docs/mailbox.md) for 30 days at most, locked on your PC before they
+leave it. The mailbox is for the people around whoever publishes Earlybird: friends, friends of friends, and people on the
+same servers. For anyone else, things arrive once both are online.
+
 It also closes at once, plays friends' GIF photos, and lets you put your servers in your own order. All of it is in the
 [changelog](CHANGELOG.md).
 
@@ -87,8 +92,8 @@ It also closes at once, plays friends' GIF photos, and lets you put your servers
 | | |
 |---|---|
 | **Servers and channels** | Replies, reactions, threads, tags, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
-| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, friends you share keep a locked copy for them |
-| **Files and folders** | [Any size](docs/images/files.png), dragged into the chat and never uploaded: friends fetch them straight from your PC. A download that stops goes on where it was |
+| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a locked mailbox |
+| **Files and folders** | [Any size](docs/images/files.png), dragged into the chat and sent straight from your PC. Up to 100 MB also waits, locked, for friends who are away. A download that stops goes on where it was |
 | **Voice** | [Click a channel to join](docs/images/call.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
 | **Screen sharing** | [A screen or one window](docs/images/go-live.png), with its sound, at up to 1440p and 60 frames a second. It uses your graphics card, and adapts when a connection cannot keep up |
 | **All at once** | Files make room for calls and streams on the same connection. On five made-up home connections, streams kept 59 to 60 pictures a second meanwhile. [Measurements](docs/development.md#measured) |
@@ -107,7 +112,7 @@ It also closes at once, plays friends' GIF photos, and lets you put your servers
 | Best stream | 1440p, 60 frames a second | [720p, 30 frames a second](https://support.discord.com/hc/en-us/articles/360040816151), more with Nitro |
 | Private messages | End-to-end encrypted | [Not end-to-end encrypted](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted) |
 | Calls | Encrypted, straight between the people in them | End-to-end encrypted, through Discord's servers |
-| Who has your messages | You and the people you wrote to | Discord |
+| Who has your messages | You and the people you wrote to. For friends who are away, a locked copy waits in a mailbox | Discord |
 | Account | None: a key on your PC | Needed |
 | Code | Open, MIT licence | Closed |
 
@@ -117,12 +122,13 @@ It also closes at once, plays friends' GIF photos, and lets you put your servers
 
 - You need a phone, a Mac, Linux or a browser. Earlybird is for Windows only.
 - You are a crowd. Everyone sends their voice and screen to each person, so it suits a handful of friends in a call.
-- You want files to stay available while you are away. Here the person who shares has to be online.
+- You want large files to stay available while you are away. Up to 100 MB waits for your friends for 30 days. For more, the
+  person who shares has to be online.
 - You need something that security experts have reviewed. Earlybird has not been.
 
 Apps you host yourself, such as [TeamSpeak](https://github.com/teamspeak/teamspeak6-server) or
 [Element with its calls](https://github.com/element-hq/element-call), also take the company out. Someone then has to run or
-rent a server. With Earlybird nobody does.
+rent a server. With Earlybird, none of you does.
 
 ## Get started
 
@@ -166,10 +172,13 @@ flowchart LR
     B <-->|encrypted| C["Cleo's PC<br/>full copy"]
     A <-->|encrypted| C
     R(["Public relay"]) -.-|helps computers find each other,<br/>and carries locked data if they cannot connect| B
+    A -.-|locked, for who is away| M(["Mailbox"])
+    M -.- C
 ```
 
 Everything said on a server is a signed event. Each copy checks the signature and the rules for itself, so all of them
-arrive at the same conversation without anyone in charge. Connections use [iroh](https://www.iroh.computer).
+arrive at the same conversation without anyone in charge. Connections use [iroh](https://www.iroh.computer). For friends who
+are away, things wait in a [mailbox](docs/mailbox.md) online, locked so that only they can open them.
 
 ## Where things are
 
@@ -178,6 +187,7 @@ arrive at the same conversation without anyone in charge. Connections use [iroh]
 | [`crates/earlybird`](crates/earlybird) | The app: its window, its two looks, and tests that click through it |
 | [`crates/earlybird-core`](crates/earlybird-core) | Identity, signed events, rules, storage |
 | [`crates/earlybird-net`](crates/earlybird-net) | Finding friends, syncing, carrying calls and files, looking for updates |
+| [`crates/earlybird-mailbox`](crates/earlybird-mailbox) | The rules of the mailbox, for tests here and for the one online |
 | [`crates/earlybird-voice`](crates/earlybird-voice) | Microphone, speakers, Opus, echo and noise cancelling |
 | [`crates/earlybird-screen`](crates/earlybird-screen) | Capture, H.264, the viewer |
 | [`docs`](docs/README.md) | The guide, privacy, how it is built, and why |

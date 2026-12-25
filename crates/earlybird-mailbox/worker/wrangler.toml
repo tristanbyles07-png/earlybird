@@ -1,0 +1,25 @@
+# Nothing in here is secret. See docs/mailbox.md for how to put it online.
+name = "earlybird-mailbox"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# Addresses are not written down anywhere but in Cloudflare's own counts.
+[observability]
+enabled = false
+
+[build]
+command = "worker-build --release"
+
+[triggers]
+# Clears away what is too old, every hour.
+crons = ["17 * * * *"]
+
+[[d1_databases]]
+binding = "TABLES"
+database_name = "earlybird-mailbox"
+# Which one is only known once it has been made.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "PIECES"
+bucket_name = "earlybird-mailbox"
