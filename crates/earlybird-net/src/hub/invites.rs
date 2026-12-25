@@ -120,7 +120,7 @@ impl Hub {
         let peers = lock(&self.peers);
         let Some(peer) = peers.get(key) else { return };
         if let Some(said) = lock(&self.shared.node).friend_news_for(key) {
-            let _ = peer.frames.send(Frame::Friend(said));
+            peer.frames.send(Frame::Friend(said));
         }
     }
 

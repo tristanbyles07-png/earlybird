@@ -27,13 +27,13 @@ impl Node {
         ensure!(!data.is_empty() && data.len() <= MAX_PICTURE_BYTES, "that picture is too large");
         let id = picture_id(data);
         self.store.add_picture(&id, data)?;
-        self.held.insert(id);
+        self.held.insert(id, data.len() as u64);
         Ok(id)
     }
 
     /// Returns the events that tell each server about our new pictures.
     pub fn set_my_pictures(&mut self, pictures: Pictures) -> Result<Vec<(ServerId, SignedEvent)>> {
-        ensure!(pictures.ids().all(|id| self.held.contains(&id)), "that picture is missing");
+        ensure!(pictures.ids().all(|id| self.held.contains_key(&id)), "that picture is missing");
         self.store.set_meta(PICTURES, &postcard::to_stdvec(&pictures)?)?;
         let mut events = Vec::new();
         for server in self.my_servers() {
@@ -78,7 +78,7 @@ impl Node {
         let before = equipped.len();
         equipped.retain(|one| (one.kind, one.file) != (custom.kind, custom.file));
         if equipped.len() == before {
-            ensure!(self.held.contains(&custom.file), "it has not arrived yet, try again in a moment");
+            ensure!(self.held.contains_key(&custom.file), "it has not arrived yet, try again in a moment");
             equipped.push(custom.clone());
         }
         self.store.set_meta(EQUIPPED, &postcard::to_stdvec(&equipped)?)
@@ -86,7 +86,7 @@ impl Node {
 
     pub fn picture(&self, id: &PictureId) -> Option<Vec<u8>> {
         // The screen asks at every draw while one is on its way, so "no" has to be quick.
-        if !self.held.contains(id) {
+        if !self.held.contains_key(id) {
             return None;
         }
         self.store.picture(id).ok().flatten()
@@ -96,8 +96,15 @@ impl Node {
     pub fn missing_pictures(&self) -> Vec<(PictureId, Vec<Key>)> {
         let me = self.me();
         let mut missing: BTreeMap<PictureId, Vec<Key>> = BTreeMap::new();
+        if self.is_full() {
+            return Vec::new();
+        }
         for state in self.places() {
-            for id in state.files().filter(|id| !self.held.contains(id)) {
+            let here: BTreeSet<PictureId> = state.files().filter(|id| self.held.contains_key(id)).collect();
+            if here.iter().filter_map(|id| self.held.get(id)).sum::<u64>() >= self.gate.limits.pictures {
+                continue;
+            }
+            for id in state.files().filter(|id| !self.held.contains_key(id)) {
                 let whose =
                     state.pictures.iter().filter(|(_, p)| p.ids().any(|theirs| theirs == id)).map(|(key, _)| key);
                 let holders = missing.entry(id).or_default();
@@ -109,7 +116,7 @@ impl Node {
             }
         }
         for friend in self.friends() {
-            for id in Self::pictures_wanted(friend).filter(|id| !self.held.contains(id)) {
+            for id in Self::pictures_wanted(friend).filter(|id| !self.held.contains_key(id)) {
                 let holders = missing.entry(id).or_default();
                 holders.retain(|key| *key != friend.key);
                 holders.insert(0, friend.key);
@@ -142,7 +149,7 @@ impl Node {
         used.extend(self.places().flat_map(ServerState::files));
         used.extend(self.equipped().iter().map(|custom| custom.file));
         used.extend(self.friends().flat_map(Self::pictures_wanted));
-        let old: Vec<PictureId> = self.held.difference(&used).copied().collect();
+        let old: Vec<PictureId> = self.held.keys().filter(|id| !used.contains(*id)).copied().collect();
         for id in old {
             self.store.remove_picture(&id)?;
             self.held.remove(&id);

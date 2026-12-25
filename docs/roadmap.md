@@ -20,8 +20,8 @@ use.
 - **Files:** whoever has a file helps to pass it on. [Why not yet](decisions/0004-files-come-from-the-sharer.md)
 - **Add-ons:** small programs that add a button, a panel or a game to a server. They would run walled off, and get only what
   each person agrees to. How is still to be [written down](decisions/README.md#proposing-a-bigger-change) first
-- **Trust:** updates signed with a key kept off GitHub, a signed program that Windows does not warn about, limits on how much
-  a member can send, and an independent security review
+- **Trust:** updates signed with a key kept off GitHub, a signed program that Windows does not warn about, and an
+  independent security review
 
 ## Built
 
@@ -55,6 +55,7 @@ use.
 - [x] Themes that set every colour, custom emoji and stickers, and profile cards to share
 - [x] The game or music you are on, if you turn it on
 - [x] Any conversation in a window of its own
+- [x] Limits on what others can make you keep, so that nobody can fill your disk
 - [x] Updates from a pop-up, an app that installs itself, and opening where you left it
 
 ## Left out on purpose

@@ -13,6 +13,7 @@ mod copy;
 mod friends;
 mod joining;
 mod kept;
+mod limits;
 mod mail;
 mod pictures;
 mod shares;
@@ -35,6 +36,7 @@ pub use talks::{CheckedLetters, Delivery, Letter};
 
 use copy::ServerData;
 use joining::looking_key;
+use limits::Gate;
 
 use crate::event::side_by_side;
 use crate::store::Store;
@@ -68,8 +70,8 @@ pub struct Node {
     secret: SecretKey,
     servers: BTreeMap<ServerId, ServerData>,
     pending: BTreeMap<ServerId, Invite>,
-    /// Which pictures the store holds.
-    held: BTreeSet<PictureId>,
+    /// Which pictures the store holds, and how large they are.
+    held: BTreeMap<PictureId, u64>,
     talks: Talks,
     mail: Mail,
     friends: BTreeMap<Key, Friend>,
@@ -80,6 +82,7 @@ pub struct Node {
     catching_up: BTreeMap<ServerId, Option<u64>>,
     /// The order we gave our servers. Those that are not in it go last.
     order: Vec<ServerId>,
+    gate: Gate,
 }
 
 impl Node {
@@ -101,7 +104,7 @@ impl Node {
             data.arriving = store.meta(&arriving_key(server))?.is_some();
             data.rebuild(*server);
         }
-        let held = store.picture_ids()?;
+        let held = store.picture_sizes()?;
         let talks = Talks::open(&store, &secret)?;
         let mail = Mail::open(&store)?;
         let friends = store.friends()?.into_iter().map(|friend| (friend.key, friend)).collect();
@@ -123,6 +126,7 @@ impl Node {
             looking,
             catching_up,
             order: Vec::new(),
+            gate: Gate::new(dir),
         };
         node.order = node.setting(ORDER).map_or_else(Vec::new, |kept| kept.split(' ').filter_map(server_id).collect());
         node.dress_talks();

@@ -12,6 +12,9 @@
 
 ### Better
 
+- Nobody can fill your disk any more: there is a limit to what one person can make you keep, and nothing is taken in while
+  your disk is nearly full. What you miss that way arrives later
+- Someone with a very slow connection no longer makes Earlybird use more and more memory
 - In Skies, a screen you watch has round corners, like the rest of the app
 
 ### Fixed

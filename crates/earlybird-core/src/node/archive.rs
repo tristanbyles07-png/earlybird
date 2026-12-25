@@ -112,7 +112,7 @@ impl Node {
         for picture in archive.pictures.iter().filter(|data| !data.is_empty() && data.len() <= MAX_PICTURE_BYTES) {
             self.add_picture(picture)?;
         }
-        self.ingest(server, archive.events, false)?;
+        self.take_in(server, archive.events, false, false)?;
         self.forget_old_pictures()?;
         Ok(server)
     }

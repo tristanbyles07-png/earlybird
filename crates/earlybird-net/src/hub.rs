@@ -24,14 +24,13 @@ use earlybird_core::priority::{Punctual, ahead_of_others};
 use earlybird_core::{EventId, Invite, Key, PictureId, SecretKey, ServerId};
 use iroh::endpoint::{Connection, PortmapperConfig, QuicTransportConfig, RelayMode, VarInt, presets};
 use iroh::{Endpoint, EndpointAddr};
-use tokio::sync::mpsc;
 
 use crate::book::Book;
 use crate::line::DATAGRAMS_WAITING;
 use crate::mail::Mail;
+use crate::outbox::Outbox;
 use crate::pacing::Pacing;
 use crate::voice::Datagram;
-use crate::wire::Frame;
 use crate::{AudioQueues, Command, Mailbox, Reach, Shared, Update, files as sharing, lock};
 
 pub(crate) use mail::{MailBoard, Standing};
@@ -58,7 +57,7 @@ const MAX_DIAL_WAIT: Duration = Duration::from_secs(60);
 const MAX_FETCHING: usize = 4;
 
 struct Peer {
-    frames: mpsc::UnboundedSender<Frame>,
+    frames: Outbox,
     connection: Connection,
     dialer: Key,
     since: Instant,
@@ -113,6 +112,10 @@ struct Hub {
     post: mail::Post,
     /// Something may have been shared, or taken back.
     news: AtomicBool,
+    /// Whether the disk was too full to take anything in, when we last looked.
+    full: AtomicBool,
+    /// Whose events went over the limits since we started, so that it is said once.
+    over: Mutex<BTreeSet<(ServerId, Key)>>,
 }
 
 pub(crate) fn run(
@@ -187,6 +190,8 @@ pub(crate) fn run(
             punctual: Mutex::default(),
             post: mail::Post::new(mail),
             news: AtomicBool::new(true),
+            full: AtomicBool::new(false),
+            over: Mutex::default(),
         });
         *lock(&hub.shared.address) = Some(hub.address());
         let _ = ready.send(Ok(()));
@@ -358,8 +363,11 @@ impl Hub {
                         self.tell_status();
                         self.forget_statuses();
                     }
+                    self.look_at_disk();
                     if ticks.is_multiple_of(RESYNC_TICKS) {
                         self.hello_all();
+                        // For those who had no room for all of it.
+                        self.deliver();
                     }
                 }
             }
@@ -375,6 +383,17 @@ impl Hub {
         leaving.abort();
         self.last_mail().await;
         let _ = tokio::time::timeout(Duration::from_secs(2), self.endpoint.close()).await;
+    }
+
+    /// Says so when the disk is too full to take anything in, and asks for what was missed once it is not.
+    fn look_at_disk(&self) {
+        let full = lock(&self.shared.node).is_full();
+        if self.full.swap(full, Ordering::Relaxed) != full {
+            let _ = self.updates.try_send(Update::DiskFull(full));
+            if !full {
+                self.hello_all();
+            }
+        }
     }
 
     fn address(&self) -> EndpointAddr {

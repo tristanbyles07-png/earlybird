@@ -79,7 +79,11 @@ does not.
   the file, such as where a photo was taken, stay with you.
 - **Copies stay made:** deleting, kicking or banning stops well-behaved copies
   from showing or sending things. It cannot erase what someone already received.
-- There are no limits yet on how much a member can send, so a hostile member
-  could fill your disk.
+- **What others can make you keep** has limits, so that a hostile member cannot
+  fill your disk. From one person that is 16 MB of a day's messages, and 128 MB on
+  one server in all. The pictures, emoji and sounds of one server get 256 MB. With
+  less than 512 MB free on your disk, nothing from others is taken in until there
+  is room, and Earlybird tells you. What is over a limit is not lost: it is asked
+  for again later.
 - The app may ask your router to open a port (UPnP) so friends can reach you
   directly.

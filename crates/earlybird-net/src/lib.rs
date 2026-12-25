@@ -12,6 +12,7 @@ mod homes;
 mod hub;
 mod line;
 mod mail;
+mod outbox;
 mod pacing;
 mod picture;
 mod screen;
@@ -67,6 +68,10 @@ pub enum Update {
     Friend(Key, FriendNews),
     /// We are no longer let into the call we were a guest in.
     VisitOver,
+    /// The disk is too full to take anything in from others, or no longer is.
+    DiskFull(bool),
+    /// Someone sends more on a server than we take in for now. Said once.
+    TooMuch(ServerId, Key),
 }
 
 pub(crate) enum Command {

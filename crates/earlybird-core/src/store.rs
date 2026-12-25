@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -347,9 +347,9 @@ impl Store {
         rows.map(|bytes| Ok(postcard::from_bytes(&bytes?)?)).collect()
     }
 
-    pub fn picture_ids(&self) -> Result<BTreeSet<PictureId>> {
-        let mut query = self.db.prepare("SELECT id FROM pictures")?;
-        let rows = query.query_map([], |r| r.get(0))?;
+    pub fn picture_sizes(&self) -> Result<BTreeMap<PictureId, u64>> {
+        let mut query = self.db.prepare("SELECT id, length(data) FROM pictures")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.unsigned_abs())))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

@@ -91,7 +91,7 @@ impl Hub {
 
     fn say(&self, key: &Key, said: GuestSaid) {
         if let Some(peer) = lock(&self.peers).get(key) {
-            let _ = peer.frames.send(Frame::Guest(said));
+            peer.frames.send(Frame::Guest(said));
         }
     }
 
@@ -316,7 +316,7 @@ impl Hub {
         }
         for (key, people) in news {
             if let (Some(peer), Some(guest)) = (peers.get(&key), board.guests.get_mut(&key)) {
-                let _ = peer.frames.send(Frame::Guest(GuestSaid::People(people.clone())));
+                peer.frames.send(Frame::Guest(GuestSaid::People(people.clone())));
                 guest.told = people;
             }
         }

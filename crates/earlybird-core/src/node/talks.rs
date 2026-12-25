@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::Node;
+use super::limits::weight;
 use super::mail::Place;
 use super::sync::MAX_CLOCK_SKEW_MS;
 use crate::event::side_by_side;
@@ -51,6 +52,8 @@ pub(crate) struct Talks {
     all: BTreeMap<TalkId, Talk>,
     /// Which talk each event belongs to.
     filed: HashMap<EventId, TalkId>,
+    /// What each person's events take, for the limits.
+    pub(super) sizes: HashMap<Key, u64>,
     /// Who has yet to say they have an event.
     pub(super) owed: BTreeMap<EventId, BTreeSet<Key>>,
     pub(super) held: BTreeMap<EventId, Held>,
@@ -80,6 +83,7 @@ impl Talks {
         for event in store.talk_events()? {
             let Ok(event) = CheckedTalk::stored(event) else { continue };
             talks.filed.insert(event.id, event.body.talk);
+            *talks.sizes.entry(event.body.author).or_default() += weight(&event.event);
             found.entry(event.body.talk).or_default().push(event);
         }
         for (id, events) in found {
@@ -301,6 +305,7 @@ impl Node {
         let mut by_talk: BTreeMap<TalkId, Vec<CheckedTalk>> = BTreeMap::new();
         for event in events {
             self.talks.filed.insert(event.id, event.body.talk);
+            *self.talks.sizes.entry(event.body.author).or_default() += weight(&event.event);
             by_talk.entry(event.body.talk).or_default().push(event);
         }
         let mut owed = Vec::new();
@@ -390,7 +395,7 @@ impl Node {
     pub fn take_letters(&mut self, from: Key, letters: CheckedLetters) -> Result<(Vec<EventId>, bool)> {
         let me = self.me();
         let (known, contacts) = (self.people(), self.contacts());
-        if !contacts.contains(&from) {
+        if !contacts.contains(&from) || self.is_full() {
             return Ok((Vec::new(), false));
         }
         let latest_allowed = now_ms() + MAX_CLOCK_SKEW_MS;
@@ -398,13 +403,18 @@ impl Node {
         for (event, to) in letters.0 {
             let CheckedTalk { id, body: TalkBody { talk, author, ts, .. }, .. } = &event;
             if to.contains(&me) {
+                let filed = self.talks.filed.contains_key(id);
+                if !filed && !self.takes_letter(*author, contacts.contains(author), *ts, &event.event) {
+                    // Not thanked for, so that it comes again.
+                    continue;
+                }
                 // Thanked for even if we do not want it, or it would keep coming.
                 got.push(*id);
                 let there = self.talks.all.get(talk);
                 let expected = there.is_some_and(|talk| talk.people().contains(&me)) || known.contains(author);
                 let started = there.is_none_or(|t| !t.people().is_empty() || t.events.len() < MAX_WITHOUT_START);
                 let ours = author == &me;
-                if *ts <= latest_allowed && (expected || ours) && started && !self.talks.filed.contains_key(id) {
+                if *ts <= latest_allowed && (expected || ours) && started && !filed {
                     new.push(event);
                 }
             } else if self.hold(from, event.id, event.event, &to)? {

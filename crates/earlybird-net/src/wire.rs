@@ -45,6 +45,26 @@ pub(crate) enum Frame {
     Guest(GuestSaid),
 }
 
+impl Frame {
+    /// About how many bytes it takes.
+    pub fn size(&self) -> usize {
+        let events = |events: &mut dyn Iterator<Item = &SignedEvent>| -> usize {
+            events.map(|event| event.bytes.len() + event.sig.len() + 100).sum()
+        };
+        200 + match self {
+            Self::Events { events: all, .. } => events(&mut all.iter()),
+            Self::Letters(all) => {
+                events(&mut all.iter().map(|letter| &letter.event)) + all.iter().map(|l| l.to.len() * 32).sum::<usize>()
+            }
+            Self::Hello { wants, .. } => wants.iter().map(|want| 500 + want.have.len() * 40).sum(),
+            Self::Peers(hints) => hints.iter().map(|(_, hint)| 32 + hint.len()).sum(),
+            Self::Talks(counts) => counts.len() * 40,
+            Self::Got(ids) => ids.len() * 32,
+            Self::Friend(_) | Self::Guest(_) => 1000,
+        }
+    }
+}
+
 pub(crate) async fn write_frame(send: &mut SendStream, frame: &Frame) -> Result<()> {
     let bytes = postcard::to_stdvec(frame)?;
     ensure!(bytes.len() <= MAX_FRAME, "too much to send at once");

@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use earlybird_core::Key;
 use iroh::endpoint::Connection;
 use iroh::{EndpointAddr, PublicKey};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::Semaphore;
 
 use super::{ALPN, Dial, Hub, Peer, parse_address};
-use crate::wire::{Frame, read_frame, write_frame};
+use crate::outbox::Outbox;
+use crate::wire::{read_frame, write_frame};
 use crate::{files, lock, picture};
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -71,14 +72,14 @@ impl Hub {
         let key = *connection.remote_id().as_bytes();
         let streams = if we_dialed { connection.open_bi().await } else { connection.accept_bi().await };
         let Ok((mut send, mut recv)) = streams else { return };
-        let (frames, mut queue) = mpsc::unbounded_channel();
+        let (frames, mut queue) = Outbox::new(Some(connection.clone()));
         let dialer = if we_dialed { self.me } else { key };
         let Some(serial) = self.register(key, frames, connection.clone(), dialer) else {
             connection.close(0u32.into(), b"already connected");
             return;
         };
         let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
+            while let Some(frame) = queue.next().await {
                 if write_frame(&mut send, &frame).await.is_err() {
                     break;
                 }
@@ -146,13 +147,7 @@ impl Hub {
     /// Keeps one connection per peer. When both sides dialed at once, both keep
     /// the one dialed by the smaller key. Someone who dials later than that has
     /// lost the old one, as when their PC died: we may not have noticed yet.
-    fn register(
-        &self,
-        key: Key,
-        frames: mpsc::UnboundedSender<Frame>,
-        connection: Connection,
-        dialer: Key,
-    ) -> Option<u64> {
+    fn register(&self, key: Key, frames: Outbox, connection: Connection, dialer: Key) -> Option<u64> {
         let mut peers = lock(&self.peers);
         if let Some(old) = peers.get(&key) {
             let at_once = old.dialer != dialer && old.since.elapsed() < AT_ONCE;

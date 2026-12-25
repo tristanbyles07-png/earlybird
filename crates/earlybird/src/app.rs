@@ -147,6 +147,17 @@ pub const BACKED_UP: &str = "backed-up";
 const ALWAYS_MOVE: &str = "photos/always-move";
 
 /// When we last saw a channel, so later messages count as unread.
+fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
+    let note = if full {
+        let text =
+            "Your disk is nearly full. What others write arrives once there is room again, half a gigabyte at least.";
+        Notification::warning(text).autohide(false)
+    } else {
+        Notification::info("There is room on your disk again. What you missed is on its way.")
+    };
+    window.push_notification(note, cx);
+}
+
 fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
     let stored = |key: String| node.setting(&key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     stored(format!("read/{}", hex(channel))).max(stored(format!("joined/{}", hex(server))))
@@ -344,6 +355,7 @@ impl Earlybird {
                 // Take everything waiting, then redraw once.
                 let (mut joined, mut sounds, mut friends) = (Vec::new(), Vec::new(), Vec::new());
                 let (mut changed, mut files, mut put_out) = (false, false, false);
+                let (mut full, mut too_much) = (None, Vec::new());
                 let mut next = Some(first);
                 while let Some(update) = next {
                     match update {
@@ -355,6 +367,8 @@ impl Earlybird {
                         Update::Sound(sound) => sounds.push(sound),
                         Update::Friend(key, news) => friends.push((key, news)),
                         Update::VisitOver => put_out = true,
+                        Update::DiskFull(is) => full = Some(is),
+                        Update::TooMuch(server, key) => too_much.push((server, key)),
                         Update::Changed => changed = true,
                     }
                     next = updates.try_recv().ok();
@@ -372,6 +386,12 @@ impl Earlybird {
                             let text = "You were put out of the call, or your invitation has run out.";
                             window.push_notification((NotificationType::Info, text), cx);
                         }
+                        if let Some(full) = full {
+                            on_disk_full(full, window, cx);
+                        }
+                        for (server, who) in too_much {
+                            this.on_too_much(server, &who, window, cx);
+                        }
                         if changed {
                             this.on_updates(joined, window, cx);
                         }
@@ -382,6 +402,17 @@ impl Earlybird {
                 }
             }
         })
+    }
+
+    fn on_too_much(&self, server: ServerId, who: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.client.node();
+        let Some(state) = node.server(&server).filter(|state| state.names.contains_key(who)) else { return };
+        let text = format!(
+            "{} is sending more on {} than Earlybird takes in at once. The rest comes later.",
+            state.name_of(who),
+            state.name
+        );
+        window.push_notification(Notification::warning(text), cx);
     }
 
     /// Said at each start, until there is a backup, to anyone with something to lose.
