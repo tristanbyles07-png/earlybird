@@ -14,6 +14,11 @@
 
 - In Skies, a screen you watch has round corners, like the rest of the app
 
+### Fixed
+
+- In Skies, the three buttons in the corner of the window did nothing: minimize, maximize and close. They work again, and in
+  both looks they now also work while a dialog is open
+
 ### Changed
 
 - The cross in the corner closes Earlybird, unless you choose otherwise. Before, it went on by the clock, which was easy to

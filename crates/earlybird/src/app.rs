@@ -1050,6 +1050,7 @@ impl Render for Earlybird {
             .text_size(px(14.))
             .child(frame)
             .children(mirror::view(self))
+            .children((window.has_active_dialog(cx) && !window.is_fullscreen()).then(skies::frame::over_dialog))
             .child(crate::files::notice_files_held());
         #[cfg(feature = "driver")]
         let page = page.on_key_down(crate::files::stand_in_for_a_hand);

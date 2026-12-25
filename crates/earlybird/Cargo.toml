@@ -58,6 +58,10 @@ name = "background"
 required-features = ["driver"]
 
 [[test]]
+name = "buttons"
+required-features = ["driver"]
+
+[[test]]
 name = "calls"
 required-features = ["driver"]
 

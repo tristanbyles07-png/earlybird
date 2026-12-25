@@ -271,7 +271,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .items_center()
         .gap(px(6.))
         .text_color(style.ink)
-        .child(hold())
+        .children(handle())
         .child(above(crow))
         .child(name)
         .child(div().flex_1())
@@ -279,12 +279,18 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .child(above(light))
         .children(people)
         .children(ours.into_iter().flatten())
-        .child(window_buttons())
 }
 
-/// Held here, the window moves.
-fn hold() -> impl IntoElement {
-    div().id("top").absolute().inset_0().window_control_area(WindowControlArea::Drag)
+/// The buttons of the window, and what it is moved by. Windows is told the first of these that is under the pointer, so
+/// the buttons do nothing unless they come first.
+fn handle() -> [AnyElement; 2] {
+    let hold = div().id("top").absolute().inset_0().window_control_area(WindowControlArea::Drag);
+    [window_buttons().into_any_element(), hold.into_any_element()]
+}
+
+/// The buttons of the window once more, over a dialog: that covers those in the bar, and one can always close a window.
+pub fn over_dialog() -> impl IntoElement {
+    deferred(window_buttons().id("over-dialog").text_color(white()).occlude())
 }
 
 fn window_buttons() -> Div {
@@ -294,7 +300,7 @@ fn window_buttons() -> Div {
 
 /// A top with nothing in it but what moves and closes the window.
 pub fn bare_top() -> Div {
-    div().relative().flex_none().h(px(34.)).w_full().text_color(white()).child(hold()).child(window_buttons())
+    div().relative().flex_none().h(px(34.)).w_full().text_color(white()).children(handle())
 }
 
 /// Looks like a box to search in, and opens the list of places to go to.
