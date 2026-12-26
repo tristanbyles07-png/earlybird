@@ -151,7 +151,9 @@ fn a_right_click_shows_what_can_be_done() {
     ada.right_click("Member Bo");
     ada.picture("person");
     ada.choose("Message");
-    until("a conversation with Bo", || ada.shows("Conversation Bo"));
+    // Without leaving the server.
+    until("a conversation with Bo", || ada.shows("Private with Bo"));
+    assert!(ada.shows("Channel lobby"));
 }
 
 #[test]

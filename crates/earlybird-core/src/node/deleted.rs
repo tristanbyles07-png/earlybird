@@ -53,7 +53,7 @@ impl Node {
         rest.rebuild(server);
         self.store.remove_events(&server, &ids)?;
         self.servers.insert(server, rest);
-        Ok(())
+        self.tidy_reads()
     }
 
     /// Whether someone was on a server when it was deleted, or was let in by someone who was, and is to be told so.

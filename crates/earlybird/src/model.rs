@@ -1,5 +1,7 @@
 //! What the chat shows, worked out from a server's state. No drawing here.
 
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
 use earlybird_core::{
     AssetKind, Bird, EventId, Friend, Key, Message, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
@@ -8,6 +10,7 @@ use gpui_kit::SharedString;
 
 use crate::format::local;
 use crate::roles::{self, Sight, Tint};
+use crate::seen::{self, Reader};
 use crate::tags;
 
 /// Messages from one person closer together than this share one header.
@@ -97,6 +100,8 @@ pub struct MessageRow {
     pub can_delete: bool,
     pub pinned: bool,
     pub can_pin: bool,
+    /// For whom this is the last of ours that they have read, and when they did.
+    pub seen: Vec<Reader>,
 }
 
 /// A message in words alone, with the names of the emoji and stickers in it, and of whoever it tags.
@@ -142,6 +147,7 @@ pub fn rows(
     let may_pin = may_delete || *channel == state.id;
     let is_new = |message: &&Message| message.author != *me && new_after.is_some_and(|after| message.ts > after);
     let first_new = messages.iter().find(is_new).map(|message| message.id);
+    let mut last_read: HashMap<EventId, Vec<Reader>> = seen::last_read(node, state, messages).into_iter().collect();
     let mut previous: Option<(Key, u64, NaiveDate)> = None;
     for message in &messages[hidden..] {
         let day = local(message.ts).date_naive();
@@ -184,6 +190,7 @@ pub fn rows(
             can_delete: message.author == *me || may_delete,
             pinned: state.is_pinned(&message.id),
             can_pin: may_pin,
+            seen: last_read.remove(&message.id).unwrap_or_default(),
         })));
     }
     rows

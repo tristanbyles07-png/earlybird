@@ -46,7 +46,7 @@ fn everything_is_still_there() {
     until("Bo's profile opens", || ada.part("message").is_some());
     pause(300);
     ada.press("message");
-    until("Ada is where she can write to Bo", || ada.shows("Conversation Bo"));
+    until("Ada is where she can write to Bo", || ada.shows("Private with Bo"));
     say(&ada, "just between us");
     bo.go_home();
     until("Bo is told", || bo.shows("Conversation Ada"));

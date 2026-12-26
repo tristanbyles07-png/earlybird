@@ -13,6 +13,7 @@ mod deleted;
 mod limits;
 mod locking;
 mod mail;
+mod reads;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 

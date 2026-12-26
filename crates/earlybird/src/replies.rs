@@ -154,6 +154,9 @@ impl Earlybird {
         let only = new.next().is_some_and(|message| message.id == id) && new.next().is_none();
         drop(new);
         if only && unread(&node, &server, &channel) == 1 {
+            drop(node);
+            self.tell_read(server, channel);
+            let node = self.client.node();
             let _ = node.set_setting(&format!("read/{}", hex(&channel)), &ts.to_string());
         }
     }

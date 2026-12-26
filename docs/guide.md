@@ -56,6 +56,24 @@ What was said where you are comes first. It only looks on your PC.
 To keep a message at hand, point at it, click the three dots and then **Pin message**. Everyone in the channel
 finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
 
+**Private messages beside a server** come with the speech bubble at the top right, or with
+Ctrl+Shift+P. In Simple the button says **Private**. They slide in at the right edge, and the
+rest makes room. Click somebody to read and write there while the server stays open, the arrow
+to go back to all of them, and the two arrows to give the conversation the whole window. They
+stay there while you go elsewhere, until you close them. In a small window, the people on the
+server fold away in the meantime.
+
+**Who has read a message** is said below it: with one other person when they did, with more
+who they are. It stands below the last of your messages that somebody has read, so whatever is
+above it they have read too. Click it for everybody and the time, or right-click any message
+of yours and choose **Seen by**.
+
+- Only whoever wrote a message is told, and only once you are both online.
+- Marking something as read without opening it tells nobody.
+- Friends with version 0.3.0 or older never show up there.
+- To keep it to yourself, turn it off in **Settings → Privacy and network**. Then you do not
+  see it from others either.
+
 A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
 the call's buttons below. Anywhere else, the top of the window says which one you are in,
 with the microphone and **Leave**. A click there goes back.
@@ -409,6 +427,7 @@ These are the usual ones:
 | Ctrl++, Ctrl+-, Ctrl+0 | Everything larger, smaller, or as usual |
 | Shift+Esc | Mark the whole server as read |
 | Ctrl+U | Show or hide the members |
+| Ctrl+Shift+P | Private messages beside a server, or away again |
 | Ctrl+B | In Simple: the list of all places |
 | Ctrl+Shift+B | In Simple: another conversation beside this |
 | Ctrl+Shift+M | Mute |

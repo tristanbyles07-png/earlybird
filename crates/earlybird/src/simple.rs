@@ -27,7 +27,7 @@ use crate::ease::Ease;
 use crate::format::colour_among;
 use crate::sidebar::COLUMN;
 use crate::theme::{self, Palette, coloured, palette, within};
-use crate::{chat, friends, home, pages, sidebar, talks, voice};
+use crate::{aside, chat, friends, home, pages, sidebar, talks, voice};
 
 /// The setting for a list that stays, and that for conversations without the colours of their servers.
 const LIST: &str = "simple/list";
@@ -102,7 +102,8 @@ impl Earlybird {
         Some(theme::usual(cx).bar_of(hue, cx.theme().is_dark()))
     }
 
-    fn home_colours(&self, cx: &App) -> Option<Palette> {
+    /// Those of what stands beside no server in particular.
+    pub fn home_colours(&self, cx: &App) -> Option<Palette> {
         self.is_colourful(cx).then(|| theme::usual(cx).page_of(morning(), cx.theme().is_dark()))
     }
 
@@ -201,6 +202,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         let colours = app.home_colours(cx);
         body.child(coloured(colours, list(app))).child(middle(app).child(page))
     };
+    let body = aside::beside(app, body, cx);
     div().size_full().flex().flex_col().children(bar).child(body).into_any_element()
 }
 

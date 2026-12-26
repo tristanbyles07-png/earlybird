@@ -99,7 +99,7 @@ impl Earlybird {
 
     /// Whether what is half written here is kept: not in a window of its own, which may show the same conversation.
     fn keeps_written(&self) -> bool {
-        self.main.is_none() || self.is_column()
+        self.main.is_none() || self.is_inside()
     }
 
     /// Keeps what is in the message box, for when this channel is opened again. A window of its own keeps nothing.

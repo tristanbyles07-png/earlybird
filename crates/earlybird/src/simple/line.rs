@@ -93,7 +93,7 @@ fn head(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlyb
     let words = words.when(has_list, |this| {
         this.cursor_pointer().on_click(cx.listener(|app, _, window, cx| app.toggle_list(window, cx)))
     });
-    let faces = (whole && app.room.width >= px(1000.) && !here.is_empty())
+    let faces = (whole && app.wide() >= 1000. && !here.is_empty())
         .then(|| div().flex_none().mr_2().child(faces(app, 30., 190., p.bright, here, HERE, cx)));
     let tools = tools(app, server, shape, cx);
     let bar = div().flex_none().flex().items_center().gap_1();
@@ -125,7 +125,7 @@ fn head(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlyb
 fn tools(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlybird>) -> Div {
     let p = palette(cx);
     let all = shape != Shape::Column;
-    let members = hint(if app.show_members { "Hide members" } else { "Show members" }, Does::Members, cx);
+    let members = hint(if app.members_shown() { "Hide members" } else { "Show members" }, Does::Members, cx);
     div()
         .flex_none()
         .flex()
@@ -141,7 +141,7 @@ fn tools(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Early
             let talk = talks::tools(app, server, cx).into_iter().map(|button| button.text_color(p.secondary));
             this.children(channels::tools(app, server, cx)).children(talk).child(
                 tool("toggle-members", IconName::Users, members)
-                    .text_color(if app.show_members { p.bright } else { p.secondary })
+                    .text_color(if app.members_shown() { p.bright } else { p.secondary })
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))),
             )
         })
@@ -379,10 +379,18 @@ fn bar(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlybi
 }
 
 /// All that is below the messages.
-fn foot(app: &Earlybird, server: ServerId, shape: Shape, colours: Option<Palette>, cx: &mut Context<Earlybird>) -> Div {
+pub fn foot(
+    app: &Earlybird,
+    server: ServerId,
+    shape: Shape,
+    colours: Option<Palette>,
+    cx: &mut Context<Earlybird>,
+) -> Div {
     let p = palette(cx);
     let whole = shape == Shape::Whole;
     let aside = if whole { 30. } else { 12. };
+    // At the edge it stands level with the one of the rest.
+    let under = if app.is_aside() { 21. } else { aside * 0.7 };
     let (progress, private) = chat::on_its_way(app);
     let locked = (private && shape != Shape::Column).then_some("End-to-end encrypted");
     let below = progress.is_some() || locked.is_some();
@@ -401,7 +409,7 @@ fn foot(app: &Earlybird, server: ServerId, shape: Shape, colours: Option<Palette
         .flex_none()
         .px(px(aside))
         .pt(px(4.))
-        .pb(px(if below { 8. } else { aside * 0.7 }))
+        .pb(px(if below { 8. } else { under }))
         .children(call.map(|call| div().pb(px(10.)).child(call)))
         .children(new)
         .child(match chat::unwritable(app, server, cx) {

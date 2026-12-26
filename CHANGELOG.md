@@ -4,6 +4,13 @@
 
 ### New
 
+- Private messages beside a server. The speech bubble at the top, or Ctrl+Shift+P, slides them in at the right edge, and the
+  rest of the window makes room. They stay while you go from channel to channel and server to server. "Message" on
+  somebody's profile and a click on a notice about a private message open there too, so that you stay where you are
+- See who has read what you wrote, and when. It says so below the last message each of them has read. Click it for
+  everybody, or right-click a message and choose "Seen by". Only whoever wrote a message is told. If you would rather
+  not, turn it off in Settings, under Privacy and network: then you do not see it from others either. Friends with 0.3.0
+  or older neither tell nor see it until they update
 - Simple is a new look, no longer a small copy of others. Each server has a colour of its own, and fills the window with it
   - **One line.** A conversation has the whole window, and one large, light line below it. Write there, or write the first
     letters of a place and press Tab to go there. What is new elsewhere, and who is in voice, is right beside it

@@ -29,6 +29,7 @@ use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
 use crate::search;
+use crate::seen;
 use crate::shown;
 use crate::sidebar::tool;
 use crate::skies::view_here;
@@ -147,7 +148,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 app.open_page(pages::Place::Server(server, pages::Page::Events), window, cx);
             }))
     });
-    let members = if app.show_members {
+    let members = if app.members_shown() {
         hint("Hide members", Does::Members, cx)
     } else {
         hint("Show members", Does::Members, cx)
@@ -169,7 +170,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .when(app.main.is_some(), |this| {
             this.child(
                 tool("toggle-members", IconName::Users, members)
-                    .text_color(if app.show_members { p.bright } else { p.muted })
+                    .text_color(if app.members_shown() { p.bright } else { p.muted })
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))),
             )
         })
@@ -810,7 +811,7 @@ struct Said {
     cards: Vec<AnyElement>,
     /// Whether some of them are for files. There is nothing to edit in those.
     has_files: bool,
-    /// That it was changed, what people think of it, and the thread it started.
+    /// That it was changed, what people think of it, the thread it started, and who has read it.
     after: Vec<AnyElement>,
 }
 
@@ -902,6 +903,7 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
                 .into_any_element(),
         );
     }
+    after.extend(seen::line(app, m, cx));
     Said { words, cards, has_files, after }
 }
 
@@ -959,6 +961,10 @@ pub fn confirm_deleting(message: EventId, window: &mut Window, cx: &mut Context<
 
 /// What a right click on a message offers: the same as its tools.
 fn offered(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool) -> menus::Said {
+    let alone = {
+        let node = app.client.node();
+        app.server.and_then(|id| node.server(&id)).is_none_or(|state| state.members.len() < 2)
+    };
     menus::Said {
         id: m.id,
         text: app.in_words(&m.text).into(),
@@ -969,6 +975,7 @@ fn offered(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool) -> me
         may_edit: m.mine && can_edit,
         may_delete: m.can_delete,
         theirs: !m.mine,
+        readers: m.mine && !alone && app.client.node().tells_reads(),
     }
 }
 
@@ -1111,7 +1118,7 @@ pub fn send(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
         .on_click(cx.listener(|app, _, window, cx| app.submit(window, cx)))
 }
 
-fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+pub fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let p = palette(cx);
     let style = style(cx);
     let corner = 20.;

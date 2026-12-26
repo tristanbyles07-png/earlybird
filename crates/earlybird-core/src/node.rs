@@ -18,6 +18,7 @@ mod kept;
 mod limits;
 mod mail;
 mod pictures;
+mod reads;
 mod shares;
 mod sync;
 mod talks;
@@ -30,6 +31,7 @@ pub use kept::{Card, FileParcel};
 pub(crate) use mail::Left;
 use mail::Mail;
 pub use mail::{CheckedLoad, Lacks, Leaving, Taken};
+pub use reads::{MAX_READS, Reads};
 pub(crate) use shares::KeptShare;
 pub use sync::{Ingested, VersionVector};
 pub(crate) use talks::Held;
@@ -142,6 +144,7 @@ impl Node {
             node.clear_out(server)?;
         }
         node.tidy_shares()?;
+        node.tidy_reads()?;
         node.forget_old_pictures()?;
         Ok(node)
     }

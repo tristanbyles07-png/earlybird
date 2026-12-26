@@ -263,7 +263,7 @@ pub fn room(app: &Earlybird) -> f32 {
         Design::Skies => skies::side::WIDE + 16.,
         Design::Simple => sidebar::COLUMN,
     };
-    app.room.width.as_f32() - beside - 56.
+    app.wide() - beside - 56.
 }
 
 /// What stands at the top of a page. `main`: the one thing to do there.

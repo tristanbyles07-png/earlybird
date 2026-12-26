@@ -127,7 +127,7 @@ fn words(name: impl Into<SharedString>, line: Option<String>, strong: bool, ink:
 }
 
 /// The last thing said, and by whom, if there is anything new to say about it.
-fn last_said(app: &Earlybird, server: &ServerId, channel: &EventId) -> Option<String> {
+pub fn last_said(app: &Earlybird, server: &ServerId, channel: &EventId) -> Option<String> {
     let node = app.client.node();
     let state = node.server(server)?;
     let last = state.messages(channel).last()?;

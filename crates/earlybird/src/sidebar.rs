@@ -23,7 +23,7 @@ use crate::profile::{self, Pointed, face_and_sign};
 use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::settings::Section;
 use crate::theme::{self, palette};
-use crate::{about, channels, dialogs, events, friends, hush, menus, reading, roles, talks, voice};
+use crate::{about, aside, channels, dialogs, events, friends, hush, menus, reading, roles, talks, voice};
 
 /// How high the bar across the top of each column is.
 pub const HEADER: f32 = 48.;
@@ -165,8 +165,42 @@ pub fn top_bar(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement
             .child(app.crow(18., cx))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child("Earlybird"))
             .child(div().ml_2().size(px(7.)).rounded_full().bg(if online > 0 { p.online } else { p.muted }))
-            .child(div().text_color(p.muted).child(status)),
+            .child(div().text_color(p.muted).child(status))
+            .child(div().flex_1())
+            .children(app.may_have_aside().then(|| private(app, cx))),
     )
+}
+
+/// What has private messages come at the edge below it.
+fn private(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+    let p = palette(cx);
+    let (tip, shown) = (aside::tip(app, cx), app.aside_shown());
+    let new = if shown { 0 } else { aside::unread(&app.client.node()) };
+    div()
+        .id("private")
+        .aria_label(tip.clone())
+        .test_support()
+        // Not the bar, by which the window is moved.
+        .occlude()
+        .flex_none()
+        .mr_2()
+        .h(px(26.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .reachable(cx)
+        .text_color(if shown || new > 0 { p.bright } else { p.secondary })
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(shown, |this| this.bg(p.active))
+        .hover(|s| s.bg(p.hover).text_color(p.bright))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(Icon::new(IconName::MessageCircle).size(px(15.)))
+        .child("Private")
+        .when(new > 0, |this| this.child(count_badge(new, cx)))
+        .on_click(cx.listener(|app, _, window, cx| app.toggle_aside(window, cx)))
 }
 
 /// One place to go in the rail. `inside` is what it looks like.

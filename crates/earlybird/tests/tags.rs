@@ -115,7 +115,7 @@ fn someone_is_picked_and_told() {
     until("Ada's profile opens", || bo.part("message").is_some());
     pause(300);
     bo.press("message");
-    until("Bo is where he can write to Ada", || bo.shows("Conversation Ada"));
+    until("Bo is where he can write to Ada", || bo.shows("Private with Ada"));
     pause(300);
     say(&bo, "just between us");
     until("Ada is told of that", || ada.said("pop-up: Bo | just between us"));

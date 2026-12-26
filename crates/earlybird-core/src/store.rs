@@ -80,6 +80,13 @@ impl Store {
         value.map(clear).transpose()
     }
 
+    /// The keys that start with this, of ones that have no signs in them that mean something else there.
+    pub fn meta_keys(&self, start: &str) -> Result<Vec<String>> {
+        let mut all = self.db.prepare("SELECT key FROM meta WHERE key GLOB ?1")?;
+        let keys = all.query_map([format!("{start}*")], |row| row.get(0))?;
+        Ok(keys.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn add_share(&self, id: &ShareId, kept: &KeptShare, contents: &[u8]) -> Result<()> {
         let root = kept.root.to_str().context("that folder has a name Earlybird cannot write down")?;
         let (root, contents) =

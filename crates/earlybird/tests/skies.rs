@@ -357,7 +357,7 @@ fn a_look_at_the_settings() {
         "Sounds",
         "Identity and backup",
         "Shared files",
-        "Network and data",
+        "Privacy and network",
         "Updates",
         "Key binds",
         "Look",

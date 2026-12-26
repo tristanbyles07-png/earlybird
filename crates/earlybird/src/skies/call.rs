@@ -120,7 +120,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let Some((spot, (channel, server, problem))) = app.client.voice().zip(where_we_are(app)) else {
         return div().into_any_element();
     };
-    let wide = app.room.width.as_f32() - side::WIDE - EDGE;
+    let wide = app.wide() - side::WIDE - EDGE;
     let sharing = app.call.as_ref().is_some_and(|call| call.sharing.is_some());
     let visiting = app.client.visiting().is_some();
     let on_stage = app.on_stage();

@@ -129,6 +129,7 @@ impl Earlybird {
                 input.focus(window, cx);
             });
             // Whoever answers has read it.
+            self.tell_read(server, channel);
             self.read_places(&[(server, channel)], window, cx);
         }
         self.report(result, window, cx);
@@ -136,6 +137,8 @@ impl Earlybird {
 
     fn done_with(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
         self.simple.news.retain(|one| one.channel != channel);
+        // It was all there to read.
+        self.tell_read(server, channel);
         self.read_places(&[(server, channel)], window, cx);
     }
 }

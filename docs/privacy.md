@@ -25,6 +25,10 @@ does not.
 - **Files friends share** are put on your disk by themselves up to that size, in
   Earlybird's own folder. Nothing opens them. You can turn that off in the same
   place.
+- **When you have read a message**, whoever wrote it is told, by their Earlybird and
+  yours, encrypted on the way. Nobody else is, and it does not go through the mailbox or
+  through friends. You can turn that off in Settings, under Privacy and network. Then you
+  do not see it from others either.
 - **Your activity** (the game you have open, the music you play) is only shown if
   you turn it on.
 - **Voice** goes between the people in a channel, encrypted on the way and

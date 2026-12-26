@@ -26,17 +26,39 @@ const SMALLEST: Size<Pixels> = size(px(380.), px(320.));
 pub struct Main {
     app: WeakEntity<Earlybird>,
     window: AnyWindowHandle,
-    /// Whether this is no window of its own, but a column in the main one: see `simple::beside`.
-    column: bool,
+    kind: Kind,
+}
+
+/// Where a conversation is, if it is not the one that the main window itself shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Window,
+    /// A column in the main window: see `simple::beside`.
+    Column,
+    /// At the right edge of the main window: see `aside`.
+    Aside,
 }
 
 impl Main {
     pub fn column(app: WeakEntity<Earlybird>, window: AnyWindowHandle) -> Self {
-        Self { app, window, column: true }
+        Self { app, window, kind: Kind::Column }
+    }
+
+    pub fn aside(app: WeakEntity<Earlybird>, window: AnyWindowHandle) -> Self {
+        Self { app, window, kind: Kind::Aside }
     }
 
     pub fn is_column(&self) -> bool {
-        self.column
+        self.kind == Kind::Column
+    }
+
+    pub fn is_aside(&self) -> bool {
+        self.kind == Kind::Aside
+    }
+
+    /// Whether it is in the main window, and not in one of its own.
+    pub fn is_inside(&self) -> bool {
+        self.kind != Kind::Window
     }
 }
 
@@ -78,7 +100,7 @@ impl Earlybird {
         {
             return;
         }
-        let main = Main { app: cx.weak_entity(), window: window.window_handle(), column: false };
+        let main = Main { app: cx.weak_entity(), window: window.window_handle(), kind: Kind::Window };
         let (client, data_dir, reach) = (self.client.clone(), self.data_dir.clone(), self.reach);
         let name = title(self);
         cx.spawn_in(window, async move |this, cx| {
@@ -137,7 +159,7 @@ impl Earlybird {
         true
     }
 
-    /// Has the other windows, and the columns beside the first, do something too. Those that were closed are forgotten.
+    /// Has the other windows, the columns beside the first and the one at the edge do something too. Those that were closed are forgotten.
     pub fn tell_outside(
         &mut self,
         cx: &mut Context<Self>,
@@ -146,7 +168,8 @@ impl Earlybird {
         self.outside.retain(|outside| outside.app.upgrade().is_some());
         let outside = self.outside.iter().map(|outside| (outside.app.clone(), Some(outside.window)));
         let columns = self.simple.columns.iter().map(|column| (column.app.downgrade(), self.window));
-        for (app, window) in outside.chain(columns) {
+        let aside = self.aside.talk.iter().map(|talk| (talk.app.downgrade(), self.window));
+        for (app, window) in outside.chain(columns).chain(aside) {
             let (Some(window), go) = (window, go.clone()) else { continue };
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| app.update(cx, |app, cx| go(app, window, cx)));

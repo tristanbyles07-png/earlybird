@@ -58,7 +58,7 @@ impl Section {
         (Self::Away, IconName::Moon, "While you are away"),
         (Self::Identity, IconName::KeyRound, "Identity and backup"),
         (Self::Files, IconName::Folder, "Shared files"),
-        (Self::Network, IconName::Globe, "Network and data"),
+        (Self::Network, IconName::Globe, "Privacy and network"),
         (Self::Updates, IconName::Download, "Updates"),
         (Self::Keys, IconName::Keyboard, "Key binds"),
     ];
@@ -793,6 +793,25 @@ impl Settings {
         part("WHILE A FRIEND IS AWAY", cx).children(none).children(leaving).child(fetching)
     }
 
+    /// Whether friends see that we have read what they wrote.
+    fn reads(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.app.read(cx).client.node().tells_reads();
+        let label = "Show who has read a message, and when";
+        let switch = Switch::new("tell-reads").checked(on).accessibility_label(label);
+        let switch = switch.on_click(cx.listener(|this, on: &bool, window, cx| {
+            let on = *on;
+            let change = |app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>| {
+                let result = app.client.node().set_tells_reads(on);
+                app.report(result, window, cx);
+            };
+            this.act(change, window, cx);
+        }));
+        let about = "Whoever wrote it learns when you read it, and you when they read yours. Nobody else is told. \
+                     Turned off, neither of you is.";
+        let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+        part("WHAT YOU READ", cx).child(div().flex().items_center().gap_4().child(words).child(switch))
+    }
+
     fn network(&self, cx: &mut Context<Self>) -> Div {
         let (reach, folder) = {
             let app = self.app.read(cx);
@@ -806,7 +825,8 @@ impl Settings {
             }
             Reach::ThisComputer => "Local test mode: only copies on this computer can connect.",
         };
-        div().flex().flex_col().gap_6().child(part("NETWORK", cx).child(note(network, cx))).child(
+        let reads = self.reads(cx);
+        div().flex().flex_col().gap_6().child(reads).child(part("NETWORK", cx).child(note(network, cx))).child(
             part("DATA FOLDER", cx)
                 .child(note(folder, cx))
                 .child(note("Messages, pictures and files in it are not encrypted.", cx)),
@@ -886,7 +906,9 @@ impl Render for Settings {
                 ("Who you are is a key on this PC. A backup is the only other one.", self.identity(cx))
             }
             Section::Files => ("They go straight from one PC to the other.", self.files(cx)),
-            Section::Network => ("How your PC finds those of your friends, and what it keeps.", self.network(cx)),
+            Section::Network => {
+                ("What friends see of you, how your PC finds theirs, and what it keeps.", self.network(cx))
+            }
             Section::Updates => ("New versions of Earlybird.", self.updates(cx)),
             Section::Keys => ("Which keys do what, here and while you play.", div().children(self.keys.clone())),
         };

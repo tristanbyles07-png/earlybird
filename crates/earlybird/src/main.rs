@@ -4,6 +4,7 @@
 mod about;
 mod app;
 mod around;
+mod aside;
 mod automod;
 mod binds;
 mod birds;
@@ -48,6 +49,7 @@ mod replies;
 mod roles;
 mod screen;
 mod search;
+mod seen;
 mod server;
 mod settings;
 mod shown;
@@ -101,6 +103,7 @@ actions!(
         LeaveCall,
         PopOut,
         ShowPlaces,
+        ShowAside,
         OpenBeside,
         FillScreen,
         LeaveFullScreen,

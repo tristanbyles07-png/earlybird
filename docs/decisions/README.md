@@ -18,6 +18,7 @@ What was hard to choose, or would be costly to change: what was chosen, what els
 | [12](0012-what-is-stored-is-locked.md) | What is stored is locked |
 | [13](0013-releases-can-be-signed.md) | Releases can be signed |
 | [14](0014-simple-has-ideas-of-its-own.md) | Simple has ideas of its own |
+| [15](0015-only-the-author-hears-who-has-read.md) | Only the author hears who has read a message |
 
 ## Proposing a bigger change
 

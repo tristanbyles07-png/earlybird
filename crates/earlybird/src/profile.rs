@@ -258,7 +258,7 @@ pub fn card(
                 .label("Message")
                 .on_click(cx.listener(move |app, _, window, cx| {
                     window.close_dialog(cx);
-                    app.message(key, window, cx);
+                    app.message_from_here(key, window, cx);
                 })),
         );
     }

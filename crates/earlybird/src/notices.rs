@@ -25,6 +25,7 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW
 use windows::core::{HSTRING, IInspectable, h};
 
 use crate::app::{Earlybird, unread_there};
+use crate::aside;
 use crate::format::hex;
 use crate::friends::Tab;
 use crate::hush::{self, Tell};
@@ -426,6 +427,7 @@ impl Earlybird {
         };
         // What a window of its own shows is read there in a moment.
         let beside = cx.active_window().and_then(|active| self.shown_beside(active));
+        let listed = self.lists_aside();
         // So are the columns beside the first one.
         for spot in beside.into_iter().chain(self.read_beside().into_iter().filter(|_| for_window)) {
             if let Some(new) = now.get_mut(&spot) {
@@ -453,6 +455,8 @@ impl Earlybird {
             // What was chosen for one place counts for more than what holds for all of them.
             let shown = |spot: &&Spot| match (hush::told_about(&node, &spot.0, &spot.1), wanted) {
                 _ if hush::is_quiet(&node, &spot.0, &spot.1) => false,
+                // It would only lie over the list that says so.
+                _ if for_window && listed && aside::is_private(&node, &spot.0) => false,
                 (Some(Tell::Nothing), _) | (None, Messages::None) => false,
                 (Some(Tell::Tags), _) => tagged.contains(spot),
                 (Some(Tell::All), _) | (None, Messages::All) => !for_window || is_ours(spot),
@@ -560,7 +564,15 @@ impl Earlybird {
             node.my_servers().contains(server) || node.talks().contains(server)
         };
         match target {
-            Target::Conversation(server, channel) if there(&server) => self.open_channel(server, channel, window, cx),
+            Target::Conversation(server, channel) if there(&server) => {
+                let private = aside::is_private(&self.client.node(), &server);
+                // Whoever is on a server stays there.
+                if private {
+                    self.open_aside(server, window, cx)
+                } else {
+                    self.open_channel(server, channel, window, cx)
+                }
+            }
             Target::Server(server) if there(&server) => self.select_server(server, window, cx),
             Target::Events(server) if there(&server) => self.open_page(Place::Server(server, Page::Events), window, cx),
             Target::Friends(tab) => self.open_friends(tab, window, cx),

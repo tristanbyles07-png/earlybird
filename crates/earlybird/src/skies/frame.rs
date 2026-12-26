@@ -19,7 +19,7 @@ use crate::model::Who;
 use crate::pages::{self, Place};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::theme::palette;
-use crate::{birds, channels, chat, dialogs, friends, menus, talks};
+use crate::{aside, birds, channels, chat, dialogs, friends, menus, talks};
 
 /// How high the bar across the top is.
 pub const TOP: f32 = 84.;
@@ -60,11 +60,11 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     let behind = app.parts.skies.show(("behind", 0), Scenery::Behind(view, style.night), cx);
     let at_lounge = app.at_lounge();
     let people = app.server.is_some() && app.members_shown() && !at_lounge && app.pages.is_none();
-    let roomy = app.is_roomy();
+    let roomy = app.people_fit();
     let sheet = || div().relative().flex_1().min_w_0().h_full().flex().rounded(px(ROUND)).overflow_hidden();
     let middle = if at_lounge {
         let beside = app.server.filter(|_| app.chat_beside()).map(|server| chat::view(app, server, cx));
-        let wide = app.room.width.as_f32() - side::WIDE - EDGE;
+        let wide = app.wide() - side::WIDE - EDGE;
         lounge::page(app, stage, beside, wide, cx)
     } else if let Some(page) = pages::view(app, cx) {
         sheet().track_focus(&app.regions.page).child(page)
@@ -102,6 +102,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .child(app.parts.members(&app.regions, PEOPLE)),
             )
         });
+    let body = aside::beside(app, body, cx);
     let menu = app.menu_open.then(|| menu::menu(app, cx));
     let growing = app.moves.growing(app.room, style.night, cx);
     let page = page.child(behind);
@@ -249,7 +250,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         let menu = if rail.is_some() { moves::opening(menu.relative(), 0.) } else { menu.into_any_element() };
         div().relative().min_w_0().child(menu).children(rail).into_any_element()
     };
-    let call = if app.at_lounge() { None } else { call::pill(app, at_home, app.is_roomy(), cx) };
+    let call = if app.at_lounge() { None } else { call::pill(app, at_home, app.is_wide(), cx) };
     // It gives way to where we are talking, and has the same place in the window as before.
     let wide = match (&call, at_home) {
         (Some(_), _) => 170.,
@@ -269,6 +270,10 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         let tip = if shown { hint("Hide members", Does::Members, cx) } else { hint("Show members", Does::Members, cx) };
         let button = icon("toggle-members", IconName::Users, tip, shown, cx);
         above(button.on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))))
+    });
+    let private = app.may_have_aside().then(|| {
+        let button = icon("private", IconName::MessageCircle, aside::tip(app, cx), app.aside_shown(), cx);
+        above(aside::new_on(button.on_click(cx.listener(|app, _, window, cx| app.toggle_aside(window, cx))), app, cx))
     });
     // Everywhere else our own corner is on the left.
     let ours = at_home.then(|| {
@@ -307,6 +312,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .child(find)
         .child(above(light))
         .children(people)
+        .children(private)
         .children(ours.into_iter().flatten())
 }
 

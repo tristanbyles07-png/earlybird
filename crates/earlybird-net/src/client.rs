@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, ensure};
-use earlybird_core::{Backup, Bird, Key, Node, Pictures, ServerId, SignedEvent, Ticket};
+use earlybird_core::{Backup, Bird, EventId, Key, Node, Pictures, ServerId, SignedEvent, Ticket};
 
 use crate::files::{Board, Download};
 use crate::{AudioQueues, Command, INVITE_LIFETIME_MS, InviteCode, Mailbox, Reach, Said, Shared, Update, hub, lock};
@@ -147,6 +147,15 @@ impl Client {
     pub fn set_leaves_mail(&self, on: bool) -> Result<()> {
         self.node().set_leaves_mail(on)?;
         self.send(Command::Letters);
+        Ok(())
+    }
+
+    /// Notes that somebody looks at a channel now, and tells those whose messages are read by that. See
+    /// `Node::note_read`.
+    pub fn note_read(&self, server: ServerId, channel: EventId, before: u64) -> Result<()> {
+        if self.node().note_read(server, channel, before)? {
+            self.send(Command::Reads);
+        }
         Ok(())
     }
 

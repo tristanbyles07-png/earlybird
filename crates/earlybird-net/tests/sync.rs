@@ -792,3 +792,39 @@ fn a_server_brought_back_from_a_file_catches_up_at_once() {
     say(&ada, server, "back again");
     wait("Bo to hear from her", || texts(&bo, server) == ["after the file was made", "back again"]);
 }
+
+#[test]
+fn people_hear_who_has_read_what_they_wrote() {
+    let (_a, ada) = person("Ada");
+    let (b, bo) = person("Bo");
+    let (_c, cy) = person("Cy");
+    let server = friends(&[&ada, &bo, &cy]);
+    let general = channel(&ada, server);
+    say(&ada, server, "for all of you");
+    wait("it to arrive", || texts(&bo, server).len() == 1 && texts(&cy, server).len() == 1);
+    let said = ada.node().server(&server).unwrap().messages(&general)[0].id;
+    let seen =
+        |client: &Client| client.node().seen_by(&server, &said).into_iter().map(|(who, _)| who).collect::<Vec<_>>();
+    bo.note_read(server, general, 0).unwrap();
+    wait("Ada to hear that Bo has read it", || seen(&ada) == [key(&bo)]);
+    assert!(seen(&cy).is_empty(), "that is not for Cy");
+    cy.note_read(server, general, 0).unwrap();
+    wait("Ada to hear of Cy as well", || seen(&ada) == [key(&bo), key(&cy)]);
+    wait("Bo to know that she heard", || bo.node().reads_for(&key(&ada)).is_empty());
+
+    // Privately, and read while the other is away.
+    let talk = bo.arrange(|node| node.open_talk(key(&ada))).unwrap();
+    bo.act(talk, |node| node.post(talk, talk, "just for you", None)).unwrap();
+    wait("the private message", || ada.node().server(&talk).is_some_and(|s| s.messages(&talk).len() == 1));
+    let private = ada.node().server(&talk).unwrap().messages(&talk)[0].id;
+    let bo_key = key(&bo);
+    drop(bo);
+    wait("Ada to notice that Bo left", || !ada.is_online(&bo_key));
+    let before = now_ms();
+    ada.note_read(talk, talk, 0).unwrap();
+    let after = now_ms();
+    let bo = open(b.path());
+    wait("Bo to hear of it once back", || !bo.node().seen_by(&talk, &private).is_empty());
+    let (who, at) = bo.node().seen_by(&talk, &private)[0];
+    assert!(who == key(&ada) && (before..=after).contains(&at), "it says when it was read, not when they met");
+}

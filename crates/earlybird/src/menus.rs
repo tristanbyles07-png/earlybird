@@ -23,7 +23,9 @@ use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::settings::Section;
 use crate::theme::palette;
 use crate::voice::{self, INPUT, OUTPUT};
-use crate::{ToggleDeafen, ToggleMute, channels, dialogs, emoji, friends, profile, reading, roles, talks, volume, you};
+use crate::{
+    ToggleDeafen, ToggleMute, channels, dialogs, emoji, friends, profile, reading, roles, seen, talks, volume, you,
+};
 
 const WIDE: f32 = 220.;
 /// How wide a list of microphones may be, and how high.
@@ -492,7 +494,9 @@ fn with_person(
                 }
             }))
         })
-        .when(in_touch, |menu| menu.item(item(app, "Message", move |app, window, cx| app.message(key, window, cx))));
+        .when(in_touch, |menu| {
+            menu.item(item(app, "Message", move |app, window, cx| app.message_from_here(key, window, cx)))
+        });
 
     // How loud they are, while we hear them.
     let panel = app.update(cx, |app, cx| volume::in_menu(app, key, &name, cx));
@@ -573,6 +577,8 @@ pub struct Said {
     pub may_delete: bool,
     /// Whether somebody else wrote it, so that it can be new again.
     pub theirs: bool,
+    /// Whether others say that they have read it.
+    pub readers: bool,
 }
 
 pub fn on_message<E: InteractiveElement + ParentElement + Styled>(
@@ -622,7 +628,7 @@ fn quick(app: &Entity<Earlybird>, id: EventId) -> PopupMenuItem {
 }
 
 fn with_message(menu: PopupMenu, app: &Entity<Earlybird>, said: Said) -> PopupMenu {
-    let Said { id, text, pinned, thread, may_pin, may_start_thread, may_edit, may_delete, theirs } = said;
+    let Said { id, text, pinned, thread, may_pin, may_start_thread, may_edit, may_delete, theirs, readers } = said;
     menu.item(quick(app, id))
         .item(drawn(app, IconName::FaceSlightlySmilingPlus, "Add reaction", false, move |app, window, cx| {
             emoji::pick(app, emoji::Use::React(id), false, window, cx);
@@ -650,6 +656,11 @@ fn with_message(menu: PopupMenu, app: &Entity<Earlybird>, said: Said) -> PopupMe
             let (icon, label) =
                 if pinned { (IconName::PinOff, "Unpin message") } else { (IconName::Pin, "Pin message") };
             menu.item(drawn(app, icon, label, false, move |app, window, cx| app.pin(id, !pinned, window, cx)))
+        })
+        .when(readers, |menu| {
+            menu.item(drawn(app, IconName::CheckCheck, "Seen by", false, move |app, window, cx| {
+                seen::show(app, id, window, cx);
+            }))
         })
         .when(theirs, |menu| {
             menu.item(drawn(app, IconName::Mail, "Mark unread", false, move |app, window, cx| {

@@ -10,7 +10,7 @@ use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
 use crate::skies::{self, Skies};
-use crate::{chat, members, sidebar, simple};
+use crate::{aside, chat, members, sidebar, simple};
 
 type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
 
@@ -56,6 +56,7 @@ pub struct Parts {
     members: Entity<Part>,
     /// The bar with the call we are in. Skies only.
     call: Entity<Part>,
+    aside: Entity<Part>,
     pub skies: Skies,
 }
 
@@ -87,6 +88,7 @@ impl Parts {
                 cx,
             ),
             call: Part::new(app, "call", skies::call::bar, cx),
+            aside: Part::new(app, "aside", aside::list, cx),
             skies: Skies::default(),
         }
     }
@@ -112,6 +114,11 @@ impl Parts {
     /// Fills what it is in.
     pub fn call(&self) -> AnyElement {
         self.call.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+    }
+
+    /// Fills what it is in.
+    pub fn aside(&self) -> AnyElement {
+        self.aside.clone().cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
     /// Fills what it is in.

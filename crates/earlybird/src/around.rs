@@ -80,12 +80,22 @@ pub struct Regions {
     /// The buttons over the message that was picked.
     pub tools: FocusHandle,
     pub members: FocusHandle,
+    /// Private messages at the right edge.
+    pub aside: FocusHandle,
 }
 
 impl Regions {
     pub fn new(cx: &mut App) -> Self {
         let region = || cx.focus_handle();
-        Self { rail: region(), left: region(), page: region(), messages: region(), tools: region(), members: region() }
+        Self {
+            rail: region(),
+            left: region(),
+            page: region(),
+            messages: region(),
+            tools: region(),
+            members: region(),
+            aside: region(),
+        }
     }
 }
 
@@ -132,6 +142,17 @@ impl Earlybird {
     pub fn next_part(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let writes = self.composer.read(cx).focus_handle(cx).contains_focused(window, cx);
         let reads = self.regions.messages.contains_focused(window, cx);
+        if self.is_aside() {
+            // On to what is around it.
+            if back && writes && self.pick(self.newest(), window, cx) {
+                return;
+            }
+            if !back && !writes {
+                return self.focus_composer(window, cx);
+            }
+            self.tell_main(cx, move |app, window, cx| app.next_part(back, window, cx));
+            return;
+        }
         if self.is_column() {
             // On to the next column, or back to the one before.
             if back && writes && self.pick(self.newest(), window, cx) {
@@ -158,6 +179,7 @@ impl Earlybird {
             Some(regions.messages.clone()),
             None,
             Some(regions.members.clone()),
+            Some(regions.aside.clone()),
         ];
         let messages = regions.messages.clone();
         let writing = self.composer.read(cx).focus_handle(cx);

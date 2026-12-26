@@ -147,13 +147,26 @@ pub struct Line {
 
 /// The conversations shown with a server, or with none.
 pub fn lines(app: &Earlybird, beside: Option<ServerId>) -> Vec<Line> {
+    lines_of(app, |home| home == beside)
+}
+
+/// All there are, those where something was said last first.
+pub fn all(app: &Earlybird) -> Vec<Line> {
+    let mut lines = lines_of(app, |_| true);
+    let node = app.client.node();
+    let last = |id: &TalkId| node.server(id).and_then(|state| state.messages(id).last()).map_or(0, |last| last.ts);
+    lines.sort_by_key(|line| std::cmp::Reverse(last(&line.id)));
+    lines
+}
+
+fn lines_of(app: &Earlybird, wanted: impl Fn(Option<ServerId>) -> bool) -> Vec<Line> {
     let node = app.client.node();
     let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
     let shown = |id: &TalkId| {
         // Someone who only looked at us has not written to us.
         let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
         let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
-        home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
+        wanted(home_of(&node, id)) && !looked && !channel && !is_notes(&node, id)
     };
     let line = |id: TalkId| Line {
         id,
@@ -318,7 +331,11 @@ impl Picker {
         match result {
             Ok(talk) => {
                 window.close_dialog(cx);
-                self.app.update(cx, |app, cx| app.select_server(talk, window, cx));
+                self.app.update(cx, |app, cx| {
+                    // Picked beside a server, it opens there as well.
+                    let aside = app.aside_shown() && group.is_none();
+                    if aside { app.open_aside(talk, window, cx) } else { app.select_server(talk, window, cx) }
+                });
             }
             Err(error) => {
                 self.problem = Some(format!("That did not work: {error:#}.").into());

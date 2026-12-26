@@ -111,6 +111,17 @@ impl Hub {
                 }
                 Ok(())
             }
+            Frame::Read { place, reads } => {
+                let (heard, new) = lock(&self.shared.node).take_reads(from, place, reads)?;
+                if let Some(peer) = lock(&self.peers).get(&from) {
+                    peer.frames.send(Frame::ReadHeard(heard));
+                }
+                if new {
+                    self.changed();
+                }
+                Ok(())
+            }
+            Frame::ReadHeard(messages) => lock(&self.shared.node).reads_heard(&from, &messages),
             Frame::Bird(bird) => {
                 if lock(&self.shared.node).take_bird(from, bird)? {
                     self.changed();
@@ -155,6 +166,23 @@ impl Hub {
             }
             if !batch.is_empty() {
                 peer.frames.send(Frame::Letters(batch));
+            }
+        }
+    }
+
+    /// Tells everyone connected which messages of theirs we have read. What they do not hear of now they are told the next
+    /// time we meet.
+    pub(super) fn tell_reads(&self) {
+        let mut peers = lock(&self.peers);
+        let node = lock(&self.shared.node);
+        for (key, peer) in peers.iter_mut() {
+            for (place, mut reads) in node.reads_for(key) {
+                reads.retain(|(message, _)| !peer.told.contains(message));
+                if reads.is_empty() || !peer.frames.has_room() {
+                    continue;
+                }
+                peer.told.extend(reads.iter().map(|(message, _)| *message));
+                peer.frames.send(Frame::Read { place, reads });
             }
         }
     }

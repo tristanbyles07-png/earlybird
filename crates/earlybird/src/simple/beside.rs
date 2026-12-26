@@ -54,6 +54,11 @@ impl Earlybird {
         self.main.as_ref().is_some_and(Main::is_column)
     }
 
+    /// Whether this is in the main window, beside what that shows itself.
+    pub fn is_inside(&self) -> bool {
+        self.main.as_ref().is_some_and(Main::is_inside)
+    }
+
     pub fn is_side_by_side(&self) -> bool {
         self.design == Design::Simple && self.main.is_none() && self.server.is_some() && !self.simple.columns.is_empty()
     }
@@ -63,10 +68,11 @@ impl Earlybird {
         self.is_side_by_side() && !self.hidden && self.pages.is_none() && !self.on_stage()
     }
 
-    /// The conversations beside the first, if they are on screen.
+    /// The conversations beside the first and at the edge, if they are on screen.
     pub fn read_beside(&self) -> Vec<Place> {
         let shown = self.columns_shown();
-        self.simple.columns.iter().filter(|_| shown).map(|column| column.place).collect()
+        let columns = self.simple.columns.iter().filter(|_| shown).map(|column| column.place);
+        columns.chain(self.read_aside()).collect()
     }
 
     /// Goes to a conversation, or opens it beside this one if Ctrl is held.

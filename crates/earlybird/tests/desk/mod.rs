@@ -520,6 +520,11 @@ impl Desk {
         pause(300);
     }
 
+    /// Clicks whatever is there.
+    pub fn click_at(&self, x: f64, y: f64) {
+        self.tell(&format!("click {x} {y}"));
+    }
+
     /// Goes home, from wherever they are. In Skies a click on the crow has the servers slide out, and two go home.
     pub fn go_home(&self) {
         if self.in_skies() {

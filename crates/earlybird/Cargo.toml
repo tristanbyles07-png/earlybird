@@ -106,6 +106,10 @@ name = "servers"
 required-features = ["driver"]
 
 [[test]]
+name = "private"
+required-features = ["driver"]
+
+[[test]]
 name = "popouts"
 required-features = ["driver"]
 

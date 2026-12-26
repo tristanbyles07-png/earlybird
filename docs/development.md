@@ -84,7 +84,7 @@ cargo test -p earlybird --features driver -- --ignored --nocapture --test-thread
 ```
 
 To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `ease`, `files`, `friends`,
-`golive`, `looks`, `memory`, `menus`, `popouts`, `replies`, `search`, `servers`, `simple`, `skies`,
+`golive`, `looks`, `memory`, `menus`, `popouts`, `private`, `replies`, `search`, `servers`, `simple`, `skies`,
 `tags`, `updates` or `watching`.
 
 They run in Skies, the usual look. Run them once more in the other one, as all of them have
