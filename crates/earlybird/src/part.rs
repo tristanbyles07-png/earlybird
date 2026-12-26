@@ -5,6 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::around::Regions;
 use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
@@ -92,21 +93,21 @@ impl Parts {
     }
 
     /// A column of a set width, as high as there is room.
-    fn column(part: &Entity<Part>, width: f32) -> AnyElement {
-        let style = StyleRefinement::default().flex_none().w(px(width)).h_full();
-        part.clone().cached(style).into_any_element()
+    fn column(part: &Entity<Part>, region: &FocusHandle, width: f32) -> AnyElement {
+        let inside = part.clone().cached(StyleRefinement::default().size_full());
+        div().flex_none().w(px(width)).h_full().track_focus(region).child(inside).into_any_element()
     }
 
-    pub fn rail(&self) -> AnyElement {
-        Self::column(&self.rail, sidebar::RAIL)
+    pub fn rail(&self, regions: &Regions) -> AnyElement {
+        Self::column(&self.rail, &regions.rail, sidebar::RAIL)
     }
 
-    pub fn left(&self, width: f32) -> AnyElement {
-        Self::column(&self.left, width)
+    pub fn left(&self, regions: &Regions, width: f32) -> AnyElement {
+        Self::column(&self.left, &regions.left, width)
     }
 
-    pub fn members(&self, width: f32) -> AnyElement {
-        Self::column(&self.members, width)
+    pub fn members(&self, regions: &Regions, width: f32) -> AnyElement {
+        Self::column(&self.members, &regions.members, width)
     }
 
     /// Fills what it is in.

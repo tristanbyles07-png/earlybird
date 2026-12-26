@@ -20,6 +20,7 @@ use crate::app::Earlybird;
 use crate::birds::{self, sign};
 use crate::design::{corner, style};
 use crate::dialogs::focus_later;
+use crate::ease::Reachable;
 use crate::format::colour;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
@@ -289,6 +290,7 @@ impl You {
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(rgba(0x00000080)))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, cx)))
             .map(|this| {

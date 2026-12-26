@@ -4,14 +4,15 @@
 use earlybird_core::{EventId, Key, Power, ServerId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::pages::{Page, Place};
 use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
-use crate::{channels, dialogs, profile, reading, roles};
+use crate::{channels, dialogs, emoji, profile, reading, roles};
 
 const WIDE: f32 = 210.;
 
@@ -140,7 +141,7 @@ pub fn on_channel<E: InteractiveElement + ParentElement + Styled>(
                     app.pop_out(window, cx);
                 }))
                 .item(read.disabled(!new));
-            if may { looking_after(menu, app, server, channel) } else { menu }
+            if may { looking_after(menu.separator(), app, server, channel) } else { menu }
         },
         cx,
     )
@@ -149,16 +150,15 @@ pub fn on_channel<E: InteractiveElement + ParentElement + Styled>(
 /// Renaming and removing.
 fn looking_after(menu: PopupMenu, app: &Entity<Earlybird>, server: ServerId, channel: EventId) -> PopupMenu {
     let own = (server != channel).then_some(channel);
-    menu.separator()
-        .item(item(app, IconName::Pencil, "Rename", move |app, window, cx| {
-            channels::rename(app, server, own, window, cx);
-        }))
-        .item(
-            item(app, IconName::Trash, "Remove", move |_, window, cx| {
-                channels::confirm_removal(server, own, window, cx);
-            })
-            .danger(),
-        )
+    menu.item(item(app, IconName::Pencil, "Rename", move |app, window, cx| {
+        channels::rename(app, server, own, window, cx);
+    }))
+    .item(
+        item(app, IconName::Trash, "Remove", move |_, window, cx| {
+            channels::confirm_removal(server, own, window, cx);
+        })
+        .danger(),
+    )
 }
 
 pub fn on_room<E: InteractiveElement + ParentElement + Styled>(
@@ -184,7 +184,7 @@ pub fn on_room<E: InteractiveElement + ParentElement + Styled>(
                     app.join_voice(server, room, window, cx);
                 }))
             };
-            if may { looking_after(menu, app, server, room) } else { menu }
+            if may { looking_after(menu.separator(), app, server, room) } else { menu }
         },
         cx,
     )
@@ -243,39 +243,66 @@ pub fn on_message<E: InteractiveElement + ParentElement + Styled>(
     said: Said,
     cx: &Context<Earlybird>,
 ) -> ContextMenu<E> {
-    menu(
-        on,
-        move |menu, app, _| {
-            let Said { id, text, pinned, thread, may_pin, may_start_thread, may_edit, may_delete } = said.clone();
-            menu.item(item(app, IconName::Reply, "Reply", move |app, window, cx| app.start_reply(id, window, cx)))
-                .when(may_start_thread, |menu| {
-                    let label = if thread { "Open the thread" } else { "Start a thread" };
-                    menu.item(item(app, IconName::MessagesSquare, label, move |app, window, cx| {
-                        channels::thread_from(app, id, window, cx);
-                    }))
-                })
-                .when(!text.trim().is_empty(), |menu| {
-                    menu.item(item(app, IconName::Copy, "Copy text", move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-                    }))
-                })
-                .when(may_pin, |menu| {
-                    let (icon, label) =
-                        if pinned { (IconName::PinOff, "Unpin") } else { (IconName::Pin, "Pin for everyone") };
-                    menu.item(item(app, icon, label, move |app, window, cx| app.pin(id, !pinned, window, cx)))
-                })
-                .when(may_edit, |menu| {
-                    menu.item(item(app, IconName::Pencil, "Edit", move |app, window, cx| {
-                        app.start_edit(id, window, cx)
-                    }))
-                })
-                .when(may_delete, |menu| {
-                    let delete = item(app, IconName::Trash, "Delete", move |_, window, cx| {
-                        crate::chat::confirm_deleting(id, window, cx);
-                    });
-                    menu.separator().item(delete.danger())
-                })
-        },
-        cx,
-    )
+    menu(on, move |menu, app, _| with_message(menu, app, said.clone()), cx)
+}
+
+fn with_message(menu: PopupMenu, app: &Entity<Earlybird>, said: Said) -> PopupMenu {
+    let Said { id, text, pinned, thread, may_pin, may_start_thread, may_edit, may_delete } = said;
+    menu.item(item(app, IconName::Reply, "Reply", move |app, window, cx| app.start_reply(id, window, cx)))
+        .item(item(app, IconName::FaceSlightlySmilingPlus, "React", move |app, window, cx| {
+            emoji::pick(app, emoji::Use::React(id), false, window, cx);
+        }))
+        .when(may_start_thread, |menu| {
+            let label = if thread { "Open the thread" } else { "Start a thread" };
+            menu.item(item(app, IconName::MessagesSquare, label, move |app, window, cx| {
+                channels::thread_from(app, id, window, cx);
+            }))
+        })
+        .when(!text.trim().is_empty(), |menu| {
+            menu.item(item(app, IconName::Copy, "Copy text", move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            }))
+        })
+        .when(may_pin, |menu| {
+            let (icon, label) = if pinned { (IconName::PinOff, "Unpin") } else { (IconName::Pin, "Pin for everyone") };
+            menu.item(item(app, icon, label, move |app, window, cx| app.pin(id, !pinned, window, cx)))
+        })
+        .when(may_edit, |menu| {
+            menu.item(item(app, IconName::Pencil, "Edit", move |app, window, cx| app.start_edit(id, window, cx)))
+        })
+        .when(may_delete, |menu| {
+            let delete = item(app, IconName::Trash, "Delete", move |_, window, cx| {
+                crate::chat::confirm_deleting(id, window, cx);
+            });
+            menu.separator().item(delete.danger())
+        })
+}
+
+/// All of that behind a button on the message. While it is open, the button stays, wherever the pointer goes.
+pub fn more_of_message(button: Button, said: Said, cx: &Context<Earlybird>) -> impl IntoElement + use<> {
+    let (app, held, id) = (cx.entity(), cx.entity(), said.id);
+    button
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            with_message(menu.min_w(px(WIDE)), &app, said.clone())
+        })
+        .on_open_change(move |open, _, cx| {
+            let now = open.then_some(id);
+            held.update(cx, |app, cx| {
+                app.held = now;
+                cx.notify();
+            });
+        })
+}
+
+/// Renaming and removing the channel that is open, behind a button above it.
+pub fn more_of_channel(
+    button: Button,
+    server: ServerId,
+    channel: EventId,
+    cx: &Context<Earlybird>,
+) -> impl IntoElement + use<> {
+    let app = cx.entity();
+    button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        looking_after(menu.min_w(px(WIDE)), &app, server, channel)
+    })
 }

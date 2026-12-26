@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use super::{Ink, side};
 use crate::app::Earlybird;
+use crate::ease::Reachable;
 use crate::members::{Banned, Group, everybody, unban};
 use crate::menus;
 use crate::model::Who;
@@ -73,6 +74,7 @@ fn person(
         .gap_3()
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .text_color(if here { ink.words } else { ink.soft })
         .hover(move |s| s.bg(ink.over))

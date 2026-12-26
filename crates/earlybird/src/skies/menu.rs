@@ -13,6 +13,7 @@ use super::wire::{Seat, Wire, wire};
 use super::{GOLD, Ink, Kind, below, button, count, frame, moves, view_here};
 use crate::app::Earlybird;
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::friends::Tab;
 use crate::model::Who;
 use crate::pages::{Page, Place};
@@ -60,6 +61,7 @@ fn row(
         .gap(px(14.))
         .rounded(px(14.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(p.hover))
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -106,6 +108,7 @@ fn tile(
         .rounded(px(20.))
         .overflow_hidden()
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.9))
         .text_color(white())
         .child(sky)
@@ -185,6 +188,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .items_center()
         .gap_3()
         .cursor_pointer()
+        .reachable(cx)
         .text_color(white())
         .child(
             div()

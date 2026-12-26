@@ -13,6 +13,7 @@ use super::sky::{self, Scenery};
 use super::{Ink, below, call, count, home, lounge, menu, moves, rail, side, start, view_here};
 use crate::app::Earlybird;
 use crate::design::{heading, style};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::pages::{self, Place};
 use crate::profile::{self, Pointed, face_and_sign};
@@ -50,7 +51,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         return page
             .bg(palette(cx).rail)
             .child(bar)
-            .child(div().flex_1().min_h_0().px(px(20.)).pb(px(20.)).child(panels))
+            .child(div().flex_1().min_h_0().px(px(20.)).pb(px(20.)).track_focus(&app.regions.page).child(panels))
             .into_any_element();
     }
 
@@ -65,11 +66,11 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         let wide = app.room.width.as_f32() - side::WIDE - EDGE;
         lounge::page(app, stage, beside, wide, cx)
     } else if let Some(page) = pages::view(app, cx) {
-        sheet().child(page)
+        sheet().track_focus(&app.regions.page).child(page)
     } else {
         match app.server {
             Some(server) => sheet().child(chat::view(app, server, cx)),
-            None => sheet().child(friends::view(app, cx)),
+            None => sheet().track_focus(&app.regions.page).child(friends::view(app, cx)),
         }
     };
     let body = div()
@@ -79,9 +80,9 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         .flex()
         .pr(px(EDGE))
         .pb(px(EDGE))
-        .child(app.parts.left(side::WIDE))
+        .child(app.parts.left(&app.regions, side::WIDE))
         .child(middle)
-        .when(people && roomy, |this| this.child(app.parts.members(PEOPLE)))
+        .when(people && roomy, |this| this.child(app.parts.members(&app.regions, PEOPLE)))
         // Where there is no room beside the conversation, they lie over it.
         .when(people && !roomy, |this| {
             this.child(
@@ -97,7 +98,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .border_1()
                     .border_color(palette(cx).border)
                     .shadow_lg()
-                    .child(app.parts.members(PEOPLE)),
+                    .child(app.parts.members(&app.regions, PEOPLE)),
             )
         });
     let menu = app.menu_open.then(|| menu::menu(app, cx));
@@ -183,6 +184,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .justify_center()
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(style.over_sky))
         .child(div().rounded(px(12.)).overflow_hidden().child(app.crow(44., cx)))
         // Once they are out, each of them says it.
@@ -278,6 +280,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
             .p(px(3.))
             .rounded_full()
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(style.over_sky))
             .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
             .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
@@ -350,6 +353,7 @@ fn find(wide: f32, at_home: bool, cx: &mut Context<Earlybird>) -> impl IntoEleme
         .rounded(px(16.))
         .bg(over)
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(pointed))
         .child(Icon::new(IconName::Search).size(px(19.)).text_color(ink.words))
         .child(

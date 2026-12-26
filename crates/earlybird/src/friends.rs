@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, is_skies};
 use crate::dialogs::{big_code, confirm, focus_later};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::notices::{Notice, Target};
 use crate::profile::{self, Pointed, face_and_sign, small_heading};
@@ -271,6 +272,7 @@ fn tab_button(app: &Earlybird, tab: Tab, waiting: usize, cx: &mut Context<Earlyb
         .gap_2()
         .rounded(corner(6., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
         .map(|this| match (add, open) {

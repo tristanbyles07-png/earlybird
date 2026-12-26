@@ -83,7 +83,7 @@ would. Leave the mouse and keyboard alone until they are done:
 cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
 
-To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `files`, `friends`,
+To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `ease`, `files`, `friends`,
 `golive`, `looks`, `memory`, `menus`, `popouts`, `replies`, `search`, `servers`, `skies`, `tags`, `updates`
 or `watching`.
 

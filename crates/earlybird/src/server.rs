@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, style};
+use crate::ease::Reachable;
 use crate::format::moment;
 use crate::members::{Banned, everybody, unban};
 use crate::model::Who;
@@ -103,6 +104,7 @@ pub fn view_card(
         .border_2()
         .border_color(if on { p.bright } else { transparent_black() })
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.92))
         .child(
             div()
@@ -372,6 +374,7 @@ fn line(
                 .items_center()
                 .gap(px(14.))
                 .cursor_pointer()
+                .reachable(cx)
                 .hover(|s| s.bg(p.hover))
                 .child(photo)
                 .child(

@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
+use crate::ease::Reachable;
 use crate::menus;
 use crate::model::Who;
 use crate::profile::{self, Pointed, badge, face_and_sign};
@@ -52,6 +53,7 @@ fn person(
         .gap_3()
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.secondary)

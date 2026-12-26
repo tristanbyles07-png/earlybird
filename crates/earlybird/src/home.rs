@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::corner;
+use crate::ease::Reachable;
 use crate::friends::{self, Tab};
 use crate::profile::small_heading;
 use crate::sidebar::{HEADER, column, find, group, place, tool};
@@ -103,6 +104,7 @@ pub fn way(id: &'static str, icon: IconName, label: &'static str, about: &'stati
         .border_1()
         .border_color(p.border)
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(p.active))
         .child(picture)
         .child(words)

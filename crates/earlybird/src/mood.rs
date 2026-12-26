@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::birds::{self, Being, Shown};
 use crate::design::{corner, letters, style};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::pages::note;
 use crate::theme::palette;
@@ -247,6 +248,7 @@ pub fn picker(app: &Earlybird, cx: &mut Context<Earlybird>) -> Div {
                 .gap(px(14.))
                 .rounded(corner(8., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .map(|this| if on { this.bg(p.surface) } else { this.hover(|s| s.bg(p.hover)) })
                 .on_click(cx.listener(move |app, _, window, cx| {
                     let to = match being {

@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::{is_skies, label, style};
+use crate::ease::Reachable;
 use crate::format::{colour, initials};
 use crate::model::Who;
 use crate::order::movable;
@@ -56,6 +57,7 @@ pub fn find(text: &'static str, cx: &mut Context<Earlybird>) -> impl IntoElement
         .text_size(px(13.))
         .text_color(p.muted)
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.text_color(p.text))
         .child(div().flex_1().min_w_0().truncate().child(text))
         .child(div().flex_none().text_size(px(11.)).child("Ctrl+K"))
@@ -74,6 +76,7 @@ pub fn place(id: impl Into<ElementId>, icon: IconName, name: String, open: bool,
         .gap(px(6.))
         .rounded(px(4.))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .font_weight(if lit { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .text_color(if open || lit { p.bright } else { p.muted })
@@ -191,6 +194,7 @@ fn tile(
         .flex()
         .justify_center()
         .cursor_pointer()
+        .reachable(cx)
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .child(mark)
         .child(
@@ -379,6 +383,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
                 .gap_2()
                 .rounded(px(6.))
                 .cursor_pointer()
+                .reachable(cx)
                 .hover(|s| s.bg(p.hover))
                 .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
                 .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))

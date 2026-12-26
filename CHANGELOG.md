@@ -13,13 +13,26 @@
   update
 - Right-click a server, a channel, a voice channel, somebody or a message for what can be done with it
 - Mark a server, a channel or everything as read without opening it. Shift+Esc does it for the server you are on
-- More keys: Ctrl+1 to Ctrl+9 for your servers, Ctrl+0 for Home, Alt+Shift+Up and Down for the next place with something
-  new, and Ctrl+/ or F1 for the list of all of them
+- Everything can be larger or smaller, from 80 to 200 %: with Ctrl++ and Ctrl+-, or in Settings, under Ease of use. There
+  you can also have words and buttons stand out more, and nothing slide or grow. At first, all three are as you have set
+  them in Windows
+- Come back to a conversation and a line shows from where on it is new, with how much. If that is further up, a button
+  takes you there
+- Everything works without a mouse: F6 goes from one part of the window to the next, the arrow keys from message to
+  message, Tab to what can be clicked. What has the keyboard has a ring around it
+- Alt+Left goes back to where you were, and Alt+Right forward again. So do the buttons on the side of a mouse
+- Just start typing, wherever you clicked last, and it goes into the message box
+- More keys: Ctrl+1 to Ctrl+9 for your servers, Alt+Home for Home, Alt+Shift+Up and Down for the next place with
+  something new, and Ctrl+/ or F1 for the list of all of them
 
 ### Better
 
 - "Find anything" (Ctrl+K) starts with the places where something is new, and says how much
 - Leaving a server is in its menu in Skies too
+- Point at a message for its buttons: they are larger and fewer, with three quick reactions. The rest, and deleting, is
+  behind the three dots, so that nobody deletes something by a slip. The same goes for renaming and removing a channel
+- "Jump to the newest" says how much was said below while you were reading further up, and no longer disappears then
+- Warnings are easier to read in the Dark, Light, Forest and Paper themes
 - What a bird wears no longer covers or cuts off something else: hats sit clear of glasses and eyebrows, a bow or a flower
   goes onto the hat, headphones follow the head, and the beak is in front of scarves, ties and glasses
 - Tall hats and feathers are seen in full where you choose them, in lists, and beside messages

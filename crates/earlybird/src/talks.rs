@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::profile::{face, face_and_sign, small_heading};
 use crate::roles::Sight;
@@ -196,6 +197,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .gap_3()
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .font_weight(if new > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .text_color(if open || new > 0 { p.bright } else { p.secondary })
@@ -352,6 +354,7 @@ impl Render for Picker {
                     .gap_3()
                     .rounded(corner(4., cx))
                     .cursor_pointer()
+                    .reachable(cx)
                     .hover(|s| s.bg(p.hover))
                     .child(face)
                     .child(div().flex_1().min_w_0().truncate().text_color(p.bright).child(who.name.clone()))

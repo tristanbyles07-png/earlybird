@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters, style};
 use crate::dialogs;
+use crate::ease::Reachable;
 use crate::format::moment;
 use crate::model::Who;
 use crate::pages::{self, Draft, Inside, Page, Place, boxed, foot, head, note, part, warning};
@@ -471,6 +472,7 @@ impl Roles {
             .gap_3()
             .rounded(px(style(cx).corner + 2.))
             .cursor_pointer()
+            .reachable(cx)
             .when(open, |this| this.bg(p.active))
             .when(!open, |this| this.hover(|s| s.bg(p.hover)))
             .child(dot(tint, 26., cx))
@@ -520,6 +522,7 @@ impl Roles {
                 .p(px(2.))
                 .rounded_full()
                 .cursor_pointer()
+                .reachable(cx)
                 .border_2()
                 .border_color(if now == Some(colour) { p.bright } else { transparent_black() })
                 .hover(|s| s.opacity(0.8))
@@ -570,7 +573,7 @@ impl Roles {
                     .p(px(3.))
                     .rounded_full()
                     .when(!on, |this| this.opacity(0.45))
-                    .when(ours, |this| this.cursor_pointer().hover(|s| s.opacity(1.).bg(p.hover)))
+                    .when(ours, |this| this.cursor_pointer().reachable(cx).hover(|s| s.opacity(1.).bg(p.hover)))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .child(face)
                     .when(on, |this| this.child(mark))

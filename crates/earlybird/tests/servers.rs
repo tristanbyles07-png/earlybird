@@ -46,18 +46,6 @@ fn say(desk: &Desk, words: &str) {
     pause(150);
 }
 
-/// Points at a message and presses one of its tools.
-fn tool(desk: &Desk, message: &str, tool: &str) {
-    // The list may still be moving, so keep pointing, as a hand would.
-    until("its tools show", || {
-        desk.tell(&format!("move label:\"{message}\""));
-        pause(50);
-        desk.part(tool).is_some()
-    });
-    desk.press(tool);
-    pause(250);
-}
-
 /// Puts other words where there are some.
 fn overwrite(desk: &Desk, words: &str) {
     desk.key("ctrl-a");
@@ -129,12 +117,12 @@ fn a_server_is_run_together() {
     say(&bo, "who is up for a film");
     say(&bo, "or a game");
     until("Ada hears it", || ada.shows("Bo: or a game"));
-    tool(&ada, "Bo: who is up for a film", "reply");
-    tool(&ada, "Bo: or a game", "reply");
+    ada.tool("Bo: who is up for a film", "reply");
+    ada.tool("Bo: or a game", "reply");
     ada.picture("answering");
     say(&ada, "both");
     until("Bo is answered", || bo.shows("Ada: both"));
-    tool(&bo, "Bo: who is up for a film", "start-thread");
+    bo.more("Bo: who is up for a film", "Start a thread");
     bo.write("Which film");
     bo.key("enter");
     until("the thread is open", || bo.shows("Thread Which film"));
@@ -362,7 +350,7 @@ fn a_role_is_made_for_someone_and_changed() {
         let below = [0.75, 1.5];
         below.iter().any(|down| (0..200).filter(|x| green(shot.at(&heading, f64::from(*x) / 200., *down))).count() > 1)
     });
-    tool(&bo, "Ada: baa", "delete");
+    bo.more("Ada: baa", "Delete");
     bo.key("enter");
     until("Bo may delete what Ada wrote", || !ada.shows("Ada: baa"));
 
@@ -536,8 +524,8 @@ fn a_server_is_kept_in_order() {
     until("Bo has both", || bo.shows("Conversation Ada"));
     bo.click("Conversation Ada");
     until("Bo sees both", || bo.shows("Ada: which film") && bo.shows("Ada: and when"));
-    tool(&bo, "Ada: which film", "reply");
-    tool(&bo, "Ada: and when", "reply");
+    bo.tool("Ada: which film", "reply");
+    bo.tool("Ada: and when", "reply");
     bo.picture("answers-two");
     say(&bo, "it is off");
     until("Ada is answered", || ada.shows("Bo: it is off"));

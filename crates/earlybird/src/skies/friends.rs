@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::side;
 use crate::app::Earlybird;
+use crate::ease::Reachable;
 use crate::friends::{self, Tab};
 use crate::model::Who;
 use crate::pages::{boxed, head, room};
@@ -46,6 +47,7 @@ fn row(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.85))
         .child(photo)
         .on_click(cx.listener(move |app, _, window, cx| {

@@ -16,6 +16,7 @@ use super::view::View;
 use super::{count, frame};
 use crate::app::Earlybird;
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::{channels, friends, menus, talks};
 
 /// How long one of them takes, and how much later each next one starts.
@@ -199,6 +200,7 @@ fn tile(
         .w(px(wide))
         .h(px(HIGH))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.88))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(picture)

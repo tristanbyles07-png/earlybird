@@ -18,6 +18,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::chimes::Room;
 use crate::design::{Design, corner, letters};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
@@ -446,6 +447,7 @@ fn occupant(
         .gap(px(6.))
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(p.hover))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, Some(server), window, cx)))
         .child(

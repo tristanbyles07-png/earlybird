@@ -17,6 +17,7 @@ use image::{Frame, RgbaImage};
 
 use crate::app::Earlybird;
 use crate::design::{heading, is_skies, letters};
+use crate::ease::Reachable;
 use crate::profile::small_heading;
 use crate::skies;
 use crate::theme::palette;
@@ -325,6 +326,7 @@ impl GoLive {
             .gap_3()
             .rounded(if skies { px(16.) } else { px(8.) })
             .cursor_pointer()
+            .reachable(cx)
             .border_2()
             .border_color(if on { p.accent } else { p.accent.opacity(0.) })
             .when(on, |this| this.bg(p.active))

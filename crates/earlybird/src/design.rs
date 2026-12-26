@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::ease::Ease;
 use crate::skies;
 use crate::theme::{self, Look, palette};
 
@@ -96,6 +97,19 @@ pub struct Style {
 impl Global for Style {}
 
 impl Style {
+    /// The same with nothing of the view behind words, and none of those paler than others.
+    fn stronger(self) -> Self {
+        let whole = |colour: Hsla| Hsla { a: 1., ..colour };
+        Self {
+            sheet: whole(self.sheet),
+            row: whole(self.row),
+            row_pointed: whole(self.row_pointed),
+            soft: self.ink,
+            over_sky: self.over_sky.opacity((self.over_sky.a * 1.8).min(1.)),
+            ..self
+        }
+    }
+
     /// Corners of a box in the page: a card in a message, or where one writes.
     pub fn box_corner(&self) -> f32 {
         if self.design == Design::Skies { 14. } else { 8. }
@@ -170,16 +184,15 @@ pub fn skies(night: bool) -> Style {
 
 /// Dresses the whole app. `look` is the theme of the simple design.
 pub fn apply(design: Design, night: bool, look: &Look, cx: &mut App) {
-    match design {
-        Design::Simple => {
-            cx.set_global(simple(look));
-            theme::apply(look, cx);
-        }
-        Design::Skies => {
-            cx.set_global(skies(night));
-            theme::apply(&skies::look(night), cx);
-        }
-    }
+    let strong = cx.global::<Ease>().strong;
+    let look = if design == Design::Simple { look.clone() } else { skies::look(night) };
+    let look = if strong { look.stronger() } else { look };
+    cx.set_global(match design {
+        Design::Simple => simple(&look),
+        Design::Skies if strong => skies(night).stronger(),
+        Design::Skies => skies(night),
+    });
+    theme::apply(&look, cx);
     let style = style(cx);
     Theme::update(cx, |theme| {
         // Everything the toolkit draws is measured by this: its buttons, boxes and the words in them.

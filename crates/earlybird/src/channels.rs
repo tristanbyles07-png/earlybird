@@ -15,7 +15,9 @@ use gpui_kit::*;
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
 use crate::dialogs;
+use crate::ease::Reachable;
 use crate::format::moment;
+use crate::menus;
 use crate::profile::small_heading;
 use crate::roles;
 use crate::sidebar::{count_badge, tag_badge, tool};
@@ -244,7 +246,7 @@ impl Render for NewChannel {
 }
 
 /// What can be done with the open channel, for the bar above it.
-pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec<Button> {
+pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let (private, may, voice_free, threads) = {
         let node = app.client.node();
         match node.talk(&server) {
@@ -258,20 +260,16 @@ pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
     };
     let mut tools = Vec::new();
     if voice_free && threads {
-        tools.push(
-            tool("threads", IconName::MessagesSquare, "Threads")
-                .on_click(cx.listener(move |_, _, window, cx| list_threads(server, window, cx))),
-        );
+        let threads = tool("threads", IconName::MessagesSquare, "Threads");
+        let threads = threads.on_click(cx.listener(move |_, _, window, cx| list_threads(server, window, cx)));
+        tools.push(threads.into_any_element());
     }
-    let Some(channel) = app.channel.filter(|_| may).map(|channel| (!private).then_some(channel)) else { return tools };
-    tools.push(
-        tool("rename-channel", IconName::Pencil, "Rename the channel")
-            .on_click(cx.listener(move |app, _, window, cx| rename(app, server, channel, window, cx))),
-    );
-    tools.push(
-        tool("remove-channel", IconName::Trash, "Remove the channel")
-            .on_click(cx.listener(move |_, _, window, cx| confirm_removal(server, channel, window, cx))),
-    );
+    if let Some(channel) = app.channel.filter(|_| may) {
+        let more = tool("more-of-channel", IconName::Ellipsis, "Rename or remove the channel");
+        // A private channel is a conversation of its own, by the same name.
+        let channel = if private { server } else { channel };
+        tools.push(menus::more_of_channel(more, server, channel, cx).into_any_element());
+    }
     tools
 }
 
@@ -393,6 +391,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                 .gap_3()
                 .rounded(corner(6., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .hover(|s| s.bg(p.hover))
                 .child(Icon::new(IconName::MessagesSquare).size(px(18.)).text_color(p.muted))
                 .child(

@@ -19,6 +19,7 @@ use super::shapes::*;
 use super::{Shown, TURNS, Turning, bird_of};
 use crate::app::Earlybird;
 use crate::design::{corner, heading, letters};
+use crate::ease::Reachable;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
 use crate::pages::{self, Draft, Inside, foot, head, note, warning};
@@ -359,6 +360,7 @@ impl Maker {
                 .gap(px(4.))
                 .rounded(corner(8., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .when(on, |this| this.bg(rgba(0xFFFFFF2E)))
                 .hover(|s| s.bg(rgba(0xFFFFFF3D)))
                 .on_click(cx.listener(move |this, _, _, cx| this.look_at(one, cx)))
@@ -471,6 +473,7 @@ pub fn ringed(id: impl Into<ElementId>, label: String, on: bool, round: f32, cx:
         .border(px(3.))
         .border_color(if on { palette(cx).accent } else { transparent_black() })
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.9))
 }
 

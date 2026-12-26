@@ -78,6 +78,15 @@ pub enum Place {
 }
 
 impl Place {
+    /// Whether both are in the same list of pages.
+    pub fn is_beside(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Server(one, _), Self::Server(other, _)) => one == other,
+            (Self::App(_), Self::App(_)) => true,
+            _ => false,
+        }
+    }
+
     fn title(self) -> &'static str {
         let title = match self {
             Self::Server(_, open) => Page::ALL.iter().find(|(page, ..)| *page == open).map(|(.., title)| *title),

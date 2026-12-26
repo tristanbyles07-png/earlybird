@@ -12,6 +12,7 @@ use crate::app::Earlybird;
 use crate::birds::Shown;
 use crate::birds::drawing::{BOX, WIRE};
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::profile;
 use crate::voice::Person;
@@ -238,6 +239,7 @@ fn someone(one: &Seat, number: usize, cx: &mut Context<Earlybird>) -> Stateful<D
         .id(("voice-person", number))
         .aria_label(one.label.clone())
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.9))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(cx.listener(move |app, _, window, cx| {

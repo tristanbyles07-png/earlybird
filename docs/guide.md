@@ -5,6 +5,7 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 - [Finding your way](#finding-your-way)
 - [Your bird](#your-bird)
 - [Two looks](#two-looks)
+- [Larger, clearer, or without a mouse](#larger-clearer-or-without-a-mouse)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
 - [Sharing files](#sharing-files)
@@ -46,13 +47,20 @@ page of the settings. Before you type, what is new comes first, with how much th
 **Ctrl+F** searches what was said, on every server and in every conversation you are in.
 What was said where you are comes first. It only looks on your PC.
 
-To keep a message at hand, point at it and click the **pin**. Everyone in the channel
+To keep a message at hand, point at it, click the three dots and then **Pin for everyone**. Everyone in the channel
 finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
 
 A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
 the call's buttons below. Anywhere else, the top of the window says which one you are in,
 with the microphone and **Leave**. A click there goes back. In Simple, a bar at the bottom
 has the call, wherever you go.
+
+**Alt+Left** goes back to where you were, and Alt+Right forward again, as in a browser. The
+buttons on the side of a mouse do the same.
+
+When you come back to a conversation, a line shows from where on it is new. If that is
+further up, click **new messages above**. Wherever you clicked last, you can just start
+typing: it goes into the message box.
 
 Leave a page with changes you have not saved, and they are kept until you are back or
 close Earlybird. A dot marks the page.
@@ -89,6 +97,25 @@ them, as another view, or one plain colour. Only you see it.
 
 The little that moves answers something: a server you open, or a friend who joins a call.
 If *Animation effects* are off in Windows, nothing does.
+
+## Larger, clearer, or without a mouse
+
+In **Settings**, under **Ease of use**:
+
+- **Size**: everything from 80 to 200 % of its usual size, words, pictures and buttons alike.
+  Ctrl++ and Ctrl+- do it anywhere, and Ctrl+0 brings it back. It never gets so large that
+  the window has no room on your screen.
+- **Stronger contrast**: words, lines and buttons stand out more, and no view shows through
+  behind them.
+- **Less motion**: nothing slides or grows, and GIFs stay still.
+
+Until you change them there, all three are as you have set them in Windows.
+
+Everything can be reached by keyboard. **F6** goes from one part of the window to the next:
+your servers, the channels, the messages, where you write, the people. Among messages, the
+**arrow keys** go up and down, Enter answers, and Tab goes to the message's buttons.
+Elsewhere, **Tab** goes to the next thing to click, and Enter clicks it. A ring shows where
+you are.
 
 ## Friends and servers
 
@@ -334,7 +361,11 @@ installed apps: your identity, servers and messages stay on the PC.
 | Alt+Up, Alt+Down | Previous or next channel |
 | Alt+Shift+Up, Alt+Shift+Down | Previous or next place with something new |
 | Ctrl+1 to Ctrl+9 | Your servers, in your order |
-| Ctrl+0 | Home |
+| Alt+Home | Home |
+| Alt+Left, Alt+Right | Back to where you were, and forward again |
+| F6, Shift+F6 | Next part of the window, or the one before |
+| Up, Down, among messages | The message above or below |
+| Ctrl++, Ctrl+-, Ctrl+0 | Everything larger, smaller, or as usual |
 | Shift+Esc | Mark the whole server as read |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |

@@ -214,7 +214,7 @@ fn what_is_new_is_found_and_read_without_opening_it() {
     // Servers by their number, home, and the list of keys.
     ada.key("ctrl-1");
     until("the first server is open", || ada.shows("Channel general"));
-    ada.key("ctrl-0");
+    ada.key("alt-home");
     until("home again", || !ada.shows("Channel general"));
     ada.key("ctrl-/");
     until("the keys are listed", || ada.shows("Settings: Keyboard shortcuts"));

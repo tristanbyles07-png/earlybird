@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
 use crate::dialogs::focus_later;
+use crate::ease::Reachable;
 use crate::format::moment;
 use crate::model::{Who, in_words, preview};
 use crate::profile::face;
@@ -135,6 +136,7 @@ fn list(app: &Entity<Earlybird>, hits: &[Hit], chosen: Option<usize>, window: &W
                 .gap_3()
                 .rounded(corner(8., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .when(chosen == Some(n), |this| this.bg(p.active))
                 .hover(|s| s.bg(p.hover))
                 .child(div().flex_none().child(photo))

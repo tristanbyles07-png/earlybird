@@ -15,6 +15,7 @@ use super::wire::{Seat, Wire, wire};
 use super::{GOLD, Ink, Kind, below, button, side, view_of};
 use crate::app::Earlybird;
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::screen::Place;
 use crate::settings::Section;
 use crate::theme::palette;
@@ -312,6 +313,7 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
         .gap(px(11.))
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(ink.over))
         .on_click(cx.listener(|app, _, window, cx| app.open_lounge(window, cx)))
         .child(dot)

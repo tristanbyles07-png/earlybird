@@ -14,6 +14,7 @@ use super::wire::{Seat, Wire, wire};
 use super::{GOLD, Kind, button, frame, link};
 use crate::app::Earlybird;
 use crate::design::heading;
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::pages::{part, warning};
 use crate::theme::palette;
@@ -185,6 +186,7 @@ impl Starting {
             .border_2()
             .border_color(if on { palette(cx).bright } else { transparent_black() })
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.opacity(0.9))
             .child(div().relative().h(px(high)).rounded(px(12.)).overflow_hidden().child(sky))
             .on_click(cx.listener(move |this, _, _, cx| {

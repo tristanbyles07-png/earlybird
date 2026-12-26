@@ -16,6 +16,7 @@ use crate::channels;
 use crate::codes;
 use crate::design::{Design, corner, is_skies, letters, style};
 use crate::dialogs;
+use crate::ease::Reachable;
 use crate::emoji;
 use crate::events;
 use crate::files;
@@ -33,8 +34,11 @@ use crate::skies::view_here;
 use crate::tagging;
 use crate::talks;
 use crate::theme::palette;
+use crate::{AnswerPicked, PickAbove, PickBelow, PickFirst, PickLast, StopPicking, ToButtons};
 
-const QUICK_REACTIONS: [&str; 5] = ["👍", "❤️", "😂", "🎉", "👀"];
+const QUICK_REACTIONS: [&str; 3] = ["👍", "❤️", "😂"];
+/// How large the buttons over a message are.
+const TOOL: f32 = 32.;
 
 /// Where words start: to the right of the photos.
 const INDENT: f32 = 72.;
@@ -119,6 +123,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
             .rounded(px(style.corner))
             .bg(p.surface)
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(p.elevated))
             .child(Icon::new(IconName::Calendar).size(px(18.)).text_color(p.bright))
             .child(
@@ -245,22 +250,85 @@ fn writing(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> An
         .into_any_element()
 }
 
+/// Something to click over the messages, for what is out of sight.
+fn pill(id: &'static str, icon: IconName, label: impl Into<SharedString>, cx: &App) -> Button {
+    Button::new(id)
+        .icon(Icon::new(icon))
+        .label(label)
+        .h(px(34.))
+        .px_4()
+        .rounded(px(17.))
+        .shadow_md()
+        .bg(palette(cx).button)
+}
+
+/// Whether the end of the last message is on screen. The list itself cannot say while it holds one that was never drawn,
+/// as it does right after something new was said below.
+fn is_end_in_sight(app: &Earlybird) -> bool {
+    let Some(last) = app.rows.len().checked_sub(1) else { return true };
+    let bottom = app.list.viewport_bounds().bottom();
+    app.list.bounds_for_item(last).is_some_and(|row| row.bottom() <= bottom + px(1.))
+}
+
 /// The messages themselves.
 pub fn messages(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     // Shown while reading back, as new messages then arrive out of sight.
-    let behind = !app.list.is_following_tail() && app.list.is_scrolled_to_end() == Some(false);
+    let behind = !app.list.is_following_tail() && !is_end_in_sight(app);
+    let said = app.rows.iter().rev().filter_map(|row| match row {
+        Row::Message(message) => Some(message),
+        _ => None,
+    });
+    if !behind {
+        app.seen = said.clone().next().map_or(0, |message| message.ts);
+    }
+    let below = said.take_while(|message| message.ts > app.seen).filter(|message| !message.mine).count();
     let to_newest = behind.then(|| {
+        let label = match below {
+            0 => "Jump to the newest".to_owned(),
+            1 => "1 new message".to_owned(),
+            _ => format!("{below} new messages"),
+        };
         div().absolute().bottom_2().w_full().flex().justify_center().child(
-            Button::new("newest")
-                .icon(Icon::new(IconName::ArrowDown))
-                .label("Jump to the newest")
-                .small()
-                .rounded(corner(12., cx))
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.list.scroll_to_end();
-                    app.focus_composer(window, cx);
-                    cx.notify();
-                })),
+            pill("newest", IconName::ArrowDown, label, cx).on_click(cx.listener(|app, _, window, cx| {
+                app.list.scroll_to_end();
+                app.focus_composer(window, cx);
+                cx.notify();
+            })),
+        )
+    });
+    let first_new = app.rows.iter().enumerate().find_map(|(at, row)| match row {
+        Row::New(count) => Some((at, *count)),
+        _ => None,
+    });
+    // Until one has been there. The list itself takes all there is for above it while it is at its end, so the line says
+    // whether it is in sight. That is how it was the last time: if it is different now, this is drawn once more.
+    let in_sight = app.new_in_sight.replace(false);
+    let (now, us) = (app.new_in_sight.clone(), cx.entity());
+    let again = canvas(
+        move |_, window, cx| {
+            let now = now.get();
+            us.update(cx, |app, cx| {
+                let seen = now && !app.saw_new && app.is_looked_at(window);
+                app.saw_new |= seen;
+                if seen || now != in_sight {
+                    let us = cx.entity();
+                    window.on_next_frame(move |_, cx| us.update(cx, |_, cx| cx.notify()));
+                }
+            });
+        },
+        |_, (), _, _| {},
+    );
+    // Before the list was drawn once, it cannot say.
+    let above = !in_sight && first_new.is_some_and(|(at, _)| app.list.item_is_above_viewport(at) == Some(true));
+    let to_first = first_new.filter(|_| above && !app.saw_new).map(|(at, count)| {
+        let label = if count == 1 { "1 new message above".to_owned() } else { format!("{count} new messages above") };
+        div().absolute().top_2().w_full().flex().justify_center().child(
+            pill("first-new", IconName::ArrowUp, label, cx).on_click(cx.listener(move |app, _, window, cx| {
+                app.saw_new = true;
+                app.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+                app.focus_composer(window, cx);
+                cx.notify();
+            })),
         )
     });
     let part = app.parts.messages_id();
@@ -268,7 +336,37 @@ pub fn messages(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
         Clock::drawing(part, cx, |cx| row(app, index, cx))
     };
     let messages = list(app.list.clone(), cx.processor(draw_row)).size_full();
-    div().relative().size_full().child(messages).vertical_scrollbar(&app.list).children(to_newest).into_any_element()
+    // What the arrow keys are on is read out from here.
+    let picked = app.picked.and_then(|id| {
+        app.rows.iter().find_map(|row| match row {
+            Row::Message(m) if m.id == id => Some(format!("{}: {}", m.author.name, app.in_words(&m.text))),
+            _ => None,
+        })
+    });
+    let about = picked.unwrap_or_else(|| "What was said here".to_owned());
+    div()
+        .id("said")
+        .key_context("Messages")
+        .track_focus(&app.regions.messages)
+        .role(Role::List)
+        .aria_label(about)
+        .test_support()
+        .on_action(cx.listener(|app, _: &PickAbove, window, cx| app.step_pick(true, window, cx)))
+        .on_action(cx.listener(|app, _: &PickBelow, window, cx| app.step_pick(false, window, cx)))
+        .on_action(cx.listener(|app, _: &PickFirst, window, cx| app.pick_end(true, window, cx)))
+        .on_action(cx.listener(|app, _: &PickLast, window, cx| app.pick_end(false, window, cx)))
+        .on_action(cx.listener(|app, _: &AnswerPicked, window, cx| app.answer_picked(window, cx)))
+        .on_action(cx.listener(|app, _: &ToButtons, window, cx| app.reach_buttons(window, cx)))
+        .on_action(cx.listener(|app, _: &StopPicking, window, cx| app.focus_composer(window, cx)))
+        .relative()
+        .size_full()
+        .child(messages)
+        // After the messages, so that it knows.
+        .child(again.absolute().size_0())
+        .vertical_scrollbar(&app.list)
+        .children(to_first)
+        .children(to_newest)
+        .into_any_element()
 }
 
 /// Shown while the person who invited us has not been reached yet.
@@ -416,6 +514,35 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .child(line())
                 .into_any_element()
         }
+        Some(Row::New(count)) => {
+            let ink = palette(cx).danger;
+            let line = || div().flex_1().h(px(2.)).rounded_full().bg(ink.opacity(0.7));
+            let words = if *count == 1 { "1 new message".to_owned() } else { format!("{count} new messages") };
+            let edge = if is_skies(cx) { EDGE } else { 16. };
+            let in_sight = app.new_in_sight.clone();
+            let sight = canvas(
+                move |bounds, window, _| in_sight.set(window.content_mask().bounds.contains(&bounds.center())),
+                |_, (), _, _| {},
+            );
+            div()
+                .relative()
+                .child(sight.absolute().inset_0())
+                .id("new-from-here")
+                .aria_label(words.clone())
+                .test_support()
+                .w_full()
+                .max_w(px(if is_skies(cx) { PAGE } else { f32::MAX }))
+                .mx_auto()
+                .px(px(edge))
+                .pt_4()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(line())
+                .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(ink).child(words))
+                .child(line())
+                .into_any_element()
+        }
         Some(Row::Message(message)) => {
             let skies = is_skies(cx);
             let gap = match (skies, message.grouped) {
@@ -436,7 +563,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
     let p = palette(cx);
     let id = m.id;
     let at = Pointed::Message(id);
-    let pointed = app.pointed == Some(at) || app.pointed == Some(Pointed::Tools(id));
+    let (pointed, picked) = (app.is_out(id), app.picked == Some(id));
     let mut block = div()
         .id(SharedString::from(hex(&id)))
         .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
@@ -451,6 +578,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
         })
         .when(pointed, |this| this.bg(if m.tags_us { p.gold.opacity(0.16) } else { p.row }))
         .when(app.sought == Some(id), |this| this.bg(p.accent.opacity(0.2)))
+        .when(picked, |this| this.child(around_picked(6., cx)))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)));
 
     for (n, (who, said)) in m.replies.iter().enumerate() {
@@ -540,7 +668,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
         .children(words)
         .children(cards)
         .children(after)
-        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(-18.)).right_4()));
+        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(-24.)).right_4()));
     menus::on_message(block, offered(app, m, !has_files, threads), cx).into_any_element()
 }
 
@@ -549,7 +677,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
     let p = palette(cx);
     let id = m.id;
     let at = Pointed::Message(id);
-    let pointed = app.pointed == Some(at) || app.pointed == Some(Pointed::Tools(id));
+    let (pointed, picked) = (app.is_out(id), app.picked == Some(id));
     let mine = m.mine;
     let answers = m.replies.iter().map(|(who, said)| {
         div()
@@ -634,7 +762,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
     let column = column.children(answers).children(name).children(around).children(cards).children(after);
     let threads = app.threads_here();
     // Clear of the words, but over the name, which is on the other side.
-    let up = if nameless { -28. } else { -16. };
+    let up = if nameless { -36. } else { -22. };
     let row = div()
         .id(SharedString::from(hex(&id)))
         .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
@@ -647,6 +775,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         .pr(px(EDGE))
         .py(px(2.))
         .when(app.sought == Some(id), |this| this.rounded(px(20.)).bg(p.accent.opacity(0.2)))
+        .when(picked, |this| this.child(around_picked(20., cx)))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .children(photo)
         .child(column)
@@ -734,6 +863,7 @@ fn said(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Said {
                         .border_1()
                         .border_color(p.border)
                         .cursor_pointer()
+                        .reachable(cx)
                         .hover(|s| s.border_color(p.strong_border))
                         .child(Icon::new(IconName::MessagesSquare).size(px(15.)).text_color(p.link))
                         .child(
@@ -779,6 +909,7 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
             .bg(if *mine { p.accent.opacity(0.2) } else { p.surface })
             .hover(|s| s.border_color(p.strong_border))
             .cursor_pointer()
+            .reachable(cx)
             .child(shown)
             .child(
                 div()
@@ -793,7 +924,7 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
     div().my_1().flex().flex_wrap().gap_1().children(chips)
 }
 
-/// What can be done with a message, over its top edge while it is pointed at.
+/// Asks once more.
 pub fn confirm_deleting(message: EventId, window: &mut Window, cx: &mut Context<Earlybird>) {
     dialogs::confirm(
         "Delete this message?",
@@ -819,12 +950,45 @@ fn offered(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool) -> me
     }
 }
 
+/// The line around the message that the keyboard is on.
+fn around_picked(corner: f32, cx: &App) -> Div {
+    div()
+        .absolute()
+        .top(px(-3.))
+        .bottom(px(-3.))
+        .left_1()
+        .right_1()
+        .rounded(px(corner))
+        .border_2()
+        .border_color(palette(cx).bright)
+}
+
+/// What one does most with a message, over its top edge while it is pointed at. The rest is behind the three dots.
 fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> Stateful<Div> {
     let p = palette(cx);
     let id = m.id;
     let at = Pointed::Tools(id);
-    let mut tools = div()
+    let large = |button: Button| button.w(px(TOOL)).h(px(TOOL)).p_0();
+    let quick = QUICK_REACTIONS.into_iter().enumerate().map(|(i, emoji)| {
+        let button = Button::new(("quick", i)).ghost().cursor_pointer().tooltip(format!("React with {emoji}"));
+        large(button.child(div().text_size(px(18.)).child(emoji)))
+            .accessibility_label(format!("React with {emoji}"))
+            .on_click(cx.listener(move |app, _, window, cx| app.react(id, emoji, window, cx)))
+    });
+    let quick: Vec<_> = quick.collect();
+    let another = large(tool("more-emoji", IconName::FaceSlightlySmilingPlus, "React with another"))
+        .on_click(cx.listener(move |app, _, window, cx| emoji::pick(app, emoji::Use::React(id), false, window, cx)));
+    let reply = large(tool("reply", IconName::Reply, "Reply"))
+        .on_click(cx.listener(move |app, _, window, cx| app.start_reply(id, window, cx)));
+    let edit = (m.mine && can_edit).then(|| {
+        large(tool("edit", IconName::Pencil, "Edit"))
+            .on_click(cx.listener(move |app, _, window, cx| app.start_edit(id, window, cx)))
+    });
+    let more = large(tool("more-of-message", IconName::Ellipsis, "More"));
+    let more = menus::more_of_message(more, offered(app, m, can_edit, threads), cx);
+    div()
         .id("tools")
+        .when(app.picked == Some(id), |this| this.track_focus(&app.regions.tools))
         .absolute()
         .flex()
         .items_center()
@@ -836,60 +1000,13 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
         .shadow_md()
         // Partly over the message above, which is not the one these are for.
         .occlude()
-        .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)));
-    for (i, emoji) in QUICK_REACTIONS.into_iter().enumerate() {
-        tools = tools.child(
-            Button::new(("quick", i))
-                .child(div().text_size(px(16.)).child(emoji))
-                .accessibility_label(format!("React with {emoji}"))
-                .ghost()
-                .small()
-                .px(px(5.))
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, window, cx| app.react(id, emoji, window, cx))),
-        );
-    }
-    let more = tool("more-emoji", IconName::FaceSlightlySmilingPlus, "React with another")
-        .small()
-        .on_click(cx.listener(move |app, _, window, cx| emoji::pick(app, emoji::Use::React(id), false, window, cx)));
-    let text = app.in_words(&m.text);
-    let reply = tool("reply", IconName::Reply, "Reply")
-        .small()
-        .on_click(cx.listener(move |app, _, window, cx| app.start_reply(id, window, cx)));
-    let thread = threads.then(|| {
-        let tip = if m.thread.is_some() { "Open the thread" } else { "Start a thread" };
-        tool("start-thread", IconName::MessagesSquare, tip)
-            .small()
-            .on_click(cx.listener(move |app, _, window, cx| channels::thread_from(app, id, window, cx)))
-    });
-    let copy = tool("copy", IconName::Copy, "Copy text")
-        .small()
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
-    let pin = m.can_pin.then(|| {
-        let (icon, tip) = if m.pinned { (IconName::PinOff, "Unpin") } else { (IconName::Pin, "Pin for everyone") };
-        let on = !m.pinned;
-        tool("pin", icon, tip).small().on_click(cx.listener(move |app, _, window, cx| app.pin(id, on, window, cx)))
-    });
-    let edit = (m.mine && can_edit).then(|| {
-        tool("edit", IconName::Pencil, "Edit")
-            .small()
-            .on_click(cx.listener(move |app, _, window, cx| app.start_edit(id, window, cx)))
-    });
-    let delete = m.can_delete.then(|| {
-        tool("delete", IconName::Trash, "Delete")
-            .small()
-            .text_color(p.danger)
-            .on_click(cx.listener(move |_, _, window, cx| confirm_deleting(id, window, cx)))
-    });
-    tools
-        .child(more)
-        .child(div().mx_1().w(px(1.)).h(px(18.)).bg(p.strong_border))
+        .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
+        .children(quick)
+        .child(another)
+        .child(div().mx_1().w(px(1.)).h(px(20.)).bg(p.strong_border))
         .child(reply)
-        .children(thread)
-        .child(copy)
-        .children(pin)
         .children(edit)
-        .children(delete)
+        .child(more)
 }
 
 fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {

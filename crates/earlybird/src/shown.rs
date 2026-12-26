@@ -27,6 +27,7 @@ use windows::core::HSTRING;
 
 use crate::app::Earlybird;
 use crate::design::corner;
+use crate::ease::Reachable;
 use crate::files::{self, card};
 use crate::format::hex;
 use crate::gallery::{Reel, draw};
@@ -128,6 +129,7 @@ pub fn view(
             .max_w_full()
             .aspect_ratio(w / h)
             .cursor_pointer()
+            .reachable(cx)
             .child(picture)
             .children(play)
             .on_click(cx.listener(move |app, _, window, cx| {

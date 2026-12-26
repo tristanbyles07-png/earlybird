@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 
 use crate::app::Earlybird;
 use crate::design::{Design, letters};
+use crate::ease::Reachable;
 use crate::screen::{Place, Watching};
 use crate::skies::frame::ROUND;
 use crate::volume::{self, Panel};
@@ -339,6 +340,7 @@ pub fn control(
         .justify_center()
         .rounded(px(6.))
         .cursor_pointer()
+        .reachable_in(white())
         .hover(|s| s.bg(white().opacity(0.18)))
         .active(|s| s.bg(white().opacity(0.28)))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))

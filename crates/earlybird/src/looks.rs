@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{self, Design};
+use crate::ease::Reachable;
 use crate::files;
 use crate::profile::{pick_file, small_heading};
 use crate::settings;
@@ -411,6 +412,7 @@ impl Render for Editor {
                 .test_support()
                 .flex_1()
                 .cursor_pointer()
+                .reachable(cx)
                 .text_color(p.text)
                 .child(*label)
                 .on_click(move |_, _, cx| opened.update(cx, |picker, cx| picker.set_open(true, cx)));

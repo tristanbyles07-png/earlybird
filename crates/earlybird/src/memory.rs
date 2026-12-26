@@ -7,6 +7,7 @@ use earlybird_core::{EventId, Node, ServerId};
 use gpui_kit::{App, Bounds, Context, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 
 use crate::app::Earlybird;
+use crate::ease;
 use crate::format::{hex, unhex};
 
 /// The setting with the server or conversation that was open. Empty at home.
@@ -35,6 +36,17 @@ pub fn window_place(node: Option<&Node>, cx: &App) -> (Option<DisplayId>, Window
     match stored.and_then(|stored| read_place(&stored, &visible)) {
         Some((screen, bounds)) => (Some(screens[screen].id()), bounds),
         None => (None, WindowBounds::centered(None, USUAL, cx)),
+    }
+}
+
+/// The same place with everything in the window as large as usual, which it always opens with.
+fn at_usual_size(place: WindowBounds, size: u32) -> WindowBounds {
+    let by = size as f32 / 100.;
+    let of = |bounds: Bounds<Pixels>| Bounds::new(bounds.origin * by, bounds.size.map(|side| side * by));
+    match place {
+        WindowBounds::Windowed(bounds) => WindowBounds::Windowed(of(bounds)),
+        WindowBounds::Maximized(bounds) => WindowBounds::Maximized(of(bounds)),
+        WindowBounds::Fullscreen(bounds) => WindowBounds::Fullscreen(of(bounds)),
     }
 }
 
@@ -108,7 +120,7 @@ impl Earlybird {
             let _ = this.update_in(cx, |this, window, cx| {
                 // A minimised window does not say whether it was large, nor does one that fills the screen for a while.
                 if window.is_visible() && !window.is_fullscreen() {
-                    this.window_at = Some(window.window_bounds());
+                    this.window_at = Some(at_usual_size(window.window_bounds(), ease::shown(window)));
                 }
                 this.remember(cx);
             });

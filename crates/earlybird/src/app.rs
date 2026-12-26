@@ -1,6 +1,6 @@
 //! The window's state and what the person can do in it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -19,6 +19,7 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::around::{Regions, Trail};
 use crate::birds::Moods;
 use crate::chimes::Chimes;
 use crate::design::{self, Design, Light};
@@ -44,10 +45,13 @@ use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    FillScreen, GoTo, LeaveFullScreen, MarkRead, NextChannel, NextNew, OpenSettings, PopOut, PreviousChannel,
-    PreviousNew, QuickSwitch, SearchMessages, ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
+    FillScreen, GoBack, GoForward, GoTo, LeaveFullScreen, MakeLarger, MakeSmaller, MarkRead, NextChannel, NextNew,
+    NextPart, OpenSettings, PopOut, PreviousChannel, PreviousNew, PreviousPart, QuickSwitch, SearchMessages,
+    ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare, UsualSize,
 };
-use crate::{channels, dialogs, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme};
+use crate::{
+    channels, dialogs, ease, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme,
+};
 
 /// Messages loaded at first, and added by "Show earlier messages".
 const PAGE: usize = 300;
@@ -71,6 +75,21 @@ pub struct Earlybird {
     /// The message that was looked for, which stands out for a moment.
     pub sought: Option<EventId>,
     seeking: Task<()>,
+    /// The message that the keyboard is on, and the one whose menu is open.
+    pub picked: Option<EventId>,
+    pub held: Option<EventId>,
+    /// What was said later than this was new when we came. A line above it says so.
+    new_after: Option<u64>,
+    /// Whether we have been at that line.
+    pub saw_new: bool,
+    /// Whether it was on screen when it was last drawn.
+    pub new_in_sight: Rc<Cell<bool>>,
+    /// Whether what is said now is seen at once.
+    looking: bool,
+    /// When the last message was said that has been on screen.
+    pub seen: u64,
+    pub trail: Trail,
+    pub regions: Regions,
     pub composer: Entity<TextareaState>,
     pub name_input: Entity<InputState>,
     pub editing: Option<EventId>,
@@ -286,7 +305,9 @@ impl Earlybird {
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
+        let regions = Regions::new(cx);
         let subscriptions = vec![
+            cx.on_focus_out(&regions.messages, window, |this, _, _, cx| this.forget_picked(cx)),
             cx.subscribe_in(&composer, window, |this, composer, event, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
@@ -313,6 +334,7 @@ impl Earlybird {
                 }
             }),
         ];
+        ease::follow(window, main.is_some());
         let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
         let stage = Stage::of(&client.node());
@@ -329,6 +351,15 @@ impl Earlybird {
             limit: PAGE,
             sought: None,
             seeking: Task::ready(()),
+            picked: None,
+            held: None,
+            new_after: None,
+            saw_new: false,
+            new_in_sight: Rc::default(),
+            looking: false,
+            seen: 0,
+            trail: Trail::default(),
+            regions,
             composer,
             name_input,
             editing: None,
@@ -568,6 +599,7 @@ impl Earlybird {
             eprintln!("told: {message}");
             window.push_notification(Notification::warning(message).autohide(false), cx);
         }
+        self.note_new(window);
         self.rebuild_rows();
         if self.mark_read(window) {
             // It counts them.
@@ -606,6 +638,8 @@ impl Earlybird {
         self.editing = None;
         self.replying.clear();
         self.limit = PAGE;
+        (self.picked, self.held, self.new_after) = (None, None, None);
+        (self.saw_new, self.looking, self.seen) = (false, false, 0);
         self.rows.clear();
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
@@ -617,7 +651,9 @@ impl Earlybird {
             Some((server, channel)) => {
                 let node = self.client.node();
                 let state = node.server(&server);
-                state.map_or_else(Vec::new, |state| model::rows(&node, state, self.sight, &channel, self.limit))
+                state.map_or_else(Vec::new, |state| {
+                    model::rows(&node, state, self.sight, &channel, self.limit, self.new_after)
+                })
             }
             None => Vec::new(),
         };
@@ -628,13 +664,31 @@ impl Earlybird {
         self.rows = rows;
     }
 
+    /// Whether somebody looks at the conversation. Windows does not always tell a window that was hidden that it has lost
+    /// the keyboard.
+    pub fn is_looked_at(&self, window: &Window) -> bool {
+        self.reading().is_some() && !self.hidden && window.is_window_active()
+    }
+
+    /// Notes from where on what others have said is new to somebody who comes back to this conversation.
+    fn note_new(&mut self, window: &Window) {
+        let looking = self.is_looked_at(window);
+        if let Some((server, channel)) = self.server.zip(self.channel).filter(|_| !self.looking) {
+            let node = self.client.node();
+            if unread(&node, &server, &channel) > 0 {
+                let after = Some(read_up_to(&node, &server, &channel));
+                self.saw_new &= self.new_after == after;
+                self.new_after = after;
+            }
+        }
+        self.looking = looking;
+    }
+
     /// Whether there was anything new.
     fn mark_read(&self, window: &Window) -> bool {
-        let Some((server, channel)) = self.server.zip(self.reading()) else { return false };
-        // Windows does not always tell a window that was hidden that it has lost the keyboard.
-        if self.hidden || !window.is_window_active() {
+        let Some((server, channel)) = self.server.zip(self.reading()).filter(|_| self.is_looked_at(window)) else {
             return false;
-        }
+        };
         let node = self.client.node();
         let latest = node.server(&server).and_then(|s| s.messages(&channel).last()).map_or(0, |m| m.ts);
         let new = latest > read_up_to(&node, &server, &channel);
@@ -818,6 +872,10 @@ impl Earlybird {
                 self.set_composer("", window, cx);
                 self.keep_half_written(cx);
             }
+        }
+        if editing.is_none() {
+            // Whoever answers has read it.
+            self.new_after = None;
         }
         if self.report(result, window, cx) && editing.is_none() {
             self.list.scroll_to_end();
@@ -1141,6 +1199,12 @@ impl Render for Earlybird {
                 .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
                     this.tell_main(cx, |app, _, cx| app.toggle_deafen(cx));
                 }))
+                .on_action(cx.listener(|this, _: &MakeLarger, window, cx| this.step_size(true, window, cx)))
+                .on_action(cx.listener(|this, _: &MakeSmaller, window, cx| this.step_size(false, window, cx)))
+                .on_action(cx.listener(|this, _: &UsualSize, window, cx| this.use_size(100, window, cx)))
+                .on_key_down(cx.listener(|this, event, window, cx| this.type_anywhere(event, window, cx)))
+                .on_action(cx.listener(|this, _: &NextPart, window, cx| this.next_part(false, window, cx)))
+                .on_action(cx.listener(|this, _: &PreviousPart, window, cx| this.next_part(true, window, cx)))
                 .size_full()
                 .bg(p.rail)
                 .text_color(p.text)
@@ -1156,6 +1220,7 @@ impl Render for Earlybird {
                 }
             });
         }
+        self.note_spot();
         self.follow_stage(window, cx);
         let stage = stage::view(self, window, cx);
         let frame = match self.design {
@@ -1186,6 +1251,22 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_page(Place::App(Section::Keys), window, cx);
             }))
+            .on_action(cx.listener(|this, _: &MakeLarger, window, cx| this.step_size(true, window, cx)))
+            .on_action(cx.listener(|this, _: &MakeSmaller, window, cx| this.step_size(false, window, cx)))
+            .on_action(cx.listener(|this, _: &UsualSize, window, cx| this.use_size(100, window, cx)))
+            .on_action(cx.listener(|this, _: &NextPart, window, cx| this.next_part(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousPart, window, cx| this.next_part(true, window, cx)))
+            .on_key_down(cx.listener(|this, event, window, cx| this.type_anywhere(event, window, cx)))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.step_back(true, window, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.step_back(false, window, cx)))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.step_back(true, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.step_back(false, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))

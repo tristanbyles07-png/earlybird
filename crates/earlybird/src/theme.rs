@@ -114,7 +114,7 @@ fn dark() -> Palette {
         button: solid(0x4E5058),
         link: solid(0x00A8FC),
         online: solid(0x2DC770),
-        danger: solid(0xFA777C),
+        danger: solid(0xFB8287),
         alarm: solid(0xDA373C),
         gold: solid(0xF0B132),
     }
@@ -144,7 +144,7 @@ fn light() -> Palette {
         button: solid(0xE0E2E6),
         link: solid(0x0066CC),
         online: solid(0x1F7A3D),
-        danger: solid(0xC52B30),
+        danger: solid(0xBA252A),
         alarm: solid(0xDA373C),
         gold: solid(0xB07A00),
     }
@@ -378,6 +378,51 @@ fn mix(colour: Hsla, into: u32, part: f32) -> Hsla {
     Rgba { r: mix(one.r, other.r), g: mix(one.g, other.g), b: mix(one.b, other.b), a: one.a }.into()
 }
 
+/// What is seen where a colour lies on another.
+fn over(top: Hsla, below: Hsla) -> Hsla {
+    let (over, under) = (top.to_rgb(), below.to_rgb());
+    let mix = |one: f32, other: f32| one * over.a + other * (1. - over.a);
+    Rgba { r: mix(over.r, under.r), g: mix(over.g, under.g), b: mix(over.b, under.b), a: 1. }.into()
+}
+
+/// `colour` with as much of `into` mixed in as it takes to stand out from all of these.
+fn until_clear(colour: Hsla, into: u32, from: &[Hsla], least: f32) -> Hsla {
+    let steps = (0..=20).map(|step| mix(colour, into, step as f32 / 20.));
+    let clear = |colour: &Hsla| from.iter().all(|other| contrast(*colour, *other) >= least);
+    steps.into_iter().find(clear).unwrap_or(solid(into))
+}
+
+impl Look {
+    /// The same theme for whoever has a hard time telling colours apart: words, lines and buttons stand out more.
+    pub fn stronger(&self) -> Self {
+        let mut look = self.clone();
+        let p = &mut look.palette;
+        let (far, near) = if self.dark { (0xFFFFFF, 0) } else { (0, 0xFFFFFF) };
+        let behind = [p.bg, p.sidebar, p.rail, p.panel, p.elevated, over(p.surface, p.bg), over(p.field, p.bg)];
+        for (words, least) in [
+            (&mut p.bright, 15.),
+            (&mut p.text, 12.),
+            (&mut p.secondary, 9.),
+            (&mut p.muted, 7.),
+            (&mut p.link, 7.),
+            (&mut p.online, 7.),
+            (&mut p.danger, 7.),
+            (&mut p.gold, 7.),
+        ] {
+            *words = until_clear(*words, far, &behind, least);
+        }
+        (p.border, p.strong_border, p.shade) = (p.muted.opacity(0.55), p.muted, p.muted.opacity(0.55));
+        for shade in [&mut p.hover, &mut p.active, &mut p.row] {
+            shade.a = (shade.a * 1.8).min(1.);
+        }
+        p.button = until_clear(p.button, near, &[p.bright], 7.);
+        let away = if contrast(p.on_accent, solid(0)) > contrast(p.on_accent, solid(0xFFFFFF)) { 0 } else { 0xFFFFFF };
+        p.accent = until_clear(p.accent, away, &[p.on_accent], 7.);
+        p.alarm = until_clear(p.alarm, 0, &[solid(0xFFFFFF)], 7.);
+        look
+    }
+}
+
 /// Uses a theme, and makes the built-in widgets use the same colours.
 pub fn apply(look: &Look, cx: &mut App) {
     let p = look.palette;
@@ -438,7 +483,7 @@ pub fn apply(look: &Look, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Look, Palette, contrast, light, ready_made, solid, write_colour};
+    use super::{Look, Palette, contrast, light, over, ready_made, solid, write_colour};
 
     #[test]
     fn the_ready_made_themes_can_be_read() {
@@ -448,6 +493,42 @@ mod tests {
             let (what, contrast) = look.faintest();
             assert!(contrast >= 4.5, "{}: {what} only stand out by {contrast:.1}", look.name);
         }
+    }
+
+    #[test]
+    fn even_the_quietest_words_can_be_read() {
+        let looks = ready_made().into_iter().chain([true, false].map(crate::skies::look));
+        let mut faint = Vec::new();
+        for look in looks {
+            for (strong, least) in [(false, 4.5), (true, 7.)] {
+                let look = if strong { look.stronger() } else { look.clone() };
+                let p = look.palette;
+                let mut check = |what: &str, words, behind| {
+                    let contrast = contrast(words, behind);
+                    if contrast < least {
+                        faint.push(format!("{}: {what} only {contrast:.2}, not {least}", look.name));
+                    }
+                };
+                for (place, behind) in [
+                    ("messages", p.bg),
+                    ("channels", p.sidebar),
+                    ("the title bar", p.rail),
+                    ("profiles", p.panel),
+                    ("cards", over(p.surface, p.bg)),
+                    ("the message box", over(p.field, p.bg)),
+                    ("menus", p.elevated),
+                ] {
+                    for (what, words) in
+                        [("quiet words", p.secondary), ("the quietest", p.muted), ("a warning", p.danger)]
+                    {
+                        check(&format!("{what} on {place}"), words, behind);
+                    }
+                }
+                check("the main button", p.on_accent, p.accent);
+                check("other buttons", p.bright, p.button);
+            }
+        }
+        assert!(faint.is_empty(), "{}", faint.join("\n"));
     }
 
     #[test]

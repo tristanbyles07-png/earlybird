@@ -15,7 +15,7 @@ use crate::design::{is_skies, letters};
 use crate::part::Part;
 use crate::sidebar::COLUMN;
 use crate::theme::palette;
-use crate::{chat, skies, talks, voice};
+use crate::{chat, ease, skies, talks, voice};
 
 const SIZE: Size<Pixels> = size(px(520.), px(640.));
 const SMALLEST: Size<Pixels> = size(px(380.), px(320.));
@@ -166,7 +166,7 @@ impl Earlybird {
         );
         let body =
             div().flex().flex_1().min_h_0().child(chat::view(self, server, cx)).when(self.show_members, |this| {
-                this.child(self.parts.members(if skies { skies::PEOPLE } else { COLUMN }))
+                this.child(self.parts.members(&self.regions, if skies { skies::PEOPLE } else { COLUMN }))
             });
         if skies {
             return skies::alone(self, bar.into_any_element(), body, cx);
@@ -248,6 +248,7 @@ impl SmallCall {
         });
         let people = app.read(cx).people_in_call();
         window.resize(Self::size(people));
+        ease::follow(window, true);
         Self { people, part, _changes: changes }
     }
 }

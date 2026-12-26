@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
 use crate::design::{corner, is_skies, style};
+use crate::ease::Reachable;
 use crate::format::hex;
 use crate::skies::{Kind, button};
 use crate::theme::palette;
@@ -174,6 +175,7 @@ pub fn said(
         .test_support()
         .min_w_0()
         .cursor_pointer()
+        .reachable(cx)
         .child(
             div()
                 .truncate()

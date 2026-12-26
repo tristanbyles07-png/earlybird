@@ -11,13 +11,15 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Icon, Selectable};
+use gpui_kit::component::{Disableable, Icon, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
 use crate::birds::maker::{DOT, ringed, rings, row_of};
 use crate::design::{Design, Light, corner, letters, quietly};
+use crate::ease::Reachable;
+use crate::ease::{self, Ease};
 use crate::format::{day_label, hex, local};
 use crate::notices::Messages;
 use crate::pages::{self, boxed, head, note, part};
@@ -33,6 +35,7 @@ pub enum Section {
     You,
     Bird,
     Look,
+    Ease,
     Voice,
     Sounds,
     Away,
@@ -44,10 +47,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [(Self, IconName, &'static str); 11] = [
+    pub const ALL: [(Self, IconName, &'static str); 12] = [
         (Self::You, IconName::CircleUserRound, "You"),
         (Self::Bird, IconName::Bird, "Your bird"),
         (Self::Look, IconName::Palette, "Look"),
+        (Self::Ease, IconName::Accessibility, "Ease of use"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
         (Self::Away, IconName::Moon, "While you are away"),
@@ -59,14 +63,19 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 18] = [
+const SHORTCUTS: [(&str, &str); 23] = [
     ("Ctrl+K", "Find a server, channel, person or setting"),
     ("Ctrl+F", "Search what was said"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
     ("Alt+Shift+↑   Alt+Shift+↓", "Next place with something new"),
     ("Ctrl+1 to Ctrl+9", "Your servers, in your order"),
-    ("Ctrl+0", "Home"),
+    ("Alt+Home", "Home"),
+    ("Alt+←   Alt+→", "Back to where you were, and forward again. The buttons on the side of a mouse do it too"),
     ("Shift+Esc", "Mark the whole server as read"),
+    ("F6   Shift+F6", "Next part of the window, or the one before: lists, messages, where you write"),
+    ("↑   ↓ among messages", "The message above or below. Enter answers it, Tab goes to its buttons"),
+    ("Tab   Enter", "The next thing to click, and click it"),
+    ("Ctrl++   Ctrl+−   Ctrl+0", "Everything larger, smaller, or as large as usual"),
     ("Right click", "What can be done with a server, channel, person or message"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),
@@ -86,6 +95,8 @@ pub struct Settings {
     open: Section,
     /// Where one speaks and listens.
     voice: Option<VoiceParts>,
+    /// How large everything is, and could be on this screen.
+    sizes: (u32, u32),
     /// Whether Windows holds our notifications back.
     held_back: bool,
     /// Mixes a colour for our own messages.
@@ -136,7 +147,7 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
         let held_back = section == Section::Away && notices::are_held_back();
         let mixer = (section == Section::Look).then(|| mixer(ours, window, cx));
-        Settings { app: entity, me, open: section, voice, held_back, mixer, _updates: updates }
+        Settings { app: entity, me, open: section, voice, sizes: (100, 100), held_back, mixer, _updates: updates }
     });
     settings.into()
 }
@@ -215,6 +226,7 @@ impl Settings {
             .border_2()
             .border_color(if on { p.bright } else { transparent_black() })
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.opacity(0.94))
             .child(
                 // As high as the one beside it, whose words may take more lines.
@@ -267,6 +279,66 @@ impl Settings {
                     .child(div().flex().gap_2().children(motions))
                     .child(note("In lists and messages. On a profile they always play.", cx)),
             )
+    }
+
+    fn ease(&self, cx: &mut Context<Self>) -> Div {
+        let now = *cx.global::<Ease>();
+        let (shown, room) = self.sizes;
+        let sizes = ease::SIZES.map(|size| {
+            choice(("size", size as usize), "", size == shown, cx)
+                .label(format!("{size} %"))
+                .disabled(size > room)
+                .accessibility_label(format!("Size: {size} percent"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.use_size(size, window, cx), window, cx);
+                }))
+        });
+        let about = if room < ease::SIZES[ease::SIZES.len() - 1] {
+            "Text, pictures and buttons. Ctrl++ and Ctrl+− do it anywhere. There is no room on this screen for the \
+             largest ones."
+        } else {
+            "Text, pictures and buttons. Ctrl++ and Ctrl+− do it anywhere."
+        };
+        let size = part("SIZE", cx).child(div().flex().flex_wrap().gap_2().children(sizes)).child(note(about, cx));
+        type Change = fn(&mut Earlybird, bool, &mut Window, &mut Context<Earlybird>);
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                this.act(|app, window, cx| change(app, on, window, cx), window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        let seeing = part("SEEING", cx)
+            .child(line(
+                "stronger-contrast",
+                "Stronger contrast",
+                now.strong,
+                "Words, lines and buttons stand out more, and no view shows through behind them.",
+                Earlybird::use_strong,
+            ))
+            .child(line(
+                "less-motion",
+                "Less motion",
+                now.calm,
+                "Nothing slides or grows, and GIFs stay still.",
+                Earlybird::use_calm,
+            ))
+            .child(note("Until you change them, all three are as you have set them in Windows.", cx));
+        let button =
+            Button::new("to-shortcuts").label("All keyboard shortcuts").on_click(cx.listener(|this, _, window, cx| {
+                let there = pages::Place::App(Section::Keys);
+                this.act(|app, window, cx| app.open_page(there, window, cx), window, cx);
+            }));
+        let keys = part("WITHOUT A MOUSE", cx)
+            .child(note(
+                "Tab goes to the next thing to click, and Enter clicks it. F6 goes from one part of the window to the \
+                 next, and the arrow keys from message to message.",
+                cx,
+            ))
+            .child(div().flex().child(button));
+        div().flex().flex_col().gap_6().child(size).child(seeing).child(keys)
     }
 
     /// What lies behind the messages we send, with one to see it on.
@@ -798,7 +870,10 @@ impl Settings {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.open == Section::Ease {
+            self.sizes = (ease::shown(window), ease::largest(window));
+        }
         let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| *name);
         let (about, page) = match self.open {
             // They have pages of their own, in `you.rs` and `birds/maker.rs`.
@@ -807,6 +882,7 @@ impl Render for Settings {
                 "Two looks, one app. Everything works the same in both, and only you see which one you use.",
                 self.look(cx),
             ),
+            Section::Ease => ("How large everything is, what moves, and how much colours stand out.", self.ease(cx)),
             Section::Voice => ("Your microphone, your headphones, and what the others hear of you.", self.voice(cx)),
             Section::Sounds => ("What you hear when something happens in a call.", self.sounds(cx)),
             Section::Away => ("What Earlybird does while you do not look at it.", self.away(cx)),

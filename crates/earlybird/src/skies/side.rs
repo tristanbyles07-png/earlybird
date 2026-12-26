@@ -13,6 +13,7 @@ use super::wire::{Seat, faces, named};
 use super::{Ink, below, count};
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::model::{self, Who};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::settings::Section;
@@ -70,6 +71,7 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
         .mb(px(GAP))
         .rounded(px(ROUND))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(style.text))
         .text_color(ink.words);
     if open {
@@ -429,6 +431,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
         .gap(px(10.))
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(ink.over))
         .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))

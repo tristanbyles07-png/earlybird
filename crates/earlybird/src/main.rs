@@ -3,6 +3,7 @@
 
 mod about;
 mod app;
+mod around;
 mod automod;
 mod birds;
 mod card;
@@ -12,6 +13,7 @@ mod chimes;
 mod codes;
 mod design;
 mod dialogs;
+mod ease;
 mod emoji;
 mod events;
 mod extras;
@@ -100,7 +102,21 @@ actions!(
         NextNew,
         PreviousNew,
         MarkRead,
-        ShowShortcuts
+        ShowShortcuts,
+        GoBack,
+        GoForward,
+        NextPart,
+        PreviousPart,
+        MakeLarger,
+        MakeSmaller,
+        UsualSize,
+        PickAbove,
+        PickBelow,
+        PickFirst,
+        PickLast,
+        AnswerPicked,
+        ToButtons,
+        StopPicking
     ]
 );
 
@@ -158,6 +174,11 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
+        // Menus may hang over the edge of the window, where tests cannot click them.
+        if cfg!(feature = "driver") {
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+        }
+        ease::start(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         // Until the window knows what was chosen.
         design::apply(design::Design::Simple, true, &theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
@@ -179,10 +200,29 @@ fn main() {
             KeyBinding::new("ctrl-shift-o", PopOut, None),
             KeyBinding::new("f11", FillScreen, None),
             KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
+            KeyBinding::new("alt-home", GoTo(0), None),
+            KeyBinding::new("alt-left", GoBack, None),
+            KeyBinding::new("alt-right", GoForward, None),
+            // Ctrl with these goes from word to word while one writes, as everywhere in Windows.
+            KeyBinding::new("alt-left", GoBack, Some("Input")),
+            KeyBinding::new("alt-right", GoForward, Some("Input")),
+            KeyBinding::new("f6", NextPart, None),
+            KeyBinding::new("shift-f6", PreviousPart, None),
+            KeyBinding::new("ctrl-=", MakeLarger, None),
+            KeyBinding::new("ctrl-+", MakeLarger, None),
+            KeyBinding::new("ctrl-shift-=", MakeLarger, None),
+            KeyBinding::new("ctrl--", MakeSmaller, None),
+            KeyBinding::new("ctrl-0", UsualSize, None),
+            KeyBinding::new("up", PickAbove, Some("Messages")),
+            KeyBinding::new("down", PickBelow, Some("Messages")),
+            KeyBinding::new("home", PickFirst, Some("Messages")),
+            KeyBinding::new("end", PickLast, Some("Messages")),
+            KeyBinding::new("enter", AnswerPicked, Some("Messages")),
+            KeyBinding::new("tab", ToButtons, Some("Messages")),
+            KeyBinding::new("escape", StopPicking, Some("Messages")),
         ]);
-        let numbers =
-            ["ctrl-0", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
-        cx.bind_keys(numbers.into_iter().enumerate().map(|(n, keys)| KeyBinding::new(keys, GoTo(n), None)));
+        let numbers = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
+        cx.bind_keys(numbers.into_iter().enumerate().map(|(n, keys)| KeyBinding::new(keys, GoTo(n + 1), None)));
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));
         let closing = main_window.clone();
