@@ -16,7 +16,8 @@ use super::view::View;
 use super::{count, frame};
 use crate::app::Earlybird;
 use crate::design::style;
-use crate::{channels, friends, talks};
+use crate::ease::Reachable;
+use crate::{channels, friends, menus, talks};
 
 /// How long one of them takes, and how much later each next one starts.
 const OUT: Duration = Duration::from_millis(300);
@@ -155,7 +156,7 @@ fn tile(
     here: Option<ServerId>,
     wide: f32,
     cx: &mut Context<Earlybird>,
-) -> impl IntoElement + use<> {
+) -> AnyElement {
     let Stop { server, name, view, new } = stop;
     let style = style(cx);
     let open = server.is_some() && server == here;
@@ -191,7 +192,7 @@ fn tile(
                 .text_color(if server.is_some() { white() } else { style.ink })
                 .child(words),
         );
-    div()
+    let one = div()
         .id(("rail-stop", n))
         .aria_label(if open { format!("{label}, open") } else { label })
         .test_support()
@@ -199,6 +200,7 @@ fn tile(
         .w(px(wide))
         .h(px(HIGH))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.88))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(picture)
@@ -210,7 +212,11 @@ fn tile(
         .on_click(cx.listener(move |app, _, window, cx| match server {
             Some(server) => app.select_server(server, window, cx),
             None => app.go_home(window, cx),
-        }))
+        }));
+    match server {
+        Some(server) => menus::on_server(one, server, cx).into_any_element(),
+        None => menus::on_home(one, cx).into_any_element(),
+    }
 }
 
 #[cfg(test)]

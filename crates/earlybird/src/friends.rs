@@ -17,12 +17,13 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, is_skies};
 use crate::dialogs::{big_code, confirm, focus_later};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::notices::{Notice, Target};
 use crate::profile::{self, Pointed, face_and_sign, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
-use crate::{chat, home, replies, skies};
+use crate::{chat, home, menus, skies};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -271,6 +272,7 @@ fn tab_button(app: &Earlybird, tab: Tab, waiting: usize, cx: &mut Context<Earlyb
         .gap_2()
         .rounded(corner(6., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
         .map(|this| match (add, open) {
@@ -386,12 +388,15 @@ fn list_of_friends(app: &Earlybird, all: bool, cx: &mut Context<Earlybird>) -> A
                 cx.stop_propagation();
                 profile::show(app, key, None, window, cx);
             }));
-        list = list.child(
+        list = list.child(menus::on_person(
             person(app, n, who, doing(app, &key), vec![message, profile], cx)
                 .cursor_pointer()
                 .test_support()
                 .on_click(cx.listener(move |app, _, window, cx| app.message(key, window, cx))),
-        );
+            None,
+            key,
+            cx,
+        ));
     }
     list.into_any_element()
 }
@@ -453,7 +458,12 @@ fn list_of_requests(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
         list = list.child(section(title, people.len(), cx));
         for (who, friend) in people {
             let (below, actions) = waiting_for(app, &friend, cx);
-            list = list.child(person(app, n, &who, below, actions, cx).test_support());
+            list = list.child(menus::on_person(
+                person(app, n, &who, below, actions, cx).test_support(),
+                None,
+                who.key,
+                cx,
+            ));
             n += 1;
         }
     }
@@ -574,7 +584,8 @@ fn adding(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let known = (!known.is_empty()).then(|| {
         let rows = known.iter().enumerate().map(|(n, who)| {
             let add = add_known(who, cx);
-            person(app, n, who, doing(app, &who.key), vec![add], cx).test_support().into_any_element()
+            let row = person(app, n, who, doing(app, &who.key), vec![add], cx).test_support();
+            menus::on_person(row, None, who.key, cx).into_any_element()
         });
         let rows: Vec<_> = rows.collect();
         div().flex().flex_col().gap_1().child(small_heading("ON YOUR SERVERS", cx)).children(rows)
@@ -607,7 +618,7 @@ pub fn go(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>)
 /// The row that opens this page, for the column at home.
 pub fn row(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let waiting = waiting(&app.client.node());
-    let open = app.server.is_none() && !app.on_stage();
+    let open = app.server.is_none() && app.friends.open && !app.on_stage();
     crate::sidebar::place("friends", IconName::Users, "Friends".into(), open, waiting > 0, cx)
         .aria_label("Friends")
         .test_support()
@@ -636,7 +647,6 @@ pub fn view(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).text_color(p.bright).child("Friends"))
         .child(div().mx_2().w(px(1.)).h(px(22.)).bg(p.border))
         .children([Tab::Online, Tab::All, Tab::Pending, Tab::Add].map(|tab| tab_button(app, tab, waiting, cx)));
-    let said = (app.friends.tab == Tab::Online).then(|| replies::on_servers(app, cx)).flatten();
     let body = match app.friends.tab {
         Tab::Online => list_of_friends(app, false, cx),
         Tab::All => list_of_friends(app, true, cx),
@@ -651,17 +661,7 @@ pub fn view(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .bg(p.bg)
         .child(chat::header(title, None, cx))
         .child(
-            div()
-                .id("friends-page")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_4()
-                .pb_4()
-                .flex()
-                .flex_col()
-                .children(said)
-                .child(body),
+            div().id("friends-page").flex_1().min_h_0().overflow_y_scroll().px_4().pb_4().flex().flex_col().child(body),
         )
         .into_any_element()
 }

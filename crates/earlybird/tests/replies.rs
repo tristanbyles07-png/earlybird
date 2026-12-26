@@ -18,8 +18,10 @@ fn say(desk: &Desk, words: &str) {
 #[test]
 #[ignore = "opens two copies of the app on the desktop"]
 fn a_server_is_answered_from_home() {
-    let mut ada = Desk::open("replies", "ada", SIZE, &[]);
-    let bo = Desk::open("replies", "bo", SIZE, &[]);
+    // In Simple, home is what is new, and has a test of its own: see `simple.rs`.
+    let skies = [("EARLYBIRD_DESIGN", "skies".to_owned())];
+    let mut ada = Desk::open("replies", "ada", SIZE, &skies);
+    let bo = Desk::open("replies", "bo", SIZE, &skies);
     ada.go_by("Ada");
     bo.go_by("Bo");
     ada.meet(&bo);
@@ -82,10 +84,7 @@ fn a_server_is_answered_from_home() {
     until("all are at home", || ada.shows(said) && ada.shows("Server Films"));
     pause(400);
     ada.picture("many");
-    assert!(
-        ada.shows("Write on Friends") != ada.in_skies(),
-        "the box is where there is no room, or not where there is"
-    );
+    assert!(!ada.shows("Write on Friends"), "the box is where there is no room, or not where there is");
     bo.click("Leave voice");
     until("there is room for it", || ada.shows("Write on Friends"));
     ada.click("Write on Friends");
@@ -98,7 +97,7 @@ fn a_server_is_answered_from_home() {
     ada.write("ade");
     ada.key("enter");
     until("Bo has all of it", || bo.shows("Ada: I bring lemonade"));
-    until("the room is for the call again", || ada.shows("Write on Friends") != ada.in_skies());
+    until("the room is for the call again", || !ada.shows("Write on Friends"));
     ada.click("Last on Friends: You in general: I bring lemonade");
     until("a click goes there", || ada.shows("Channel recipes") && ada.shows("Bo: who brings popcorn"));
     ada.picture("there");

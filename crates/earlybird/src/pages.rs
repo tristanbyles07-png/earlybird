@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use earlybird_core::{Node, Power, ServerId};
+use earlybird_core::{Node, Power, Rank, ServerId};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -36,10 +36,11 @@ pub enum Page {
     Filter,
     Copy,
     Leave,
+    Delete,
 }
 
 impl Page {
-    pub const ALL: [(Self, IconName, &'static str); 10] = [
+    pub const ALL: [(Self, IconName, &'static str); 11] = [
         (Self::View, IconName::Mountain, "Name and view"),
         (Self::Roles, IconName::Crown, "Roles"),
         (Self::People, IconName::Users, "People"),
@@ -50,6 +51,7 @@ impl Page {
         (Self::Filter, IconName::ShieldCheck, "Message filter"),
         (Self::Copy, IconName::Archive, "Save a copy"),
         (Self::Leave, IconName::LogOut, "Leave"),
+        (Self::Delete, IconName::Trash, "Delete"),
     ];
 
     /// Whether somebody has it in their list. What they may read but not change is there too.
@@ -57,6 +59,7 @@ impl Page {
         match self {
             Self::View | Self::Filter => roles::may(node, sight, server, Power::Rules),
             Self::Channels => roles::may(node, sight, server, Power::Channels),
+            Self::Delete => roles::my_rank(node, sight, server) == Some(Rank::Owner),
             _ => true,
         }
     }
@@ -75,6 +78,15 @@ pub enum Place {
 }
 
 impl Place {
+    /// Whether both are in the same list of pages.
+    pub fn is_beside(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Server(one, _), Self::Server(other, _)) => one == other,
+            (Self::App(_), Self::App(_)) => true,
+            _ => false,
+        }
+    }
+
     fn title(self) -> &'static str {
         let title = match self {
             Self::Server(_, open) => Page::ALL.iter().find(|(page, ..)| *page == open).map(|(.., title)| *title),
@@ -249,9 +261,9 @@ pub fn view(app: &Earlybird, cx: &App) -> Option<AnyElement> {
 pub fn room(app: &Earlybird) -> f32 {
     let beside = match app.design {
         Design::Skies => skies::side::WIDE + 16.,
-        Design::Simple => sidebar::RAIL + sidebar::COLUMN,
+        Design::Simple => sidebar::COLUMN,
     };
-    app.room.width.as_f32() - beside - 56.
+    app.wide() - beside - 56.
 }
 
 /// What stands at the top of a page. `main`: the one thing to do there.
@@ -336,6 +348,7 @@ fn inside(app: &mut Earlybird, place: Place, window: &mut Window, cx: &mut Conte
         Page::Filter => return automod::page(app, server, window, cx),
         Page::Copy => server::copy(server, cx),
         Page::Leave => server::leave(server, cx),
+        Page::Delete => server::delete(server, cx),
     };
     page.into()
 }

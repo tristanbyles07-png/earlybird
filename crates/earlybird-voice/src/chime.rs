@@ -19,6 +19,10 @@ pub enum Chime {
     Leave,
     /// Someone started showing their screen: a run of notes up, landing on a deep chord.
     Live,
+    /// We muted or deafened ourselves with a key while another program was in front: a short step down.
+    Off,
+    /// And undid that: a short step up.
+    On,
 }
 
 struct Note {
@@ -56,15 +60,21 @@ const LIVE: &[Note] = &[
     note(0.34, D4, 0.4, 0.28, 0.2),
 ];
 
+const OFF: &[Note] = &[note(0.0, D4, 0.8, 0.06, 0.0), note(0.08, G3, 1.0, 0.10, 0.0)];
+const ON: &[Note] = &[note(0.0, G3, 0.8, 0.06, 0.0), note(0.08, D4, 1.0, 0.10, 0.0)];
+
 impl Chime {
+    /// Those a sound pack can have its own for.
     pub const ALL: [Self; 3] = [Self::Join, Self::Leave, Self::Live];
 
-    /// The notes, and how loud the sound is beside the loudest of the three.
+    /// The notes, and how loud the sound is beside the loudest of them.
     fn score(self) -> (&'static [Note], f32) {
         match self {
             Self::Join => (JOIN, 0.8),
             Self::Leave => (LEAVE, 0.8),
             Self::Live => (LIVE, 1.0),
+            Self::Off => (OFF, 0.55),
+            Self::On => (ON, 0.55),
         }
     }
 

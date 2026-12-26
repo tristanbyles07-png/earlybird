@@ -83,9 +83,9 @@ would. Leave the mouse and keyboard alone until they are done:
 cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
 
-To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `files`, `friends`,
-`golive`, `looks`, `memory`, `popouts`, `replies`, `search`, `servers`, `skies`, `tags`, `updates`
-or `watching`.
+To run one group, add `--test` and its name: `background`, `buttons`, `calls`, `ease`, `files`, `friends`,
+`golive`, `looks`, `memory`, `menus`, `popouts`, `private`, `replies`, `search`, `servers`, `simple`, `skies`,
+`tags`, `updates` or `watching`.
 
 They run in Skies, the usual look. Run them once more in the other one, as all of them have
 to pass in both:
@@ -93,6 +93,9 @@ to pass in both:
 ```powershell
 $env:EARLYBIRD_DESIGN = "simple"; cargo test -p earlybird --features driver -- --ignored --nocapture --test-threads=1
 ```
+
+In Simple, the list of places only comes when it is asked for. All groups but `simple` keep it open
+(`EARLYBIRD_LIST`), as they are about what is in it. `simple` tests that look as it comes, whichever look is set.
 
 The `skies` group leaves a picture of every screen, in the look that is set, in `target/tmp/skies` and
 `target/tmp/skies-settings`: light and dark, in a small and a large window. Look through them
@@ -197,7 +200,7 @@ For each release, fetch `earlybird.exe` from the draft, try it, and sign it with
 `earlybird.exe.sig` beside it:
 
 ```powershell
-cargo run -p earlybird-net --example release_key -- sign "$HOME\earlybird-release.key" earlybird.exe 0.3.0
+cargo run -p earlybird-net --example release_key -- sign "$HOME\earlybird-release.key" earlybird.exe 0.4.0
 ```
 
 Add that file to the draft, then publish it. Without it, copies say that the new version is not signed yet, and wait.

@@ -13,12 +13,13 @@ use super::sky::{self, Crop, Scenery};
 use super::view::View;
 use super::wire::{Seat, Wire, named, wire};
 use super::{GOLD, Ink, Kind, button, count, frame, link_on, side};
-use crate::app::{Earlybird, unread};
+use crate::app::Earlybird;
+use crate::ease::Reachable;
 use crate::friends::Tab;
-use crate::order::movable;
+use crate::order::{Dragged, movable};
 use crate::replies::{self, LINE, Last, WHO};
 use crate::voice::occupants;
-use crate::{channels, dialogs, talks};
+use crate::{channels, dialogs, hush, menus, talks};
 
 const GAP: f32 = 12.;
 /// How wide our own panel is.
@@ -53,7 +54,7 @@ fn gather(app: &Earlybird, server: ServerId) -> Option<Panel> {
     let state = node.server(&server)?;
     let listed: Vec<_> = channels::listed(&node, state, None)
         .into_iter()
-        .map(|channel| (unread(&node, &server, &channel.id), channel))
+        .map(|channel| (hush::news(&node, &server, &channel.id), channel))
         .collect();
     let new_in = listed.iter().filter(|(new, _)| *new > 0).max_by_key(|(new, _)| *new);
     Some(Panel {
@@ -280,8 +281,9 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         .aria_label(format!("Server {name}"))
         .test_support()
         .cursor_pointer()
+        .reachable(cx)
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(server, window, cx)));
-    movable(panel, server, &name, view, cx).into_any_element()
+    menus::on_server(movable(panel, server, &name, Dragged::View(view), cx), server, cx).into_any_element()
 }
 
 /// A server that nobody could let us into yet.
@@ -291,6 +293,7 @@ fn joining(app: &Earlybird, n: usize, id: ServerId, wide: f32, high: f32, cx: &m
         .aria_label("Joining…")
         .test_support()
         .cursor_pointer()
+        .reachable(cx)
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
         .child(
             div()
@@ -321,6 +324,7 @@ fn private(app: &Earlybird, wide: f32, high: f32, cx: &mut Context<Earlybird>) -
             .gap(px(14.))
             .rounded(px(14.))
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(white().opacity(0.12)))
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)

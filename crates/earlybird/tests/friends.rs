@@ -11,6 +11,11 @@ const SIZE: (u32, u32) = (1280, 800);
 /// Turns to one of the lists. In Skies they are all on one page.
 fn turn_to(desk: &Desk, list: &str) {
     if !desk.in_skies() {
+        // They are no longer what home is about.
+        if desk.part("tab-add").is_none() {
+            desk.click("Friends");
+            until("the page of friends opens", || desk.part("tab-add").is_some());
+        }
         desk.click(list);
     } else if desk.part("ask").is_none() {
         desk.click("Friends");

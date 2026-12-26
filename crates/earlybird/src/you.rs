@@ -20,6 +20,7 @@ use crate::app::Earlybird;
 use crate::birds::{self, sign};
 use crate::design::{corner, style};
 use crate::dialogs::focus_later;
+use crate::ease::Reachable;
 use crate::format::colour;
 use crate::gallery::{self, Reel, Spot};
 use crate::model::Who;
@@ -289,6 +290,7 @@ impl You {
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(rgba(0x00000080)))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, cx)))
             .map(|this| {
@@ -403,7 +405,8 @@ impl You {
                 None if has_photo => circle(app, photo, size, true, cx),
                 _ => {
                     let bird = birds::bird_of(who);
-                    let shown = birds::Shown { size, whole: false, moving: true, ink: style(cx).ink, sun: None };
+                    let shown =
+                        birds::Shown { size, whole: false, over: false, moving: true, ink: style(cx).ink, sun: None };
                     app.tried(bird, photo.filter(|_| bird.picture), Mood::Here, shown, cx)
                 }
             };

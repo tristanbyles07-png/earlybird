@@ -9,8 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::ease::Ease;
 use crate::skies;
-use crate::theme::{self, Look, palette};
+use crate::theme::{self, Look, Palette, palette};
 
 /// The settings that hold what somebody chose.
 const DESIGN: &str = "design";
@@ -20,7 +21,7 @@ const LIGHT: &str = "design/light";
 pub enum Design {
     /// Every server has a view with a sky of its own, which fills the window.
     Skies,
-    /// Plain columns, in the colours of a theme.
+    /// Only what one is doing: what is new, one conversation, or a few of them side by side. See `simple`.
     Simple,
 }
 
@@ -96,14 +97,31 @@ pub struct Style {
 impl Global for Style {}
 
 impl Style {
+    /// The same with nothing of the view behind words, and none of those paler than others.
+    fn stronger(self) -> Self {
+        let whole = |colour: Hsla| Hsla { a: 1., ..colour };
+        Self {
+            sheet: whole(self.sheet),
+            row: whole(self.row),
+            row_pointed: whole(self.row_pointed),
+            soft: self.ink,
+            over_sky: self.over_sky.opacity((self.over_sky.a * 1.8).min(1.)),
+            ..self
+        }
+    }
+
     /// Corners of a box in the page: a card in a message, or where one writes.
     pub fn box_corner(&self) -> f32 {
-        if self.design == Design::Skies { 14. } else { 8. }
+        if self.design == Design::Skies { 14. } else { 12. }
     }
 }
 
 pub fn style(cx: &App) -> Style {
-    cx.global::<Style>().clone()
+    let style = cx.global::<Style>();
+    match theme::here() {
+        Some(here) if style.design == Design::Simple => simple(&here, style.night),
+        _ => style.clone(),
+    }
 }
 
 pub fn is_skies(cx: &App) -> bool {
@@ -114,20 +132,19 @@ pub fn is_skies(cx: &App) -> bool {
 const SYSTEM: &str = ".SystemUIFont";
 const HEADINGS: &str = "Segoe UI";
 
-fn simple(look: &Look) -> Style {
-    let p = &look.palette;
+fn simple(p: &Palette, night: bool) -> Style {
     Style {
         design: Design::Simple,
-        night: look.dark,
+        night,
         header: 48.,
         title: 16.,
-        corner: 4.,
-        card: 8.,
+        corner: 8.,
+        card: 14.,
         text: 15.,
         small: 12.,
-        label: 12.,
-        said: 15.,
-        code: 4.,
+        label: 13.,
+        said: 16.,
+        code: 6.,
         heading: SYSTEM.into(),
         sheet: p.bg,
         row: p.sidebar,
@@ -170,16 +187,15 @@ pub fn skies(night: bool) -> Style {
 
 /// Dresses the whole app. `look` is the theme of the simple design.
 pub fn apply(design: Design, night: bool, look: &Look, cx: &mut App) {
-    match design {
-        Design::Simple => {
-            cx.set_global(simple(look));
-            theme::apply(look, cx);
-        }
-        Design::Skies => {
-            cx.set_global(skies(night));
-            theme::apply(&skies::look(night), cx);
-        }
-    }
+    let strong = cx.global::<Ease>().strong;
+    let look = if design == Design::Simple { look.clone() } else { skies::look(night) };
+    let look = if strong { look.stronger() } else { look };
+    cx.set_global(match design {
+        Design::Simple => simple(&look.palette, look.dark),
+        Design::Skies if strong => skies(night).stronger(),
+        Design::Skies => skies(night),
+    });
+    theme::apply(&look, cx);
     let style = style(cx);
     Theme::update(cx, |theme| {
         // Everything the toolkit draws is measured by this: its buttons, boxes and the words in them.
@@ -289,6 +305,8 @@ impl Earlybird {
 
     pub fn use_design(&mut self, design: Design, window: &mut Window, cx: &mut Context<Self>) {
         self.design = design;
+        self.show_members = design == Design::Skies || self.simple.kept;
+        self.simple.open = false;
         self.dress(window, cx);
         let name = if design == Design::Skies { "skies" } else { "simple" };
         let result = self.client.node().set_setting(DESIGN, name);
@@ -327,9 +345,9 @@ pub fn heading(size: f32, cx: &App) -> Div {
         .text_color(palette(cx).bright)
 }
 
-/// The words above something. They are written in capitals, which only the plain design shows them in.
-pub fn label(text: SharedString, cx: &App) -> SharedString {
-    if !is_skies(cx) || text.chars().any(char::is_lowercase) {
+/// The words above something. They are written in capitals, and shown without.
+pub fn label(text: SharedString) -> SharedString {
+    if text.chars().any(char::is_lowercase) {
         return text;
     }
     quietly(&text).into()
@@ -357,7 +375,7 @@ pub fn letters(plain: f32, cx: &App) -> Pixels {
 /// How round something is, given what it is in the plain design.
 pub fn corner(plain: f32, cx: &App) -> Pixels {
     px(match plain {
-        _ if !is_skies(cx) => plain,
+        _ if !is_skies(cx) => (plain * 1.5).min(18.),
         ..5. => 10.,
         5. ..7. => 12.,
         7. ..10. => 14.,

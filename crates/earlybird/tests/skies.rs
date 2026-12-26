@@ -5,7 +5,9 @@
 
 mod desk;
 
-use desk::{Desk, pause, until};
+use std::time::{Duration, Instant};
+
+use desk::{Desk, Shot, pause, until};
 
 const SIZE: (u32, u32) = (1280, 800);
 
@@ -184,6 +186,42 @@ fn page(desk: &Desk, kind: &str, page: &str) {
     desk.picture(&page.to_lowercase().replace([' ', ','], "-"));
 }
 
+/// Gives the server each of the views that came later, and the first ones back. Bo has every one of them behind the chat.
+fn bo_sees_new_views(ada: &Desk, bo: &Desk) {
+    ada.tell("move id:page");
+    ada.tell("scroll 760 450 0 -2000");
+    pause(300);
+    ada.picture("new-views");
+    // The ground, between the list and the chat.
+    let ground = |shot: &Shot| shot.at(&shot.whole(), 276. / 1280., 780. / 800.);
+    let mut seen = vec![ground(&bo.picture("first-view"))];
+    for view in [
+        "Palms by the lagoon",
+        "Blossoms in spring",
+        "Desert before evening",
+        "Cabins in the snow",
+        "Balloons in autumn",
+        "Earth from the moon",
+    ] {
+        ada.click(view);
+        until("it is chosen", || ada.shows(&format!("{view}, chosen")));
+        let start = Instant::now();
+        let new = loop {
+            pause(300);
+            let now = ground(&bo.picture(&view.replace(' ', "-")));
+            if !seen.contains(&now) {
+                break now;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "Bo does not see {view}");
+        };
+        seen.push(new);
+    }
+    ada.tell("scroll 760 450 0 2000");
+    pause(300);
+    ada.click("Pines and northern lights");
+    until("the first one is back", || ada.shows("Pines and northern lights, chosen"));
+}
+
 /// Chooses what lies behind the messages one sends, on the page that is open.
 fn own_messages(ada: &Desk) {
     let behind = |name: &str| format!("Your messages: {name}");
@@ -267,6 +305,9 @@ fn a_look_at_the_settings() {
     bo.press("enter");
     until("Bo has joined", || bo.shows("Channel general"));
 
+    if in_skies {
+        bo_sees_new_views(&ada, &bo);
+    }
     if !ada.shows("Server settings: Name and view") {
         ada.click("Server menu");
         until("the menu is open", || ada.shows("Server settings"));
@@ -316,9 +357,9 @@ fn a_look_at_the_settings() {
         "Sounds",
         "Identity and backup",
         "Shared files",
-        "Network and data",
+        "Privacy and network",
         "Updates",
-        "Keyboard shortcuts",
+        "Key binds",
         "Look",
     ] {
         page(&ada, "Settings", name);
@@ -419,12 +460,21 @@ fn typing_draws_neither_the_view_nor_the_columns() {
     until("there is a server", || ada.shows("Channel general"));
     // Until the note about joining has gone, and all that moves is still.
     pause(7000);
-    ada.write_by_hand("h");
-    pause(500);
-    let before = ada.drawn();
-    ada.write_by_hand("ello there, who is up for a film?");
-    pause(500);
-    let drawn = ada.drawn().split_off(before.len());
-    assert_eq!(ada.half_written(), "hello there, who is up for a film?");
-    assert!(drawn.is_empty(), "typing drew: {drawn:?}");
+    // Somebody may be using this PC. A window that comes to the front, or no longer is, is drawn anew, and rightly so.
+    let mut written = String::new();
+    for attempt in 1.. {
+        ada.write_by_hand("h");
+        pause(500);
+        let (before, turns) = (ada.drawn(), ada.turned());
+        ada.write_by_hand("ello there, who is up for a film? ");
+        pause(500);
+        let drawn = ada.drawn().split_off(before.len());
+        written += "hello there, who is up for a film? ";
+        assert_eq!(ada.half_written(), written);
+        if ada.turned() == turns {
+            assert!(drawn.is_empty(), "typing drew: {drawn:?}");
+            break;
+        }
+        assert!(attempt < 5, "other windows keep getting in the way");
+    }
 }

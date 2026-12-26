@@ -25,8 +25,10 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW
 use windows::core::{HSTRING, IInspectable, h};
 
 use crate::app::{Earlybird, unread_there};
+use crate::aside;
 use crate::format::hex;
 use crate::friends::Tab;
+use crate::hush::{self, Tell};
 use crate::pages::{Page, Place};
 use crate::tray::Asked;
 use crate::{channels, friends, model, tags, talks};
@@ -283,6 +285,11 @@ pub struct Noticed {
 }
 
 impl Noticed {
+    /// What there is to read now is no news.
+    pub fn take_note(&mut self, node: &Node) {
+        self.unread = Some(all_unread(node));
+    }
+
     fn compare(&mut self, now: HashMap<Spot, New>) -> Changes {
         let Some(before) = self.unread.replace(now.clone()) else { return Changes::default() };
         let (mut more, mut tagged) = (Vec::new(), Vec::new());
@@ -420,10 +427,21 @@ impl Earlybird {
         };
         // What a window of its own shows is read there in a moment.
         let beside = cx.active_window().and_then(|active| self.shown_beside(active));
-        if let Some(new) = beside.and_then(|spot| now.get_mut(&spot)) {
-            *new = New::default();
+        let listed = self.lists_aside();
+        // So are the columns beside the first one.
+        for spot in beside.into_iter().chain(self.read_beside().into_iter().filter(|_| for_window)) {
+            if let Some(new) = now.get_mut(&spot) {
+                *new = New::default();
+            }
         }
-        self.tell_tray(now.values().map(|new| new.messages).sum::<usize>() + asking);
+        let to_read = {
+            let node = client.node();
+            let counted = |(spot, new): (&Spot, &New)| {
+                if hush::is_quiet(&node, &spot.0, &spot.1) { new.tags } else { new.messages }
+            };
+            now.iter().map(counted).sum::<usize>()
+        };
+        self.tell_tray(to_read + asking);
         let Changes { more, tagged, read } = self.noticed.compare(now.clone());
         read.iter().for_each(|spot| take_back(&tag(*spot)));
         self.take_down(read.into_iter().map(tag).collect(), window, cx);
@@ -434,10 +452,15 @@ impl Earlybird {
             let wanted = messages(&node);
             let is_ours =
                 |spot: &Spot| tagged.contains(spot) || node.talk(&spot.0).is_some_and(|talk| !talk.is_channel());
-            let shown = |spot: &&Spot| match wanted {
-                Messages::All => !for_window || is_ours(spot),
-                Messages::Private => is_ours(spot),
-                Messages::None => false,
+            // What was chosen for one place counts for more than what holds for all of them.
+            let shown = |spot: &&Spot| match (hush::told_about(&node, &spot.0, &spot.1), wanted) {
+                _ if hush::is_quiet(&node, &spot.0, &spot.1) => false,
+                // It would only lie over the list that says so.
+                _ if for_window && listed && aside::is_private(&node, &spot.0) => false,
+                (Some(Tell::Nothing), _) | (None, Messages::None) => false,
+                (Some(Tell::Tags), _) => tagged.contains(spot),
+                (Some(Tell::All), _) | (None, Messages::All) => !for_window || is_ours(spot),
+                (None, Messages::Private) => is_ours(spot),
             };
             let more: Vec<&Spot> = more.iter().filter(shown).collect();
             if more.len() > MOST {
@@ -470,6 +493,9 @@ impl Earlybird {
         // Whoever is in a call does not need to hear about another.
         if away && !undisturbed && ours.is_none() && calls(&client.node()) {
             for (server, room) in started {
+                if hush::is_quiet(&client.node(), &server, &room) {
+                    continue;
+                }
                 let people = client.voice_members(server, room);
                 let node = client.node();
                 let place = node.server(&server).and_then(|state| {
@@ -538,7 +564,15 @@ impl Earlybird {
             node.my_servers().contains(server) || node.talks().contains(server)
         };
         match target {
-            Target::Conversation(server, channel) if there(&server) => self.open_channel(server, channel, window, cx),
+            Target::Conversation(server, channel) if there(&server) => {
+                let private = aside::is_private(&self.client.node(), &server);
+                // Whoever is on a server stays there.
+                if private {
+                    self.open_aside(server, window, cx)
+                } else {
+                    self.open_channel(server, channel, window, cx)
+                }
+            }
             Target::Server(server) if there(&server) => self.select_server(server, window, cx),
             Target::Events(server) if there(&server) => self.open_page(Place::Server(server, Page::Events), window, cx),
             Target::Friends(tab) => self.open_friends(tab, window, cx),

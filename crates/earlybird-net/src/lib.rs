@@ -82,6 +82,8 @@ pub(crate) enum Command {
     },
     /// There is something new in a conversation.
     Letters,
+    /// We have read something.
+    Reads,
     /// What we want from others changed.
     Resync,
     /// Tell others where we are in voice.

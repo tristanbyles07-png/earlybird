@@ -3,7 +3,10 @@
 
 mod about;
 mod app;
+mod around;
+mod aside;
 mod automod;
+mod binds;
 mod birds;
 mod card;
 mod channels;
@@ -12,6 +15,7 @@ mod chimes;
 mod codes;
 mod design;
 mod dialogs;
+mod ease;
 mod emoji;
 mod events;
 mod extras;
@@ -22,12 +26,14 @@ mod gallery;
 mod golive;
 mod guard;
 mod home;
+mod hush;
 mod install;
 #[cfg(feature = "driver")]
 mod larger;
 mod looks;
 mod members;
 mod memory;
+mod menus;
 mod mirror;
 mod model;
 mod mood;
@@ -38,10 +44,12 @@ mod part;
 mod pictures;
 mod popout;
 mod profile;
+mod reading;
 mod replies;
 mod roles;
 mod screen;
 mod search;
+mod seen;
 mod server;
 mod settings;
 mod shown;
@@ -92,11 +100,38 @@ actions!(
         ToggleMute,
         ToggleDeafen,
         ToggleShare,
+        LeaveCall,
         PopOut,
+        ShowPlaces,
+        ShowAside,
+        OpenBeside,
         FillScreen,
-        LeaveFullScreen
+        LeaveFullScreen,
+        NextNew,
+        PreviousNew,
+        MarkRead,
+        ShowShortcuts,
+        GoBack,
+        GoForward,
+        NextPart,
+        PreviousPart,
+        MakeLarger,
+        MakeSmaller,
+        UsualSize,
+        PickAbove,
+        PickBelow,
+        PickFirst,
+        PickLast,
+        AnswerPicked,
+        ToButtons,
+        StopPicking
     ]
 );
+
+/// Goes to one of our servers, counted from 1, or home with 0.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = earlybird, no_json)]
+struct GoTo(usize);
 
 /// Where this copy keeps its identity and messages.
 fn data_dir() -> PathBuf {
@@ -147,23 +182,15 @@ fn main() {
     let client = Client::start(&dir, reach);
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
+        // Menus may hang over the edge of the window, where tests cannot click them.
+        if cfg!(feature = "driver") {
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+        }
+        ease::start(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         // Until the window knows what was chosen.
         design::apply(design::Design::Simple, true, &theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
-        cx.bind_keys([
-            KeyBinding::new("ctrl-k", QuickSwitch, None),
-            KeyBinding::new("ctrl-f", SearchMessages, None),
-            KeyBinding::new("alt-down", NextChannel, None),
-            KeyBinding::new("alt-up", PreviousChannel, None),
-            KeyBinding::new("ctrl-u", ToggleMembers, None),
-            KeyBinding::new("ctrl-,", OpenSettings, None),
-            KeyBinding::new("ctrl-shift-m", ToggleMute, None),
-            KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
-            KeyBinding::new("ctrl-shift-s", ToggleShare, None),
-            KeyBinding::new("ctrl-shift-o", PopOut, None),
-            KeyBinding::new("f11", FillScreen, None),
-            KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
-        ]);
+        binds::start(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));
         let closing = main_window.clone();

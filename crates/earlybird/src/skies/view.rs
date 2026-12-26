@@ -1,4 +1,4 @@
-//! The six views: what is in the sky, and the land in front of it. Every server has one of them.
+//! The views: what is in the sky, and the land in front of it. Every server has one of them.
 
 use std::sync::LazyLock;
 
@@ -16,6 +16,12 @@ pub enum View {
     Pines,
     City,
     Sea,
+    Desert,
+    Blossoms,
+    Lagoon,
+    Snow,
+    Balloons,
+    Moon,
 }
 
 /// A sky from top to bottom, and the land below it: far off, and near.
@@ -82,11 +88,67 @@ const SEA: Colours = Colours {
     night: scene([0x1B2631, 0x334D5C, 0x4A636D], 0x2C4656, 0x14222C),
     day: scene([0xBCCBD6, 0xDCE6EA, 0xF4EBDD], 0xC9D8DF, 0xB1C5CF),
 };
+const DESERT: Colours = Colours {
+    open: scene([0x0F5468, 0x63B0A6, 0xFFDFA0], 0xC4623F, 0x4A1B2B),
+    sun: 0xFFF3CF,
+    lit: 0xE58A55,
+    night: scene([0x0D3644, 0x5A3D42, 0x8A4A2E], 0x6E3228, 0x2C121C),
+    day: scene([0xB9E0E4, 0xF5DECB, 0xFFE2B6], 0xF3C5A2, 0xE8B093),
+};
+const BLOSSOMS: Colours = Colours {
+    open: scene([0x47408F, 0xD48DC4, 0xFFE3DE], 0xA389C9, 0x35193F),
+    sun: 0xFFFAF0,
+    lit: 0xFFB3CE,
+    night: scene([0x272150, 0x5C3563, 0x7F4459], 0x573058, 0x261534),
+    day: scene([0xD8D0F6, 0xF9DAEB, 0xFFEBE2], 0xF4C9DF, 0xEAB4CF),
+};
+const LAGOON: Colours = Colours {
+    open: scene([0x06587F, 0x2DB3B7, 0xFFF0B4], 0x1C93A6, 0x07343E),
+    sun: 0xFFF9DA,
+    lit: 0xB9F2E3,
+    night: scene([0x063853, 0x0B5F6B, 0x1B6F5F], 0x0A4B5B, 0x042730),
+    day: scene([0xA8DDF1, 0xCDF0EA, 0xFFF5D4], 0xBCE6E5, 0xA0D7D3),
+};
+const SNOW: Colours = Colours {
+    open: scene([0x2A3A7A, 0x98A3E0, 0xFBD9E6], 0xB4BFEC, 0x232E5C),
+    sun: 0xFFF4E4,
+    lit: 0xF3F6FF,
+    night: scene([0x1B2553, 0x3C4685, 0x584A7A], 0x343F78, 0x141B40),
+    day: scene([0xC8D4F8, 0xE4E5FB, 0xFDEAF0], 0xD6DEF7, 0xBCC8EC),
+};
+const BALLOONS: Colours = Colours {
+    open: scene([0x33507E, 0xC79A8A, 0xFFE3A4], 0xC65F2C, 0x3A1814),
+    sun: 0xFFF6D6,
+    lit: 0xF3AC3F,
+    night: scene([0x1F3150, 0x5A4040, 0x85501F], 0x6B3520, 0x281312),
+    day: scene([0xC6D6EE, 0xF1DFD2, 0xFFE8B8], 0xF6CB9E, 0xEAB287),
+};
+const MOON: Colours = Colours {
+    open: scene([0x030309, 0x101024, 0x35345A], 0x77738F, 0x24222F),
+    sun: 0x62B4FF,
+    lit: 0xA7A3BC,
+    night: scene([0x2C2E4B, 0x36375F, 0x4B4975], 0x55516F, 0x211F33),
+    day: scene([0xD5D5E6, 0xE5E3F1, 0xF4F1F8], 0xD0CDE0, 0xBBB7CF),
+};
 
 impl View {
     /// In the order they are numbered in what copies tell each other: a new one goes last.
-    pub const ALL: [Self; 6] = [Self::Hills, Self::Peaks, Self::Roofs, Self::Pines, Self::City, Self::Sea];
-    /// Those a server may have without anyone choosing. The city is what our own places have.
+    pub const ALL: [Self; 12] = [
+        Self::Hills,
+        Self::Peaks,
+        Self::Roofs,
+        Self::Pines,
+        Self::City,
+        Self::Sea,
+        Self::Desert,
+        Self::Blossoms,
+        Self::Lagoon,
+        Self::Snow,
+        Self::Balloons,
+        Self::Moon,
+    ];
+    /// Those a server may have without anyone choosing. The city is what our own places have. It stays at these, or
+    /// servers would change, and look different to those with an older version.
     const GIVEN: [Self; 5] = [Self::Hills, Self::Peaks, Self::Roofs, Self::Pines, Self::Sea];
 
     pub fn name(self) -> &'static str {
@@ -97,6 +159,12 @@ impl View {
             Self::Pines => "Pines and northern lights",
             Self::City => "City at midnight",
             Self::Sea => "Sea after rain",
+            Self::Desert => "Desert before evening",
+            Self::Blossoms => "Blossoms in spring",
+            Self::Lagoon => "Palms by the lagoon",
+            Self::Snow => "Cabins in the snow",
+            Self::Balloons => "Balloons in autumn",
+            Self::Moon => "Earth from the moon",
         }
     }
 
@@ -108,6 +176,12 @@ impl View {
     pub fn of(server: &ServerState) -> Self {
         let chosen = server.view.and_then(|number| Self::ALL.get(usize::from(number)));
         chosen.copied().unwrap_or_else(|| Self::given(&server.id))
+    }
+
+    /// Whether what is lit belongs behind a conversation as well, in the colour of the land: trees without their
+    /// blossoms would look dead, and an autumn sky without balloons empty.
+    pub fn lit_behind(self) -> bool {
+        matches!(self, Self::Blossoms | Self::Balloons)
     }
 
     /// The one a server has for as long as none is chosen: the same for everybody.
@@ -124,6 +198,12 @@ impl View {
             Self::Pines => &PINES,
             Self::City => &CITY,
             Self::Sea => &SEA,
+            Self::Desert => &DESERT,
+            Self::Blossoms => &BLOSSOMS,
+            Self::Lagoon => &LAGOON,
+            Self::Snow => &SNOW,
+            Self::Balloons => &BALLOONS,
+            Self::Moon => &MOON,
         }
     }
 
@@ -155,7 +235,7 @@ pub struct Land {
     pub lamps: Vec<Stroke>,
 }
 
-static LANDS: LazyLock<[Land; 6]> = LazyLock::new(|| {
+static LANDS: LazyLock<[Land; 12]> = LazyLock::new(|| {
     let land = |far: &str, lit: &str, near: &str, lamps: &str| Land {
         far: outline(far),
         lit: outline(lit),
@@ -199,8 +279,272 @@ static LANDS: LazyLock<[Land; 6]> = LazyLock::new(|| {
             "M0 212C200 190 420 216 640 206S1080 190 1280 208V240H0ZM676 128H744L728 150H692ZM708 122V56L752 122ZM702 122V72L672 122Z",
             "",
         ),
+        land(
+            "M0 156H70L92 98H214L236 156H352L366 122H424L438 60H566L582 122H640L658 156H806L818 112H852L862 82H940L950 112H986L1000 156H1130L1144 116H1240L1254 156H1280V240H0Z",
+            "M540 60H566L582 122H640L658 156H600L586 130H556ZM922 82H940L950 112H986L1000 156H962L950 122H930ZM196 98H214L236 156H208ZM1222 116H1240L1254 156H1232ZM452 84H520V89H452ZM470 100H536V105H470ZM872 96H908V100H872ZM112 116H170V121H112Z",
+            &format!(
+                "M0 196C130 158 262 168 380 190S600 214 720 184S980 160 1090 184S1230 198 1280 188V240H0Z{}{}{}{}",
+                cactus(330., 190., 88.),
+                cactus(742., 186., 60.),
+                cactus(1030., 178., 78.),
+                cactus(132., 176., 54.),
+            ),
+            "",
+        ),
+        land(
+            "M0 176C170 168 330 128 470 52L486 44L498 50L512 44L526 52C668 128 820 172 1280 176V240H0Z",
+            &format!(
+                "M470 52L486 44L498 50L512 44L526 52C546 64 560 72 574 80L552 90L536 78L520 94L500 78L482 94L464 78L446 88L424 80C440 72 454 62 470 52Z{}{}{}{}{}",
+                blossom(236., 122., 1.),
+                blossom(356., 152., 0.62),
+                blossom(934., 112., 1.12),
+                blossom(1080., 146., 0.7),
+                blossom(84., 146., 0.72),
+            ),
+            &format!(
+                "M0 200C200 180 420 206 640 196S1060 182 1280 200V240H0Z{}{}{}{}{}{TORII}",
+                trunk(236., 122., 1.),
+                trunk(356., 152., 0.62),
+                trunk(934., 112., 1.12),
+                trunk(1080., 146., 0.7),
+                trunk(84., 146., 0.72),
+            ),
+            "",
+        ),
+        land(
+            "M0 132H150C210 100 262 92 316 112C350 122 372 128 396 132H880C930 104 984 98 1040 112C1080 122 1110 128 1136 132H1280V240H0Z",
+            "M520 150h110v4h-110ZM566 164h170v4h-170ZM660 142h70v4h-70ZM440 176h84v4h-84ZM780 156h90v4h-90ZM760 180h120v4h-120ZM620 192h70v4h-70Z",
+            &format!(
+                "M0 206C120 180 300 178 420 198C520 212 660 216 780 212C900 206 1010 184 1280 186V240H0Z{}{}{}{}",
+                palm(300., 192., 126., 40.),
+                palm(236., 190., 88., -34.),
+                palm(1010., 194., 110., -44.),
+                palm(1110., 190., 146., 30.),
+            ),
+            "",
+        ),
+        land(
+            "M0 128C110 84 220 78 340 112C450 142 540 134 640 100C770 58 880 62 1000 98C1110 130 1200 122 1280 102V240H0Z",
+            "M0 158C170 128 330 134 500 158S860 176 1020 152S1210 142 1280 150V240H0Z",
+            &format!("M0 206C180 192 420 210 640 204S1080 192 1280 206V240H0Z{}{}", CABINS, snowy_firs()),
+            "M446 184h14v14h-14ZM474 184h14v14h-14ZM832 186h13v13h-13ZM858 186h13v13h-13ZM612 192h10v11h-10Z",
+        ),
+        land(
+            &format!("M0 178H1280V240H0Z{}", woods(74., 168., &[46., 34., 54., 40., 50., 32.], 14.)),
+            &format!(
+                "M0 204H1280V240H0Z{}{}{}{}",
+                woods(104., 202., &[38., 50., 32., 46.], 6.),
+                balloon(452., 46., 34.),
+                balloon(596., 86., 19.),
+                balloon(948., 52., 25.),
+            ),
+            &format!("M0 216H1280V240H0Z{}", woods(88., 216., &[34., 24., 40., 28., 32.], 0.)),
+            "",
+        ),
+        land(
+            "M0 150C120 128 250 122 390 134C520 146 640 150 770 134C910 116 1080 118 1280 146V240H0Z",
+            &format!(
+                "{}{}{}{}{}",
+                ball(330., 156., 46., 9.),
+                ball(560., 172., 30., 6.),
+                ball(872., 150., 60., 11.),
+                ball(1060., 168., 28., 6.),
+                ball(150., 168., 34., 7.),
+            ),
+            &format!("M0 204C170 176 330 190 480 200S760 212 900 196S1160 178 1280 194V240H0Z{ROCKET}{DOMES}"),
+            "M396 24h4v4h-4ZM468 66h3v3h-3ZM540 12h4v4h-4ZM612 48h3v3h-3ZM676 90h4v4h-4ZM724 22h3v3h-3ZM980 74h3v3h-3ZM300 82h3v3h-3ZM214 36h4v4h-4ZM1076 40h4v4h-4ZM1172 78h3v3h-3ZM98 70h3v3h-3ZM1238 28h4v4h-4ZM438 138h10v10h-10ZM600 186h10v8h-10ZM620 186h10v8h-10ZM672 190h8v7h-8Z",
+        ),
     ]
 });
+
+/// A gate as they stand before a shrine.
+const TORII: &str = "M600 92C640 102 700 102 740 92L736 108C700 114 640 114 604 108ZM614 122H726V132H614ZM628 108H641L637 204H622ZM699 108H712L718 204H703ZM663 110H677V124H663Z";
+const CABINS: &str = "M430 212V172L467 138L504 172V212ZM420 178L467 132L514 178L508 184L467 144L426 184ZM484 134H496V160L484 150ZM818 212V178L852 146L886 178V212ZM808 184L852 140L896 184L890 190L852 152L814 190ZM600 212V188L617 172L634 188V212Z";
+/// It has just landed.
+const ROCKET: &str = "M428 176V130C428 108 434 94 443 84C452 94 458 108 458 130V176ZM428 148L414 172V198L430 178ZM458 148L472 172V198L456 178ZM420 198H466V204H420Z";
+const DOMES: &str = "M574 216V206C574 172 640 172 640 206V216ZM654 216V208C654 184 700 184 700 208V216ZM636 196H660V216H636ZM604 158H608V182H604Z";
+
+/// Something round, as wide and as high as that to each side of its middle.
+fn ball(x: f32, y: f32, wide: f32, high: f32) -> String {
+    let (a, b) = (wide * 0.5523, high * 0.5523);
+    let (left, right, top, bottom) = (x - wide, x + wide, y - high, y + high);
+    // All shapes go round the same way. Where two that do not lie over each other, there would be a hole.
+    format!(
+        "M{left} {y}C{left} {} {} {top} {x} {top}C{} {top} {right} {} {right} {y}C{right} {} {} {bottom} {x} {bottom}C{} {bottom} {left} {} {left} {y}Z",
+        y - b,
+        x - a,
+        x + a,
+        y - b,
+        y + b,
+        x + a,
+        x - a,
+        y + b,
+    )
+}
+
+/// A cactus with two arms.
+fn cactus(x: f32, ground: f32, tall: f32) -> String {
+    let unit = tall / 80.;
+    let part = |left: f32, top: f32, wide: f32, high: f32| {
+        // Round at its top.
+        let (left, right) = (x + left * unit, x + (left + wide) * unit);
+        let (top, bottom) = (ground - top * unit, ground - (top - high) * unit + 6.);
+        let (soft, over) = (top + wide * unit * 0.5, top - wide * unit * 0.16);
+        format!("M{left} {bottom}V{soft}C{left} {over} {right} {over} {right} {soft}V{bottom}Z")
+    };
+    let arm = |from: f32, to: f32, at: f32| {
+        let [from, to] = [x + from * unit, x + to * unit];
+        let [top, bottom] = [ground - at * unit, ground - (at - 9.) * unit];
+        format!("M{from} {top}H{to}V{bottom}H{from}Z")
+    };
+    let hanging = |left: f32, top: f32, low: f32| {
+        let (left, right) = (x + left * unit, x + (left + 9.) * unit);
+        let [top, bottom] = [ground - top * unit, ground - low * unit];
+        let (soft, over) = (top + 4.5 * unit, top - 1.5 * unit);
+        format!("M{left} {bottom}V{soft}C{left} {over} {right} {over} {right} {soft}V{bottom}Z")
+    };
+    [part(-6., 80., 12., 80.), hanging(-25., 58., 30.), arm(-25., -4., 39.), hanging(17., 68., 41.), arm(4., 26., 50.)]
+        .concat()
+}
+
+/// The parts of a tree in blossom around its middle: how far aside, how far up, and how large.
+const PETALS: [(f32, f32, f32); 7] = [
+    (0., 0., 34.),
+    (-38., 10., 26.),
+    (38., 8., 28.),
+    (-20., -22., 27.),
+    (22., -24., 26.),
+    (-60., 22., 16.),
+    (62., 20., 17.),
+];
+
+fn blossom(x: f32, y: f32, large: f32) -> String {
+    PETALS
+        .map(|(aside, down, round)| ball(x + aside * large, y + down * large, round * large, round * large * 0.88))
+        .concat()
+}
+
+/// What carries it.
+fn trunk(x: f32, y: f32, large: f32) -> String {
+    let at = |aside: f32, down: f32| format!("{} {}", x + aside * large, y + down * large);
+    format!(
+        "M{} 214C{} {} {}L{}L{}C{} {} {}L{}L{}C{} {} {} 214Z",
+        x - 9. * large,
+        at(-3., 60.),
+        at(-6., 40.),
+        at(-9., 32.),
+        at(-34., 8.),
+        at(-30., 5.),
+        at(-12., 18.),
+        at(-6., 22.),
+        at(-2., 28.),
+        at(6., 26.),
+        at(30., 0.),
+        at(34., 4.),
+        at(8., 40.),
+        x + 9. * large,
+    )
+}
+
+/// A palm that leans `aside` on its way up.
+fn palm(x: f32, ground: f32, tall: f32, aside: f32) -> String {
+    let (top_x, top_y, unit) = (x + aside, ground - tall, tall / 120.);
+    let stem = format!(
+        "M{} {}C{} {} {} {} {} {top_y}L{} {top_y}C{} {} {} {} {} {}Z",
+        x - 6. * unit,
+        ground + 16.,
+        x - 2. * unit,
+        ground - tall * 0.4,
+        top_x - aside * 0.35 - 3. * unit,
+        ground - tall * 0.75,
+        top_x - 3. * unit,
+        top_x + 3. * unit,
+        top_x - aside * 0.35 + 4. * unit,
+        ground - tall * 0.7,
+        x + 6. * unit,
+        ground - tall * 0.35,
+        x + 7. * unit,
+        ground + 16.,
+    );
+    // To the side, up, and how far the tip hangs down.
+    let leaves = [(58., 26., 14.), (50., 40., -16.), (34., 6., 40.), (24., 40., -36.)];
+    let leaf = |(far, up, down): (f32, f32, f32), side: f32| {
+        let to = |aside: f32, down: f32| format!("{} {}", top_x + aside * side * unit, top_y + down * unit);
+        let tip = to(far, down);
+        let (upper, lower) = (
+            (to(far * 0.3, -up), to(far * 0.8, -up * 0.7 + down * 0.2)),
+            (to(far * 0.72, -up * 0.2 + down * 0.2), to(far * 0.3, -up * 0.36)),
+        );
+        let start = to(0., 0.);
+        if side > 0. {
+            format!("M{start}C{} {} {tip}C{} {} {start}Z", upper.0, upper.1, lower.0, lower.1)
+        } else {
+            format!("M{start}C{} {} {tip}C{} {} {start}Z", lower.1, lower.0, upper.1, upper.0)
+        }
+    };
+    let leaves: String = leaves.into_iter().flat_map(|one| [leaf(one, 1.), leaf(one, -1.)]).collect();
+    stem + &leaves
+}
+
+/// A balloon with its basket.
+fn balloon(x: f32, y: f32, round: f32) -> String {
+    let at = |aside: f32, down: f32| format!("{} {}", x + aside * round, y + down * round);
+    format!(
+        "M{}C{} {} {}C{} {} {}C{} {} {}L{}L{}C{} {} {}ZM{}L{}L{}L{}Z",
+        at(-1., 0.),
+        at(-1., -0.56),
+        at(-0.56, -1.),
+        at(0., -1.),
+        at(0.56, -1.),
+        at(1., -0.56),
+        at(1., 0.),
+        at(1., 0.5),
+        at(0.4, 0.9),
+        at(0.2, 1.24),
+        at(-0.2, 1.24),
+        at(-0.2, 1.24),
+        at(-0.4, 0.9),
+        at(-1., 0.5),
+        at(-1., 0.),
+        at(-0.18, 1.36),
+        at(0.18, 1.36),
+        at(0.14, 1.66),
+        at(-0.14, 1.66),
+    )
+}
+
+/// The round tops of trees with leaves, side by side.
+fn woods(step: f32, ground: f32, round: &[f32], from: f32) -> String {
+    let count = ((WIDE + 10. - from) / step).ceil() as usize;
+    let tree = |n: usize| {
+        let (x, round) = (from + n as f32 * step, round[n % round.len()]);
+        ball(x, ground - round * 0.55, round * 1.12, round)
+            + &ball(x + step * 0.46, ground - round * 0.2, round * 0.8, round * 0.7)
+    };
+    (0..count).map(tree).collect()
+}
+
+/// Firs in groups, with room for the cabins between them.
+fn snowy_firs() -> String {
+    let one = |(left, tall): (f32, f32)| firs(WIDE * 2., tall * 0.62, 212., &[tall], left);
+    [
+        (34., 96.),
+        (92., 128.),
+        (176., 84.),
+        (322., 104.),
+        (374., 74.),
+        (540., 118.),
+        (704., 92.),
+        (748., 134.),
+        (926., 86.),
+        (976., 122.),
+        (1064., 78.),
+        (1172., 112.),
+        (1232., 90.),
+    ]
+    .map(one)
+    .concat()
+}
 
 /// A row of fir trees standing at `ground`.
 fn firs(step: f32, wide: f32, ground: f32, tall: &[f32], from: f32) -> String {
@@ -351,7 +695,9 @@ mod tests {
             })
             .collect();
         assert!(!given.contains(&View::City), "that one is for our own places");
-        assert!(View::ALL.iter().filter(|view| **view != View::City).all(|view| given.contains(view)));
+        // The new ones are only for those who choose them.
+        assert!(View::ALL[..6].iter().filter(|view| **view != View::City).all(|view| given.contains(view)));
+        assert!(!View::ALL[6..].iter().any(|view| given.contains(view)));
         for (number, view) in View::ALL.into_iter().enumerate() {
             assert_eq!(usize::from(view.number()), number);
         }

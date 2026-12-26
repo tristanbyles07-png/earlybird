@@ -1,9 +1,11 @@
 //! Colours. The ones to start with are in the manner of Discord: cool greys that get darker towards the edges, and one
 //! bright blue. A theme can set every one of them.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, ensure};
+use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::{TITLE_BAR_HEIGHT, Theme, ThemeMode};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -78,8 +80,106 @@ const SEE_THROUGH: [&str; 6] = ["hover", "active", "row", "border", "strong_bord
 
 impl Global for Palette {}
 
+thread_local! {
+    /// A button without any colours: the toolkit only makes one with the app at hand.
+    static PLAIN: Cell<Option<ButtonCustomVariant>> = const { Cell::new(None) };
+    /// The colours of the part of the window that is drawn now, if they are not those of the theme.
+    static HERE: Cell<Option<Palette>> = const { Cell::new(None) };
+}
+
 pub fn palette(cx: &App) -> Palette {
+    // Asked for in any case: whatever was drawn with it is drawn again once it changes.
+    let usual = *cx.global::<Palette>();
+    HERE.get().unwrap_or(usual)
+}
+
+/// Those of the theme, whatever part of the window is drawn now.
+pub fn usual(cx: &App) -> Palette {
     *cx.global::<Palette>()
+}
+
+/// The colours that only hold for what is drawn now, if there are any.
+pub fn here() -> Option<Palette> {
+    HERE.get()
+}
+
+/// How a small button looks on a page of its own colours. The toolkit would point it out in those of the theme, which may
+/// not show there.
+pub fn quiet() -> Option<ButtonCustomVariant> {
+    let (p, plain) = (HERE.get()?, PLAIN.get()?);
+    Some(plain.foreground(p.secondary).hover_foreground(p.bright).hover(p.hover).active(p.active))
+}
+
+/// Puts something together in these colours, or in those of the theme. What is only drawn later needs `coloured`.
+pub fn within<R>(colours: Option<Palette>, draw: impl FnOnce() -> R) -> R {
+    struct Back(Option<Palette>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HERE.set(self.0);
+        }
+    }
+    let _back = Back(HERE.replace(colours));
+    draw()
+}
+
+/// Something in colours of its own, with all that is in it.
+pub struct Coloured {
+    colours: Option<Palette>,
+    inside: AnyElement,
+}
+
+pub fn coloured(colours: Option<Palette>, inside: impl IntoElement) -> Coloured {
+    Coloured { colours, inside: inside.into_any_element() }
+}
+
+impl Element for Coloured {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (within(self.colours, || self.inside.request_layout(window, cx)), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        within(self.colours, || {
+            self.inside.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        within(self.colours, || self.inside.paint(window, cx));
+    }
 }
 
 fn solid(hex: u32) -> Hsla {
@@ -114,7 +214,7 @@ fn dark() -> Palette {
         button: solid(0x4E5058),
         link: solid(0x00A8FC),
         online: solid(0x2DC770),
-        danger: solid(0xFA777C),
+        danger: solid(0xFB8287),
         alarm: solid(0xDA373C),
         gold: solid(0xF0B132),
     }
@@ -144,7 +244,7 @@ fn light() -> Palette {
         button: solid(0xE0E2E6),
         link: solid(0x0066CC),
         online: solid(0x1F7A3D),
-        danger: solid(0xC52B30),
+        danger: solid(0xBA252A),
         alarm: solid(0xDA373C),
         gold: solid(0xB07A00),
     }
@@ -378,6 +478,159 @@ fn mix(colour: Hsla, into: u32, part: f32) -> Hsla {
     Rgba { r: mix(one.r, other.r), g: mix(one.g, other.g), b: mix(one.b, other.b), a: one.a }.into()
 }
 
+/// What is seen where a colour lies on another.
+fn over(top: Hsla, below: Hsla) -> Hsla {
+    let (over, under) = (top.to_rgb(), below.to_rgb());
+    let mix = |one: f32, other: f32| one * over.a + other * (1. - over.a);
+    Rgba { r: mix(over.r, under.r), g: mix(over.g, under.g), b: mix(over.b, under.b), a: 1. }.into()
+}
+
+/// `colour` with as much of `into` mixed in as it takes to stand out from all of these.
+fn until_clear(colour: Hsla, into: u32, from: &[Hsla], least: f32) -> Hsla {
+    let steps = (0..=20).map(|step| mix(colour, into, step as f32 / 20.));
+    let clear = |colour: &Hsla| from.iter().all(|other| contrast(*colour, *other) >= least);
+    steps.into_iter().find(clear).unwrap_or(solid(into))
+}
+
+impl Look {
+    /// The same theme for whoever has a hard time telling colours apart: words, lines and buttons stand out more.
+    pub fn stronger(&self) -> Self {
+        let mut look = self.clone();
+        let p = &mut look.palette;
+        let (far, near) = if self.dark { (0xFFFFFF, 0) } else { (0, 0xFFFFFF) };
+        let behind = [p.bg, p.sidebar, p.rail, p.panel, p.elevated, over(p.surface, p.bg), over(p.field, p.bg)];
+        for (words, least) in [
+            (&mut p.bright, 15.),
+            (&mut p.text, 12.),
+            (&mut p.secondary, 9.),
+            (&mut p.muted, 7.),
+            (&mut p.link, 7.),
+            (&mut p.online, 7.),
+            (&mut p.danger, 7.),
+            (&mut p.gold, 7.),
+        ] {
+            *words = until_clear(*words, far, &behind, least);
+        }
+        (p.border, p.strong_border, p.shade) = (p.muted.opacity(0.55), p.muted, p.muted.opacity(0.55));
+        for shade in [&mut p.hover, &mut p.active, &mut p.row] {
+            shade.a = (shade.a * 1.8).min(1.);
+        }
+        p.button = until_clear(p.button, near, &[p.bright], 7.);
+        let away = if contrast(p.on_accent, solid(0)) > contrast(p.on_accent, solid(0xFFFFFF)) { 0 } else { 0xFFFFFF };
+        p.accent = until_clear(p.accent, away, &[p.on_accent], 7.);
+        p.alarm = until_clear(p.alarm, 0, &[solid(0xFFFFFF)], 7.);
+        look
+    }
+}
+
+/// How light a colour of this hue may be for white words to stand out from it by so much.
+fn deep(hue: Hsla, least: f32) -> Hsla {
+    let steps = (0..=60).map(|step| Hsla { l: 0.62 - step as f32 / 100., ..hue });
+    steps.into_iter().find(|colour| contrast(solid(0xFFFFFF), *colour) >= least).unwrap_or(solid(0))
+}
+
+impl Palette {
+    /// The colours of a page that goes by one colour, such as that of a server: deep with white words in a dark theme,
+    /// pale with dark words in a light one. Menus and what lies over everything stay as they are.
+    pub fn page_of(&self, colour: Hsla, dark: bool) -> Self {
+        let mut hue = Hsla { a: 1., ..colour };
+        if dark {
+            // Dark yellow is mud. Moss is its neighbour.
+            if (0.075..0.2).contains(&hue.h) {
+                hue.h = 0.24;
+            }
+            let bg = deep(Hsla { s: hue.s.clamp(0.2, 0.62), ..hue }, 9.5);
+            let (white, field) = (solid(0xFFFFFF), mix(bg, 0xFFFFFF, 0.13));
+            let words = [bg, field];
+            let quieter = |part: f32, least: f32| until_clear(mix(white, hex_of(bg), part), 0xFFFFFF, &words, least);
+            Self {
+                bg,
+                sidebar: mix(bg, 0, 0.22),
+                rail: bg,
+                panel: mix(bg, 0, 0.34),
+                surface: mix(bg, 0, 0.24),
+                field,
+                hover: faded(0xFFFFFF1F),
+                active: faded(0xFFFFFF33),
+                row: faded(0x0000001F),
+                bright: white,
+                text: solid(0xF7F8FA),
+                secondary: quieter(0.16, 6.),
+                muted: quieter(0.28, 4.5),
+                border: faded(0xFFFFFF1F),
+                strong_border: faded(0xFFFFFF3D),
+                shade: transparent_black(),
+                button: mix(bg, 0xFFFFFF, 0.2),
+                accent: solid(0xFFD166),
+                on_accent: solid(0x2A1D0B),
+                link: until_clear(solid(0x9AD8FF), 0xFFFFFF, &words, 5.),
+                online: until_clear(solid(0x5FE39A), 0xFFFFFF, &words, 4.5),
+                danger: until_clear(solid(0xFFB0B4), 0xFFFFFF, &words, 4.5),
+                gold: solid(0xFFD166),
+                ..*self
+            }
+        } else {
+            let bg = Hsla { s: hue.s.clamp(0.25, 0.6), l: 0.93, ..hue };
+            let ink = Hsla { s: hue.s.clamp(0.2, 0.5), l: 0.12, ..hue };
+            let field = mix(bg, 0xFFFFFF, 0.62);
+            let words = [bg, field, mix(bg, hex_of(ink), 0.06)];
+            let clear = |colour: u32, least: f32| until_clear(solid(colour), 0, &words, least);
+            let quieter = |part: f32, least: f32| until_clear(mix(ink, hex_of(bg), part), 0, &words, least);
+            Self {
+                bg,
+                sidebar: mix(bg, hex_of(ink), 0.06),
+                rail: bg,
+                panel: mix(bg, hex_of(ink), 0.1),
+                surface: mix(bg, hex_of(ink), 0.06),
+                field,
+                hover: ink.opacity(0.07),
+                active: ink.opacity(0.14),
+                row: ink.opacity(0.04),
+                bright: ink,
+                text: mix(ink, 0xFFFFFF, 0.06),
+                secondary: quieter(0.24, 6.),
+                muted: quieter(0.36, 4.6),
+                border: ink.opacity(0.1),
+                strong_border: ink.opacity(0.2),
+                shade: transparent_black(),
+                button: mix(bg, hex_of(ink), 0.1),
+                accent: deep(hue, 5.),
+                on_accent: solid(0xFFFFFF),
+                link: clear(0x0066CC, 5.),
+                online: clear(0x1F7A3D, 4.6),
+                danger: clear(0xBA252A, 4.6),
+                gold: clear(0x9A6A00, 4.6),
+                ..*self
+            }
+        }
+    }
+
+    /// The colours of the bar one writes in across such a page: always light, so that it is what one sees first.
+    pub fn bar_of(&self, colour: Hsla, dark: bool) -> Self {
+        let page = self.page_of(colour, dark);
+        let light = light().page_of(colour, false);
+        let bg = if dark { mix(light.bg, 0xFFFFFF, 0.45) } else { solid(0xFFFFFF) };
+        Self {
+            bg,
+            field: bg,
+            surface: light.bg,
+            sidebar: light.bg,
+            button: mix(light.bg, 0xFFFFFF, 0.1),
+            // In a dark theme what is chosen has the colour of the page itself.
+            accent: if dark { page.bg } else { page.accent },
+            on_accent: solid(0xFFFFFF),
+            ..light
+        }
+    }
+}
+
+/// A colour without what makes it see-through.
+fn hex_of(colour: Hsla) -> u32 {
+    let Rgba { r, g, b, .. } = colour.to_rgb();
+    let [r, g, b] = [r, g, b].map(|part| (part * 255.).round() as u32);
+    r << 16 | g << 8 | b
+}
+
 /// Uses a theme, and makes the built-in widgets use the same colours.
 pub fn apply(look: &Look, cx: &mut App) {
     let p = look.palette;
@@ -391,6 +644,7 @@ pub fn apply(look: &Look, cx: &mut App) {
     let [main_pointed, main_pressed] = deeper(p.accent);
     let [alarm_pointed, alarm_pressed] = deeper(p.alarm);
     cx.set_global(p);
+    PLAIN.set(Some(ButtonCustomVariant::new(cx)));
     Theme::change(if look.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |theme| {
         theme.radius = px(4.);
@@ -438,7 +692,7 @@ pub fn apply(look: &Look, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Look, Palette, contrast, light, ready_made, solid, write_colour};
+    use super::{Look, Palette, contrast, light, over, ready_made, solid, write_colour};
 
     #[test]
     fn the_ready_made_themes_can_be_read() {
@@ -448,6 +702,42 @@ mod tests {
             let (what, contrast) = look.faintest();
             assert!(contrast >= 4.5, "{}: {what} only stand out by {contrast:.1}", look.name);
         }
+    }
+
+    #[test]
+    fn even_the_quietest_words_can_be_read() {
+        let looks = ready_made().into_iter().chain([true, false].map(crate::skies::look));
+        let mut faint = Vec::new();
+        for look in looks {
+            for (strong, least) in [(false, 4.5), (true, 7.)] {
+                let look = if strong { look.stronger() } else { look.clone() };
+                let p = look.palette;
+                let mut check = |what: &str, words, behind| {
+                    let contrast = contrast(words, behind);
+                    if contrast < least {
+                        faint.push(format!("{}: {what} only {contrast:.2}, not {least}", look.name));
+                    }
+                };
+                for (place, behind) in [
+                    ("messages", p.bg),
+                    ("channels", p.sidebar),
+                    ("the title bar", p.rail),
+                    ("profiles", p.panel),
+                    ("cards", over(p.surface, p.bg)),
+                    ("the message box", over(p.field, p.bg)),
+                    ("menus", p.elevated),
+                ] {
+                    for (what, words) in
+                        [("quiet words", p.secondary), ("the quietest", p.muted), ("a warning", p.danger)]
+                    {
+                        check(&format!("{what} on {place}"), words, behind);
+                    }
+                }
+                check("the main button", p.on_accent, p.accent);
+                check("other buttons", p.bright, p.button);
+            }
+        }
+        assert!(faint.is_empty(), "{}", faint.join("\n"));
     }
 
     #[test]

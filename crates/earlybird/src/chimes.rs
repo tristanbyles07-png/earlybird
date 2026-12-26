@@ -105,7 +105,7 @@ impl Earlybird {
     }
 
     pub fn play_chime(&self, chime: Chime) {
-        self.play_sound_of(chime, self.chimes.sounds[chime as usize].clone());
+        self.play_sound_of(chime, self.chimes.sounds.get(chime as usize).cloned().flatten());
     }
 
     /// Plays `sound`, or Earlybird's own if there is none.

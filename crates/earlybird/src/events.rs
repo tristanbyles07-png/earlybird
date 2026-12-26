@@ -211,7 +211,7 @@ fn poster(app: &Earlybird, server: ServerId, n: usize, row: &Row, cx: &mut Conte
         gold: rgb(GOLD).into(),
         plates: false,
     };
-    let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone()) };
+    let coming = |who: &Who| Seat { label: format!("{} is coming", who.name), ..Seat::here(who.clone(), Some(server)) };
     let wire = wire(app, hang, row.going.iter().map(coming).collect(), 30_000, cx);
     let kind = if row.coming { Kind::OnCall } else { Kind::Bright };
     let answer = answer(server, row, skies::button(("going", n), kind, cx), cx);

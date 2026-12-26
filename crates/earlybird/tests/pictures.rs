@@ -181,9 +181,10 @@ fn say(who: &Desk, name: &str, text: &str, everyone: &[&Desk]) {
 
 /// Has someone react to a message.
 fn react(who: &Desk, message: &str, emoji: &str) {
-    who.click(message);
-    until("there are tools", || who.shows(&format!("React with {emoji}")));
-    who.click(&format!("React with {emoji}"));
+    who.right_click_message(message);
+    let reaction = format!("React with {emoji}");
+    until("there is a menu", || who.offers(&reaction));
+    who.choose(&reaction);
     pause(200);
 }
 
@@ -278,6 +279,9 @@ fn pictures_for_the_readme() {
     ada.picture("role");
     ada.press("save-role");
     until("the role is there", || ada.shows("Role Film crew"));
+    ada.click("Name and view");
+    pause(800);
+    ada.picture("views");
     ada.key("escape");
     pause(300);
     ada.click("Member Bo");
@@ -319,11 +323,39 @@ fn pictures_for_the_readme() {
     until("Ada shares it", || !ada.select("role:article").is_empty());
     react(&bo, "Ada: Morning! Who is up for a film on Friday?", "👍");
     react(&cleo, "Ada: Morning! Who is up for a film on Friday?", "👍");
-    react(&ada, "Cleo: @Ada perfect. I am bringing popcorn 🍿", "🎉");
+    react(&ada, "Cleo: @Ada perfect. I am bringing popcorn 🍿", "❤️");
     // Until what was said on the way here has faded. The pointer is out of the way.
     ada.tell("move 400 20");
     pause(6000);
     ada.picture("chat");
+
+    // In private, beside the server.
+    bo.click("Member Ada");
+    until("Ada's profile is open", || bo.part("message").is_some());
+    pause(300);
+    bo.press("message");
+    until("Bo can write to Ada", || bo.shows("Private with Ada"));
+    pause(500);
+    bo.write("Cleo's birthday is on Friday too. Cake?");
+    bo.key("enter");
+    pause(1000);
+    ada.press("private");
+    until("Bo is listed", || ada.shows("Private with Bo"));
+    // Until the notice about it has faded.
+    pause(6000);
+    ada.click("Private with Bo");
+    until("Ada reads it", || ada.shows("Bo: Cleo's birthday is on Friday too. Cake?"));
+    pause(500);
+    ada.write("Chocolate. Not a word to Cleo 🤫");
+    ada.key("enter");
+    until("Bo has read that", || ada.select("id:seen").iter().any(|seen| seen.label.starts_with("Seen today")));
+    ada.tell("move 400 20");
+    pause(1000);
+    ada.picture("private");
+    for desk in [&ada, &bo] {
+        desk.press("close-aside");
+    }
+    pause(600);
 
     // Two pages of the settings, before there is a call at the bottom of the window.
     settings(&ada, "While you are away");
@@ -332,6 +364,14 @@ fn pictures_for_the_readme() {
     pause(400);
     ada.picture("away");
     ada.press("keep-running");
+    ada.key("escape");
+    pause(300);
+    settings(&ada, "Key binds");
+    ada.picture("keys");
+    ada.key("escape");
+    pause(300);
+    settings(&ada, "Ease of use");
+    ada.picture("ease");
     ada.key("escape");
     pause(300);
     settings(&ada, "Voice and screen");
@@ -364,6 +404,11 @@ fn pictures_for_the_readme() {
     ada.tell("move 400 20");
     pause(1500);
     ada.picture("lounge");
+    ada.right_click("Voice channel Lounge");
+    pause(600);
+    ada.picture("right-click");
+    ada.key("escape");
+    pause(300);
     ada.press("share");
     until("the film can be chosen", || ada.shows("Film night"));
     ada.click("Film night");

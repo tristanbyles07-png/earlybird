@@ -69,7 +69,7 @@ pub fn face(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Contex
     let photo = who.pictures.photo.filter(|_| who.bird.is_none());
     let Some(id) = photo else { return birds::head(app, who, size, moving, cx) };
     let spot = if size > Spot::Row.width() { Spot::Photo } else { Spot::Row };
-    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
+    let shown = Shown { size, whole: false, over: false, moving, ink: style(cx).ink, sun: None };
     app.only_photo(who, app.picture(id, spot, cx), shown, cx)
 }
 
@@ -109,7 +109,7 @@ pub fn badge(rank: Option<Rank>, cx: &App) -> Option<AnyElement> {
 
 pub fn small_heading(text: impl Into<SharedString>, cx: &App) -> Div {
     let (color, size) = (palette(cx).secondary, style(cx).label);
-    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label(text.into(), cx))
+    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label(text.into()))
 }
 
 /// A picture across the top of a profile.
@@ -258,7 +258,7 @@ pub fn card(
                 .label("Message")
                 .on_click(cx.listener(move |app, _, window, cx| {
                     window.close_dialog(cx);
-                    app.message(key, window, cx);
+                    app.message_from_here(key, window, cx);
                 })),
         );
     }
@@ -284,10 +284,12 @@ pub fn card(
     }
     if let Some(server) = server.filter(|_| rank.is_some()) {
         if may_give {
-            actions.push(Button::new("roles").small().label("Roles").on_click(cx.listener(move |_, _, window, cx| {
-                window.close_dialog(cx);
-                roles::give(server, key, window, cx);
-            })));
+            actions.push(Button::new("roles").when(!mine, |this| this.small()).label("Roles").on_click(cx.listener(
+                move |_, _, window, cx| {
+                    window.close_dialog(cx);
+                    roles::give(server, key, window, cx);
+                },
+            )));
         }
         if my_rank == Some(Rank::Owner) {
             if !mine && rank != Some(Rank::Owner) {
@@ -327,34 +329,11 @@ pub fn card(
             }
         }
         if may_remove {
-            for (id, label, ban, question, explanation) in [
-                (
-                    "kick",
-                    "Kick",
-                    false,
-                    "Kick this member?",
-                    "They can come back with a new invite. They see why, if you say so here.",
-                ),
-                (
-                    "ban",
-                    "Ban",
-                    true,
-                    "Ban this member?",
-                    "They cannot come back unless someone unbans them. They see why, if you say so here.",
-                ),
-            ] {
+            for (id, label, ban) in [("kick", "Kick", false), ("ban", "Ban", true)] {
                 actions.push(Button::new(id).small().danger().label(label).on_click(cx.listener(
                     move |_, _, window, cx| {
                         window.close_dialog(cx);
-                        dialogs::form(
-                            question,
-                            explanation,
-                            "Why, if you like",
-                            label,
-                            move |app, why, window, cx| app.remove_member(server, key, ban, why.trim(), window, cx),
-                            window,
-                            cx,
-                        );
+                        ask_to_remove(server, key, ban, window, cx);
                     },
                 )));
             }
@@ -402,6 +381,28 @@ pub fn card(
                 .when(!actions.is_empty(), |this| this.child(div().flex().flex_wrap().gap_2().children(actions))),
         )
         .into_any_element()
+}
+
+/// Asks why, and then kicks or bans a member.
+pub fn ask_to_remove(server: ServerId, key: Key, ban: bool, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let (question, about, label) = if ban {
+        (
+            "Ban this member?",
+            "They cannot come back unless someone unbans them. They see why, if you say so here.",
+            "Ban",
+        )
+    } else {
+        ("Kick this member?", "They can come back with a new invite. They see why, if you say so here.", "Kick")
+    };
+    dialogs::form(
+        question,
+        about,
+        "Why, if you like",
+        label,
+        move |app, why, window, cx| app.remove_member(server, key, ban, why.trim(), window, cx),
+        window,
+        cx,
+    );
 }
 
 /// Asks which file to use. A build that tests can drive takes the one it was told: it cannot work the system's window.

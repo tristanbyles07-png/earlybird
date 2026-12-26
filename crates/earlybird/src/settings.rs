@@ -1,5 +1,6 @@
 //! The settings of the app, each on a page of its own.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use earlybird_core::Key;
@@ -11,13 +12,15 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Icon, Selectable};
+use gpui_kit::component::{Disableable, Icon, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
 use crate::birds::maker::{DOT, ringed, rings, row_of};
-use crate::design::{Design, Light, corner, letters, quietly};
+use crate::design::{Design, Light, quietly};
+use crate::ease::Reachable;
+use crate::ease::{self, Ease};
 use crate::format::{day_label, hex, local};
 use crate::notices::Messages;
 use crate::pages::{self, boxed, head, note, part};
@@ -26,13 +29,14 @@ use crate::skies::view::View;
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
+use crate::{binds, chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     You,
     Bird,
     Look,
+    Ease,
     Voice,
     Sounds,
     Away,
@@ -44,35 +48,21 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [(Self, IconName, &'static str); 11] = [
+    pub const ALL: [(Self, IconName, &'static str); 12] = [
         (Self::You, IconName::CircleUserRound, "You"),
         (Self::Bird, IconName::Bird, "Your bird"),
         (Self::Look, IconName::Palette, "Look"),
+        (Self::Ease, IconName::Accessibility, "Ease of use"),
         (Self::Voice, IconName::Mic, "Voice and screen"),
         (Self::Sounds, IconName::Bell, "Sounds"),
         (Self::Away, IconName::Moon, "While you are away"),
         (Self::Identity, IconName::KeyRound, "Identity and backup"),
         (Self::Files, IconName::Folder, "Shared files"),
-        (Self::Network, IconName::Globe, "Network and data"),
+        (Self::Network, IconName::Globe, "Privacy and network"),
         (Self::Updates, IconName::Download, "Updates"),
-        (Self::Keys, IconName::Keyboard, "Keyboard shortcuts"),
+        (Self::Keys, IconName::Keyboard, "Key binds"),
     ];
 }
-
-const SHORTCUTS: [(&str, &str); 12] = [
-    ("Ctrl+K", "Find a server, channel, person or setting"),
-    ("Ctrl+F", "Search what was said"),
-    ("Alt+↑   Alt+↓", "Channel above or below"),
-    ("↑ in an empty box", "Edit your last message"),
-    ("Esc", "Stop replying or editing"),
-    ("Ctrl+U", "Show or hide members"),
-    ("Ctrl+Shift+M", "Mute or unmute"),
-    ("Ctrl+Shift+D", "Deafen or undeafen"),
-    ("Ctrl+Shift+S", "Share your screen, or stop"),
-    ("F11   Esc", "Watch a screen in full screen, and leave it"),
-    ("Ctrl+Shift+O", "Open the conversation, or the screen you watch, in its own window"),
-    ("Ctrl+,", "Settings"),
-];
 
 pub struct Settings {
     app: Entity<Earlybird>,
@@ -80,10 +70,13 @@ pub struct Settings {
     open: Section,
     /// Where one speaks and listens.
     voice: Option<VoiceParts>,
+    /// How large everything is, and could be on this screen.
+    sizes: (u32, u32),
     /// Whether Windows holds our notifications back.
     held_back: bool,
     /// Mixes a colour for our own messages.
     mixer: Option<(Entity<ColorPickerState>, Subscription)>,
+    keys: Option<Entity<binds::Page>>,
     /// Draws how far an update is.
     _updates: Subscription,
 }
@@ -93,7 +86,7 @@ struct VoiceParts {
     names: [SharedString; 2],
     gauge: Entity<Gauge>,
     /// Waits for the key that is to be held to talk.
-    picking: Option<Task<()>>,
+    picking: Option<(Task<()>, Rc<()>)>,
 }
 
 /// Microphones first, and then speakers.
@@ -126,11 +119,12 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
         let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
         VoiceParts { names, gauge: soundcheck::gauge(app, window, cx), picking: None }
     });
+    let keys = (section == Section::Keys).then(|| binds::page(entity.clone(), cx));
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
         let held_back = section == Section::Away && notices::are_held_back();
         let mixer = (section == Section::Look).then(|| mixer(ours, window, cx));
-        Settings { app: entity, me, open: section, voice, held_back, mixer, _updates: updates }
+        Settings { app: entity, me, open: section, voice, sizes: (100, 100), held_back, mixer, keys, _updates: updates }
     });
     settings.into()
 }
@@ -184,7 +178,9 @@ impl Settings {
         let p = palette(cx);
         let (name, about) = match design {
             Design::Skies => ("Skies", "Every server has a view, and people in voice sit on its wire."),
-            Design::Simple => ("Simple", "Plain colours and small lists, with your servers down the side."),
+            Design::Simple => {
+                ("Simple", "One conversation at a time or several side by side, and what is new when you come home.")
+            }
         };
         let picture = self.app.update(cx, |app, cx| match design {
             Design::Skies => looks::small_skies(app, cx),
@@ -202,14 +198,18 @@ impl Settings {
             .test_support()
             .flex_1()
             .min_w_0()
+            .flex()
+            .flex_col()
             .p(px(3.))
             .rounded(px(29.))
             .border_2()
             .border_color(if on { p.bright } else { transparent_black() })
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.opacity(0.94))
             .child(
-                boxed(cx).rounded(px(24.)).p(px(10.)).child(picture).child(
+                // As high as the one beside it, whose words may take more lines.
+                boxed(cx).flex_1().rounded(px(24.)).p(px(10.)).child(picture).child(
                     div().px_2().pt(px(14.)).pb_2().flex().items_center().gap_4().child(words).child(ring(on, cx)),
                 ),
             )
@@ -238,7 +238,12 @@ impl Settings {
                 let light = part("LIGHT", cx).child(div().flex().gap_2().children(lights));
                 div().flex().flex_col().gap_6().child(light).child(self.own_messages(cx))
             }
-            Design::Simple => part("THEME", cx).child(looks::chooser(&self.app, cx)),
+            Design::Simple => div()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(part("THEME", cx).child(looks::chooser(&self.app, cx)))
+                .child(self.simple(cx)),
         };
         let motion = |id: &'static str, label: &'static str, on: bool, value: bool| {
             choice(id, label, on, cx).on_click(cx.listener(move |this, _, window, cx| {
@@ -258,6 +263,101 @@ impl Settings {
                     .child(div().flex().gap_2().children(motions))
                     .child(note("In lists and messages. On a profile they always play.", cx)),
             )
+    }
+
+    /// What can be chosen about Simple.
+    fn simple(&self, cx: &mut Context<Self>) -> Div {
+        type Change = fn(&mut Earlybird, bool, &mut Window, &mut Context<Earlybird>);
+        let (kept, colourful) = {
+            let simple = &self.app.read(cx).simple;
+            (simple.kept, simple.colourful)
+        };
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                this.act(|app, window, cx| change(app, on, window, cx), window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        part("CONVERSATIONS", cx)
+            .child(line(
+                "keep-list",
+                "Keep the list of places open",
+                kept,
+                "Beside every conversation. Without it, one click or Ctrl+B brings it, and so does writing the name of a \
+                 place.",
+                Earlybird::keep_list,
+            ))
+            .child(line(
+                "server-colours",
+                "Every server in its own colour",
+                colourful,
+                "Without it, conversations have the colours of the theme.",
+                Earlybird::use_colours,
+            ))
+    }
+
+    fn ease(&self, cx: &mut Context<Self>) -> Div {
+        let now = *cx.global::<Ease>();
+        let (shown, room) = self.sizes;
+        let sizes = ease::SIZES.map(|size| {
+            choice(("size", size as usize), "", size == shown, cx)
+                .label(format!("{size} %"))
+                .disabled(size > room)
+                .accessibility_label(format!("Size: {size} percent"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(|app, window, cx| app.use_size(size, window, cx), window, cx);
+                }))
+        });
+        let about = if room < ease::SIZES[ease::SIZES.len() - 1] {
+            "Text, pictures and buttons. Ctrl++ and Ctrl+− do it anywhere. There is no room on this screen for the \
+             largest ones."
+        } else {
+            "Text, pictures and buttons. There are keys for it too."
+        };
+        let size = part("SIZE", cx).child(div().flex().flex_wrap().gap_2().children(sizes)).child(note(about, cx));
+        type Change = fn(&mut Earlybird, bool, &mut Window, &mut Context<Earlybird>);
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                this.act(|app, window, cx| change(app, on, window, cx), window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        let seeing = part("SEEING", cx)
+            .child(line(
+                "stronger-contrast",
+                "Stronger contrast",
+                now.strong,
+                "Words, lines and buttons stand out more, and no view shows through behind them.",
+                Earlybird::use_strong,
+            ))
+            .child(line(
+                "less-motion",
+                "Less motion",
+                now.calm,
+                "Nothing slides or grows, and GIFs stay still.",
+                Earlybird::use_calm,
+            ))
+            .child(note("Until you change them, all three are as you have set them in Windows.", cx));
+        let button = Button::new("to-shortcuts").label("All keys, and changing them").on_click(cx.listener(
+            |this, _, window, cx| {
+                let there = pages::Place::App(Section::Keys);
+                this.act(|app, window, cx| app.open_page(there, window, cx), window, cx);
+            },
+        ));
+        let keys = part("WITHOUT A MOUSE", cx)
+            .child(note(
+                "Tab goes to the next thing to click, and Enter clicks it. F6 goes from one part of the window to the \
+                 next, and the arrow keys from message to message.",
+                cx,
+            ))
+            .child(div().flex().child(button));
+        div().flex().flex_col().gap_6().child(size).child(seeing).child(keys)
     }
 
     /// What lies behind the messages we send, with one to see it on.
@@ -426,12 +526,13 @@ impl Settings {
 
     /// Takes the next key that is pressed while this window is in front. Esc, or a second click, keeps the one before.
     fn pick_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let alone = self.app.update(cx, |app, _| app.choosing_key());
         let Some(voice) = &mut self.voice else { return };
         if voice.picking.take().is_some() {
             return cx.notify();
         }
         let held = || if cfg!(feature = "driver") { keys::pretended().into_iter().collect() } else { keys::held() };
-        voice.picking = Some(cx.spawn_in(window, async move |this, cx| {
+        let picks = cx.spawn_in(window, async move |this, cx| {
             // The one that pressed this button may still be down.
             let mut before = held();
             loop {
@@ -455,7 +556,8 @@ impl Settings {
                 }
             }
             let _ = this.update(cx, |this, _| this.stop_picking());
-        }));
+        });
+        voice.picking = Some((picks, alone));
         cx.notify();
     }
 
@@ -691,6 +793,25 @@ impl Settings {
         part("WHILE A FRIEND IS AWAY", cx).children(none).children(leaving).child(fetching)
     }
 
+    /// Whether friends see that we have read what they wrote.
+    fn reads(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.app.read(cx).client.node().tells_reads();
+        let label = "Show who has read a message, and when";
+        let switch = Switch::new("tell-reads").checked(on).accessibility_label(label);
+        let switch = switch.on_click(cx.listener(|this, on: &bool, window, cx| {
+            let on = *on;
+            let change = |app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>| {
+                let result = app.client.node().set_tells_reads(on);
+                app.report(result, window, cx);
+            };
+            this.act(change, window, cx);
+        }));
+        let about = "Whoever wrote it learns when you read it, and you when they read yours. Nobody else is told. \
+                     Turned off, neither of you is.";
+        let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+        part("WHAT YOU READ", cx).child(div().flex().items_center().gap_4().child(words).child(switch))
+    }
+
     fn network(&self, cx: &mut Context<Self>) -> Div {
         let (reach, folder) = {
             let app = self.app.read(cx);
@@ -704,7 +825,8 @@ impl Settings {
             }
             Reach::ThisComputer => "Local test mode: only copies on this computer can connect.",
         };
-        div().flex().flex_col().gap_6().child(part("NETWORK", cx).child(note(network, cx))).child(
+        let reads = self.reads(cx);
+        div().flex().flex_col().gap_6().child(reads).child(part("NETWORK", cx).child(note(network, cx))).child(
             part("DATA FOLDER", cx)
                 .child(note(folder, cx))
                 .child(note("Messages, pictures and files in it are not encrypted.", cx)),
@@ -761,35 +883,13 @@ impl Settings {
         ));
         div().flex().flex_col().gap_6().child(part(version, cx).child(state)).child(looking).children(install)
     }
-
-    fn keys(cx: &App) -> Div {
-        let p = palette(cx);
-        let rows = SHORTCUTS.iter().map(|(keys, what)| {
-            div()
-                .py_2()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(p.border)
-                .child(div().flex_1().child(*what))
-                .child(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .py(px(2.))
-                        .rounded(corner(4., cx))
-                        .bg(p.surface)
-                        .text_size(letters(12., cx))
-                        .text_color(p.secondary)
-                        .child(*keys),
-                )
-        });
-        div().flex().flex_col().children(rows)
-    }
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.open == Section::Ease {
+            self.sizes = (ease::shown(window), ease::largest(window));
+        }
         let title = Section::ALL.iter().find(|(section, ..)| *section == self.open).map_or("", |(.., name)| *name);
         let (about, page) = match self.open {
             // They have pages of their own, in `you.rs` and `birds/maker.rs`.
@@ -798,6 +898,7 @@ impl Render for Settings {
                 "Two looks, one app. Everything works the same in both, and only you see which one you use.",
                 self.look(cx),
             ),
+            Section::Ease => ("How large everything is, what moves, and how much colours stand out.", self.ease(cx)),
             Section::Voice => ("Your microphone, your headphones, and what the others hear of you.", self.voice(cx)),
             Section::Sounds => ("What you hear when something happens in a call.", self.sounds(cx)),
             Section::Away => ("What Earlybird does while you do not look at it.", self.away(cx)),
@@ -805,9 +906,11 @@ impl Render for Settings {
                 ("Who you are is a key on this PC. A backup is the only other one.", self.identity(cx))
             }
             Section::Files => ("They go straight from one PC to the other.", self.files(cx)),
-            Section::Network => ("How your PC finds those of your friends, and what it keeps.", self.network(cx)),
+            Section::Network => {
+                ("What friends see of you, how your PC finds theirs, and what it keeps.", self.network(cx))
+            }
             Section::Updates => ("New versions of Earlybird.", self.updates(cx)),
-            Section::Keys => ("What the keyboard does anywhere in Earlybird.", Self::keys(cx)),
+            Section::Keys => ("Which keys do what, here and while you play.", div().children(self.keys.clone())),
         };
         div().max_w(px(WIDEST)).child(head(title, about, None, cx)).child(page)
     }

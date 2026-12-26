@@ -11,13 +11,20 @@ use super::shapes::*;
 /// What is drawn, in the units of the shapes: the box itself, and room around it for hats and wings.
 pub const BOX: f32 = 64.;
 pub const LEFT: f32 = 8.;
-pub const ABOVE: f32 = 22.;
+pub const ABOVE: f32 = 24.;
 pub const WIDE: f32 = BOX + 2. * LEFT;
 /// How far down a head and a whole bird reach.
 pub const HEAD_HIGH: f32 = 62.;
 pub const HIGH: f32 = 76.;
+/// Where a bare head begins, and the lowest that one ends.
+const BARE: f32 = 9.;
+pub const CHIN: f32 = 58.;
+/// Where a head is in a list, whatever is on it: from here to there.
+const ROOM: (f32, f32) = (-3., 61.);
 /// Where the wire is under a whole bird.
 pub const WIRE: f32 = 68.;
+/// All there is room for.
+const EVERYTHING: &str = "M-8 -24H72V76H-8Z";
 /// The middle of a photo, and how wide it is.
 const PHOTO: (f32, f32, f32) = (32., 32.5, 44.);
 /// The head on a whole bird is the one that is seen alone: how large it is there, and where it begins.
@@ -32,8 +39,14 @@ const STEP: Duration = Duration::from_millis(40);
 const DARK: [f32; 3] = [20., 8., 24.];
 const PALE: [f32; 3] = [255., 246., 226.];
 const TOES: u32 = 0xFFB52E;
-/// The feet that are boots, in the list of feet.
+/// The feet that are boots, in the list of feet. The same for the bow tie among the extras, and the long beak.
 const BOOTS: usize = 5;
+const TIE: usize = 3;
+const LONG: usize = 4;
+/// How large hats are, next to how they are drawn.
+const HAT: f32 = 0.92;
+/// The middle of a bow and of a flower, as they are drawn.
+const PINNED: (f32, f32) = (50., 12.5);
 
 /// Which part of the picture: a photo lies between the two others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +111,32 @@ pub fn photo_at(mood: Mood, whole: bool) -> [f32; 4] {
     [left, top, size, size]
 }
 
+/// The highest that an outline reaches, if that is above a bare head. It knows those of feathers.
+fn highest(outline: &str) -> f32 {
+    let numbers = outline.split(|c: char| c.is_ascii_alphabetic() || c == ' ').filter_map(|part| part.parse().ok());
+    numbers.skip(1).step_by(2).fold(BARE, f32::min)
+}
+
+/// How far up a head reaches with what is on it.
+pub fn top_of(bird: &Bird) -> f32 {
+    let still = |bird| Drawing { bird, whole: false, layer: Layer::All, from: Mood::Here, mood: Mood::Here, sun: None };
+    let drawing = still(*bird);
+    let (hat, extra) = (drawing.hat(), drawing.extra());
+    if hat.pieces.is_empty() {
+        let feathers = highest(drawing.feathers());
+        if extra.place == Place::Pinned { feathers.min(PINNED.1 - 10.) } else { feathers }
+    } else {
+        hat.top - drawing.room_for_brows()
+    }
+}
+
+/// How large a head is drawn and how far to the side and down, so that a hat does not reach out of its box.
+pub fn fitted(bird: &Bird) -> [f32; 3] {
+    let top = top_of(bird);
+    let large = ((ROOM.1 - ROOM.0) / (CHIN - top)).min(1.);
+    [large, BOX / 2. * (1. - large), (ROOM.0 - top * large).max(0.)]
+}
+
 fn towards(colour: u32, to: [f32; 3], part: f32) -> u32 {
     [16, 8, 0].iter().zip(to).fold(0, |all, (shift, to)| {
         let from = ((colour >> shift) & 0xFF) as f32;
@@ -141,6 +180,13 @@ impl Page {
         self.put(shape.0, shape.1, "");
     }
 
+    fn pieces(&mut self, extra: &Extra) {
+        extra.pieces.into_iter().flatten().for_each(|piece| self.flat(piece));
+        if let Some(line) = extra.line {
+            self.line(line.0, line.1, 3., "");
+        }
+    }
+
     fn line(&mut self, outline: &str, colour: &str, width: f32, more: &str) {
         let line = r#"stroke-linecap="round" stroke-linejoin="round""#;
         self.put(outline, "none", &format!(r#" stroke="{colour}" stroke-width="{width}" {line}{more}"#));
@@ -154,15 +200,23 @@ impl Page {
         }
     }
 
-    /// Light along the edge that is towards the sun. `name` tells its mask from the others.
-    fn lit(&mut self, outline: &str, sun: Option<u32>, name: &str, strength: f32) {
-        if let Some(sun) = sun {
-            let _ = write!(
-                self.0,
-                r##"<mask id="{name}"><path d="{outline}" fill="#fff"/><path d="{outline}" fill="#000" transform="translate(-1.3 1.4)"/></mask>"##
-            );
-            self.put(outline, &format!("#{sun:06x}"), &format!(r#" opacity="{strength}" mask="url(#{name})""#));
-        }
+    /// Shades all of them as one, so that nothing shows where one lies on another.
+    fn shaded(&mut self, outlines: &[&str]) {
+        self.0.push_str(r#"<clipPath id="shaded">"#);
+        outlines.iter().for_each(|outline| self.put(outline, "#fff", ""));
+        self.0.push_str("</clipPath>");
+        self.put(EVERYTHING, "url(#low)", r#" clip-path="url(#shaded)""#);
+    }
+
+    /// Light along the edge of all of them together that is towards the sun. `name` tells its mask from the others.
+    fn lit(&mut self, outlines: &[&str], sun: Option<u32>, name: &str, strength: f32) {
+        let Some(sun) = sun else { return };
+        let _ = write!(self.0, r#"<mask id="{name}">"#);
+        outlines.iter().for_each(|outline| self.put(outline, "#fff", ""));
+        outlines.iter().for_each(|outline| self.put(outline, "#000", r#" transform="translate(-1.3 1.4)""#));
+        let _ = write!(self.0, r#"</mask><g opacity="{strength}" mask="url(#{name})">"#);
+        outlines.iter().for_each(|outline| self.fill(outline, sun));
+        self.0.push_str("</g>");
     }
 }
 
@@ -311,53 +365,103 @@ impl Drawing {
                 page.put(BELLY, shape.1, "");
             }
             page.put(BODY, "url(#low)", "");
-            page.lit(BODY, self.sun, "on-body", 0.62);
+            page.lit(&[BODY], self.sun, "on-body", 0.62);
         });
         self.feet(page);
-        let extra = one(&EXTRAS, self.bird.get(Part::Extra));
-        if extra.neck {
-            // It is made to lie under a chin that is lower.
-            let place = format!("translate(6.6 {}) scale(.8)", -0.6 + 0.6 * (pose.head_top() - HEAD_TOP));
-            page.group(&place, 1., |page| extra.pieces.into_iter().flatten().for_each(|piece| page.flat(piece)));
+        let extra = self.extra();
+        if extra.place == Place::Neck {
+            // It is made to lie under a chin that is lower. A scarf hangs down on the side without a wing.
+            let down = 0.6 * (pose.head_top() - HEAD_TOP) + 0.8 * self.chin();
+            let (wide, high) = if self.is_tie() { (0.72, 0.72) } else { (-0.72, 0.86) };
+            let place = format!("translate(32 {}) scale({wide} {high}) translate(-32 -50)", 40.6 + down);
+            page.group(&place, 1., |page| page.pieces(extra));
+        }
+    }
+
+    fn extra(&self) -> &'static Extra {
+        one(&EXTRAS, self.bird.get(Part::Extra))
+    }
+
+    fn hat(&self) -> &'static Hat {
+        one(&HATS, self.bird.get(Part::Hat))
+    }
+
+    /// A bow tie, which has a middle that is to be seen.
+    fn is_tie(&self) -> bool {
+        self.bird.get(Part::Extra) == TIE
+    }
+
+    /// How much lower a bow tie goes, to be seen below a beak that is long.
+    fn chin(&self) -> f32 {
+        let beak = self.bird.get(Part::Beak);
+        let long = beak == LONG || (beak == 0 && self.kind().pointed);
+        if long && self.is_tie() && self.layer == Layer::All { 3.6 } else { 0. }
+    }
+
+    /// How much more a hat is lifted for them.
+    fn room_for_brows(&self) -> f32 {
+        let extra = self.extra();
+        let brows = extra.line.is_some() && extra.place == Place::Brows && self.layer == Layer::All;
+        if brows { 2.2 } else { 0. }
+    }
+
+    /// What it has on its head by itself, unless there is a hat over it.
+    fn feathers(&self) -> &'static str {
+        if self.hat().pieces.is_empty() {
+            one(&FEATHERS, self.bird.get(Part::Feathers)).1.unwrap_or(self.kind().crest)
+        } else {
+            ""
         }
     }
 
     /// What is behind a photo or a face: the feathers on top, and the head.
     fn behind(&self, page: &mut Page) {
         let (bird, kind, coat) = (&self.bird, self.kind(), self.coat());
-        if one(&HATS, bird.get(Part::Hat)).1.is_empty() {
-            let feathers = one(&FEATHERS, bird.get(Part::Feathers)).1.unwrap_or(kind.crest);
-            page.fill(feathers, coat.feathers);
-            page.put(feathers, "url(#low)", "");
-        }
+        let feathers = self.feathers();
+        page.fill(feathers, coat.feathers);
         let head = self.head();
         page.fill(head, coat.body);
         if self.layer != Layer::All {
-            return page.put(head, "url(#low)", "");
+            return page.shaded(&[feathers, head]);
         }
         if kind.mask.is_some() {
             page.fill(MASK, coat.mask);
         }
         if let Some((cap, _)) = kind.top {
-            page.fill(cap, coat.cap);
+            // A little wider than the head, whose colour would show around it.
+            let edge = format!(r##" stroke="#{:06x}" stroke-width=".7""##, coat.cap);
+            page.put(cap, &format!("#{:06x}", coat.cap), &edge);
         }
         let mark = one(&MARKS, bird.get(Part::Markings));
         if let Some(shape) = mark.shape.filter(|_| !mark.low) {
             page.flat(shape);
         }
-        if let Some(around) = kind.around {
+        // It goes with the beak it has by itself.
+        if let Some(around) = kind.around.filter(|_| bird.get(Part::Beak) == 0) {
             page.put(around.0, &coat.around, "");
         }
-        page.put(head, "url(#low)", "");
-        page.lit(CROWN, self.sun, "on-head", 0.62);
+        page.shaded(&[feathers, head]);
+        page.lit(&[CROWN, feathers], self.sun, "on-head", 0.62);
     }
 
     fn head(&self) -> &'static str {
         match self.layer {
             Layer::Behind | Layer::Before => ROUND,
-            Layer::All if self.kind().pointed && self.bird.get(Part::Beak) == 0 => CROW_HEAD,
+            // Under a scarf the point would come out again.
+            Layer::All if self.kind().pointed && self.bird.get(Part::Beak) == 0 && !self.at_neck() => CROW_HEAD,
             Layer::All => HEAD,
         }
+    }
+
+    /// Whether the head itself has something at its neck. A whole bird has that on its body.
+    fn at_neck(&self) -> bool {
+        self.extra().place == Place::Neck && !self.whole
+    }
+
+    /// Where that goes.
+    fn neck(&self) -> String {
+        let wide = if self.is_tie() { 1. } else { 0.92 };
+        format!("translate(32 {}) scale({wide} 1) translate(-32 0)", self.chin() - 1.5)
     }
 
     fn face(&self, pose: Pose, page: &mut Page) {
@@ -387,6 +491,19 @@ impl Drawing {
         if bird.get(Part::Markings) != 2 {
             page.put(BLUSH, "#ff7f9c", r#" opacity=".5""#);
         }
+        // The beak lies over all of these.
+        if self.at_neck() {
+            page.group(&self.neck(), 1., |page| page.pieces(self.extra()));
+        }
+        if self.extra().place == Place::Brows {
+            page.pieces(self.extra());
+        }
+        let glasses = one(&GLASSES, bird.get(Part::Glasses));
+        page.flat(glasses.lens);
+        page.line(glasses.frame.0, glasses.frame.1, 2.2, "");
+        if glasses.shines {
+            page.put(SHINE, "#fff", r#" opacity=".55""#);
+        }
         let beak = one(&BEAKS, bird.get(Part::Beak)).1.unwrap_or(kind.beak);
         page.fill(beak, one(&BEAK_COLOURS, bird.get(Part::BeakColour)).1.unwrap_or(kind.beak_colour));
         page.put(beak, "url(#beak)", "");
@@ -394,32 +511,28 @@ impl Drawing {
 
     /// What it wears on its head.
     fn worn(&self, pose: Pose, page: &mut Page) {
-        let (bird, photo) = (&self.bird, self.layer != Layer::All);
-        if photo {
+        let (extra, hat) = (self.extra(), self.hat());
+        if self.layer != Layer::All {
             // It is darker while its owner is not to be reached.
             let dark = 0.55 * pose.asleep + if self.whole { 0. } else { 0.4 * pose.covered };
             page.put(DIM, "#120c26", &format!(r#" opacity="{dark:.3}""#));
-        }
-        let extra = one(&EXTRAS, bird.get(Part::Extra));
-        // A whole bird has its scarf on its body.
-        if !(extra.neck && self.whole) {
-            page.group(if extra.neck { "translate(0 -1.5)" } else { "" }, 1., |page| {
-                extra.pieces.into_iter().flatten().for_each(|piece| page.flat(piece));
-                // A photo has no eyes for eyebrows, but a head for headphones.
-                if let Some(line) = extra.line.filter(|_| !photo || extra.pieces[0].is_some()) {
-                    page.line(line.0, line.1, 3., "");
-                }
-            });
-        }
-        if !photo {
-            let glasses = one(&GLASSES, bird.get(Part::Glasses));
-            page.flat(glasses.lens);
-            page.line(glasses.frame.0, glasses.frame.1, 2.2, "");
-            if glasses.shines {
-                page.put(SHINE, "#fff", r#" opacity=".55""#);
+            if self.at_neck() {
+                page.group(&self.neck(), 1., |page| page.pieces(extra));
             }
         }
-        one(&HATS, bird.get(Part::Hat)).1.iter().for_each(|piece| page.flat(*piece));
+        if extra.place == Place::Ears {
+            page.pieces(extra);
+        }
+        let place = format!("translate(32 {}) scale({HAT}) translate(-32 -16)", 16. - hat.up - self.room_for_brows());
+        page.group(&place, 1., |page| hat.pieces.iter().for_each(|piece| page.flat(*piece)));
+        if extra.place == Place::Pinned {
+            let (x, y) = PINNED;
+            let place = match hat.pin {
+                _ if hat.pieces.is_empty() => format!("translate({} {}) translate(-{x} -{y})", x + 1.5, y - 2.),
+                (to_x, to_y) => format!("translate({to_x} {to_y}) scale(.8) translate(-{x} -{y})"),
+            };
+            page.group(&place, 1., |page| page.pieces(extra));
+        }
     }
 
     /// The wing that is folded at its side, or both of them over its eyes.
@@ -435,7 +548,7 @@ impl Drawing {
                 page.line(BAR, &format!("#{:06x}", coat.bar), 2.6, "");
             }
             page.line(QUILLS, &line, 1.2, "");
-            page.lit(WING, self.sun, "on-wing", 0.5);
+            page.lit(&[WING], self.sun, "on-wing", 0.5);
         });
         for side in [1., -1.] {
             let raised = format!(
@@ -488,7 +601,10 @@ mod tests {
     use earlybird_core::{Bird, Part};
     use earlybird_net::Mood;
 
-    use super::{Drawing, Layer, darker, paler, photo_at, settling, sleeping};
+    use super::super::shapes::{FEATHERS, KINDS};
+    use super::{
+        ABOVE, BARE, CHIN, Drawing, Layer, ROOM, darker, fitted, highest, paler, photo_at, settling, sleeping, top_of,
+    };
 
     fn drawing(bird: Bird) -> Drawing {
         Drawing { bird, whole: true, layer: Layer::All, from: Mood::Here, mood: Mood::Here, sun: None }
@@ -515,6 +631,24 @@ mod tests {
         }
         assert!(settling(0.).abs() < 1e-3 && (settling(1.) - 1.).abs() < 1e-3);
         assert!(sleeping(0xFFFFFF).len() > 20);
+    }
+
+    #[test]
+    fn nothing_on_a_head_reaches_out_of_its_place() {
+        let known = |outline: &str| outline.chars().all(|c| !c.is_alphabetic() || "MCLQZ".contains(c));
+        assert!(KINDS.iter().all(|kind| known(kind.crest)));
+        assert!(FEATHERS.iter().all(|(_, outline)| outline.is_none_or(known)));
+        assert_eq!((highest("M20 14C21 6 26 -1 34.5 -6Z"), highest("")), (-6., BARE));
+        for (hat, extra, feathers) in (0..9).flat_map(|hat| (0..7).flat_map(move |e| (0..9).map(move |f| (hat, e, f))))
+        {
+            let bird = Bird::default().with(Part::Hat, hat).with(Part::Extra, extra).with(Part::Feathers, feathers);
+            let top = top_of(&bird);
+            assert!(top > -ABOVE, "it is cut off: {hat} {extra} {feathers}");
+            let [large, aside, down] = fitted(&bird);
+            assert!(large > 0.75 && large <= 1. && aside >= 0., "{hat} {extra} {feathers}: {large}");
+            assert!(top * large + down >= ROOM.0 - 0.01 && CHIN * large + down <= ROOM.1 + 0.01);
+        }
+        assert_eq!(fitted(&Bird::default()), [1., 0., 0.]);
     }
 
     #[test]

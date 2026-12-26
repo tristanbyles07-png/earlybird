@@ -1,6 +1,6 @@
 # 10. One app, two looks
 
-Status: chosen
+Status: chosen. [Decision 14](0014-simple-has-ideas-of-its-own.md) says what Simple is now.
 
 ## What for
 

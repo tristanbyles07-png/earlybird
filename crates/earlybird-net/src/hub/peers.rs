@@ -134,6 +134,7 @@ impl Hub {
         self.greet(&key);
         self.announce();
         self.deliver();
+        self.tell_reads();
         while let Ok(frame) = read_frame(&mut recv).await {
             // From a later version: what we do not know we can do without.
             let Some(frame) = frame else { continue };
@@ -176,6 +177,7 @@ impl Hub {
             invites: BTreeMap::new(),
             asked: BTreeSet::new(),
             sent: BTreeSet::new(),
+            told: BTreeSet::new(),
         };
         peers.insert(key, peer);
         lock(&self.shared.online).insert(key);

@@ -1,20 +1,20 @@
-//! The first pages anyone sees, and the column beside home.
+//! The first pages anyone sees.
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::corner;
-use crate::friends::{self, Tab};
+use crate::ease::Reachable;
+use crate::friends::Tab;
 use crate::profile::small_heading;
-use crate::sidebar::{HEADER, column, find, group, place, tool};
 use crate::theme::palette;
-use crate::{chat, dialogs, talks};
+use crate::{chat, dialogs};
 
 /// First run: all we need is a name.
 pub fn welcome(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
@@ -103,6 +103,7 @@ pub fn way(id: &'static str, icon: IconName, label: &'static str, about: &'stati
         .border_1()
         .border_color(p.border)
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(p.active))
         .child(picture)
         .child(words)
@@ -166,51 +167,4 @@ pub fn start(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
             ),
         )
         .into_any_element()
-}
-
-/// The column beside home: friends, and private conversations.
-pub fn people(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
-    let p = palette(cx);
-    let header = div()
-        .h(px(HEADER))
-        .flex_none()
-        .px_2()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(p.shade)
-        .child(find("Find a conversation", cx));
-    let (me, at_notes) = {
-        let node = app.client.node();
-        (node.me(), app.server.is_some_and(|id| talks::is_notes(&node, &id)))
-    };
-    let notes = place("notes", IconName::Pencil, "Notes to self".into(), at_notes, false, cx)
-        .aria_label("Notes to self")
-        .test_support()
-        .on_click(cx.listener(move |app, _, window, cx| app.message(me, window, cx)));
-    let new = tool("new-message", IconName::Plus, "New message")
-        .xsmall()
-        .on_click(cx.listener(|app, _, window, cx| talks::pick(app, None, window, cx)));
-    let talks = talks::list(app, None, cx);
-    let empty = talks.is_empty().then(|| {
-        div()
-            .px_4()
-            .text_size(px(13.))
-            .text_color(p.muted)
-            .child("Write to a friend, or to someone on one of your servers, and it shows up here.")
-    });
-    let list = div()
-        .id("people")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .pt_2()
-        .pb_2()
-        .child(div().px_2().flex().flex_col().gap(px(2.)).child(friends::row(app, cx)).child(notes))
-        .child(group("PRIVATE MESSAGES", Some(new), cx))
-        .children(talks)
-        .children(empty);
-    column(app, header, list, cx)
 }

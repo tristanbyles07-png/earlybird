@@ -7,9 +7,8 @@ mod desk;
 use desk::{Desk, Shot, alike, pause, until};
 
 const SIZE: (u32, u32) = (1100, 720);
-/// The colour around the place to drop it.
-/// Of the plain design, and of the one with the skies by night.
-const ACCENTS: [[u8; 3]; 2] = [[0x58, 0x65, 0xF2], [0xFF, 0xD2, 0x7A]];
+/// The colours around the place to drop it: on the page of a server in Simple, and in Skies by night.
+const ACCENTS: [[u8; 3]; 2] = [[0xFF, 0xD1, 0x66], [0xFF, 0xD2, 0x7A]];
 
 /// What the card of a file says about it.
 fn card(desk: &Desk, name: &str) -> Option<String> {
@@ -172,10 +171,7 @@ fn a_picture_is_pasted_and_seen_by_both() {
     };
     until("Ada sees it", || shown(&ada).is_some());
     assert_eq!(made(), 1);
-    if bo.part("download").is_some() {
-        bo.press("download");
-    }
-    until("Bo sees it", || shown(&bo).is_some());
+    until("Bo sees it, without asking for it", || shown(&bo).is_some());
     pause(300);
     ada.picture("shared");
     bo.picture("seen");

@@ -25,6 +25,10 @@ does not.
 - **Files friends share** are put on your disk by themselves up to that size, in
   Earlybird's own folder. Nothing opens them. You can turn that off in the same
   place.
+- **When you have read a message**, whoever wrote it is told, by their Earlybird and
+  yours, encrypted on the way. Nobody else is, and it does not go through the mailbox or
+  through friends. You can turn that off in Settings, under Privacy and network. Then you
+  do not see it from others either.
 - **Your activity** (the game you have open, the music you play) is only shown if
   you turn it on.
 - **Voice** goes between the people in a channel, encrypted on the way and
@@ -74,6 +78,10 @@ does not.
   Earlybird's folder, pictures you paste, which go to `Pictures\Earlybird`, and a
   server you save as a file yourself.
   [How it works](decisions/0012-what-is-stored-is-locked.md).
+- **Keys that work in other programs** are up to you: there are none until you choose
+  them. In a call, Earlybird asks Windows whether those keys are held, and about no
+  others. While you choose one, for as long as that page waits for a key, it asks about
+  all of them. Nothing about keys is kept or sent, except which ones you chose.
 - **Windows notifications** show what was written, also in private conversations.
   Windows keeps them in a list of its own, on this PC, until you have read the
   message or quit Earlybird. In Settings, under While you are away, you can leave
@@ -97,6 +105,12 @@ does not.
   the file, such as where a photo was taken, stay with you.
 - **Copies stay made:** deleting, kicking or banning stops well-behaved copies
   from showing or sending things. It cannot erase what someone already received.
+- **A deleted server** is gone from everyone's screen, and its messages are removed from
+  their copies. How it was set up stays there, locked and out of sight: its name, its people
+  and roles, and what its channels were called. Without that, friends who were away could not
+  check that an owner deleted it. Version 0.3.0 and older removes nothing, and saved files stay.
+  If the last thing somebody did on a server was to write a message, that one message stays on
+  their own PC too, locked in the same way.
 - **What others can make you keep** has limits, so that a hostile member cannot
   fill your disk. From one person that is 16 MB of a day's messages, and 128 MB on
   one server in all. The pictures, emoji and sounds of one server get 256 MB. With

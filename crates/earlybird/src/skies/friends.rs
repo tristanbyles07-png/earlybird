@@ -11,7 +11,9 @@ use gpui_kit::*;
 
 use super::side;
 use crate::app::Earlybird;
+use crate::ease::Reachable;
 use crate::friends::{self, Tab};
+use crate::menus;
 use crate::model::Who;
 use crate::pages::{boxed, head, room};
 use crate::profile::{self, Pointed, small_heading};
@@ -46,6 +48,7 @@ fn row(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.85))
         .child(photo)
         .on_click(cx.listener(move |app, _, window, cx| {
@@ -103,6 +106,7 @@ fn requests(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec
             let (below, actions) = friends::waiting_for(app, &friend, cx);
             let actions = actions.into_iter().map(tall).collect();
             let row = row(app, &who, title, below, actions, cx).test_support();
+            let row = menus::on_person(row, None, who.key, cx);
             rows.push(boxed(cx).mb(px(8.)).child(row).into_any_element());
         }
     }
@@ -131,12 +135,12 @@ fn people(app: &Earlybird, all: &[Friend], cx: &mut Context<Earlybird>) -> Vec<A
                 cx.stop_propagation();
                 app.message(key, window, cx);
             }));
-        row(app, &who, who.name.to_string(), doing, vec![write], cx)
+        let row = row(app, &who, who.name.to_string(), doing, vec![write], cx)
             .test_support()
             .cursor_pointer()
             .hover(move |s| s.bg(over))
-            .on_click(cx.listener(move |app, _, window, cx| app.message(key, window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |app, _, window, cx| app.message(key, window, cx)));
+        menus::on_person(row, None, key, cx).into_any_element()
     });
     rows.collect()
 }
@@ -147,7 +151,8 @@ fn known(app: &Earlybird, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let rows = strangers.into_iter().map(|who| {
         let add = tall(friends::add_known(&who, cx));
         let on = if app.client.is_online(&who.key) { "Here now" } else { "Offline" };
-        row(app, &who, who.name.to_string(), on.into(), vec![add], cx).test_support().into_any_element()
+        let row = row(app, &who, who.name.to_string(), on.into(), vec![add], cx).test_support();
+        menus::on_person(row, None, who.key, cx).into_any_element()
     });
     rows.collect()
 }

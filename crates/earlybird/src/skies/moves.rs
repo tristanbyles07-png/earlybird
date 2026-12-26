@@ -180,11 +180,11 @@ pub fn sunrise(view: View, crop: Crop) -> AnyElement {
     sky.with_animation("sunrise", Animation::new(SUNRISE), rise).into_any_element()
 }
 
-/// Somebody who comes to sit `top` below the top of a wire: they drop onto it, and it gives a little.
-pub fn landing(seat: Div, number: usize, top: f32) -> AnyElement {
-    let drop =
-        move |this: Div, done: f32| this.top(px(top - HEIGHT * (1. - overshooting(done)))).opacity(smooth(done / 0.4));
-    seat.with_animation(("lands", number), Animation::new(LANDS), drop).into_any_element()
+/// Somebody who comes to sit on a wire: they drop onto their seat, and it gives a little. Only what is drawn of them
+/// goes in here. What can be clicked stays around it, or a menu that is open would close once they have landed.
+pub fn landing(bird: Div, number: usize) -> AnyElement {
+    let drop = |this: Div, done: f32| this.top(px(-HEIGHT * (1. - overshooting(done)))).opacity(smooth(done / 0.4));
+    bird.with_animation(("lands", number), Animation::new(LANDS), drop).into_any_element()
 }
 
 /// Fast at first, then slower and slower.

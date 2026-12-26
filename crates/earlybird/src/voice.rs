@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use earlybird_core::{EventId, Key, Node, ServerId};
+use earlybird_core::{ChannelKind, EventId, Key, Node, ServerId};
 use earlybird_voice::keys::{self, KeyCode};
 use earlybird_voice::{
     Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
@@ -11,20 +11,24 @@ use earlybird_voice::{
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::ContextMenu;
 use gpui_kit::component::{Icon, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::binds::{Does, hint};
 use crate::chimes::Room;
 use crate::design::{Design, corner, letters};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
 use crate::settings::Section;
 use crate::sidebar::{place, tool};
+use crate::skies::wire::{Seat, faces};
 use crate::theme::palette;
-use crate::{dialogs, extras, pages};
+use crate::{dialogs, extras, menus, pages, talks};
 
 /// Settings holding the chosen devices. Empty means the system's default.
 pub const INPUT: &str = "voice/input";
@@ -167,6 +171,7 @@ impl Earlybird {
             _watch: watch,
         });
         self.apply_volumes();
+        self.listen_for_keys(window, cx);
         self.chime(Chime::Join);
         Ok(())
     }
@@ -219,6 +224,7 @@ impl Earlybird {
 
     fn end_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.call, self.lounge) = (None, false);
+        self.stop_listening();
         self.chime(Chime::Leave);
         // The call's controls go away, and would take the keyboard with them.
         if !window.has_active_dialog(cx) {
@@ -303,6 +309,8 @@ impl Earlybird {
 /// Someone in a voice channel.
 pub struct Person {
     pub who: Who,
+    /// The server that the channel is on.
+    pub server: ServerId,
     pub muted: bool,
     pub deafened: bool,
     pub speaking: bool,
@@ -366,6 +374,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
             let ours = mine.is_some_and(|v| v.channel == *id);
             let us = who(&me).filter(|_| ours).map(|who| Person {
                 who,
+                server,
                 muted: app.muted || app.deafened,
                 deafened: app.deafened,
                 speaking: status.is_some_and(|s| s.talking),
@@ -376,6 +385,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
             let others = others.into_iter().filter_map(|m| {
                 Some(Person {
                     who: who(&m.key)?,
+                    server,
                     muted: m.muted,
                     deafened: m.deafened,
                     // We only hear the channel we are in.
@@ -404,20 +414,16 @@ pub fn channel_rows(
     for (index, ((id, name), people)) in channels.into_iter().zip(people).enumerate() {
         let here = joined == Some((server, id));
         let label = format!("Voice channel {name}");
-        rows.push(
-            div()
-                .px_2()
-                .child(
-                    place(("voice", index), IconName::Volume2, name, here, false, cx)
-                        .aria_label(label)
-                        .test_support()
-                        .on_click(cx.listener(move |app, _, window, cx| app.join_voice(server, id, window, cx))),
-                )
-                .into_any_element(),
-        );
+        let line = place(("voice", index), IconName::Volume2, name, here, false, cx)
+            .aria_label(label)
+            .test_support()
+            .on_click(cx.listener(move |app, _, window, cx| app.join_voice(server, id, window, cx)));
+        rows.push(div().px_2().child(menus::on_room(line, server, id, cx)).into_any_element());
         for person in people {
             person_index += 1;
-            rows.push(occupant(app, server, person, here, person_index, cx).into_any_element());
+            let key = person.who.key;
+            let row = occupant(app, server, person, here, person_index, cx);
+            rows.push(menus::on_person(row, Some(server), key, cx).into_any_element());
         }
     }
     rows
@@ -430,7 +436,7 @@ fn occupant(
     here: bool,
     index: usize,
     cx: &mut Context<Earlybird>,
-) -> impl IntoElement + use<> {
+) -> impl InteractiveElement + ParentElement + Styled + IntoElement + use<> {
     let p = palette(cx);
     let label = person.label();
     let Person { who, muted, deafened, speaking, sharing, guest, .. } = person;
@@ -452,6 +458,7 @@ fn occupant(
         .gap(px(6.))
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(p.hover))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, Some(server), window, cx)))
         .child(
@@ -497,30 +504,30 @@ impl Earlybird {
 }
 
 /// What the button says that mutes us. Whoever holds a key to talk may have forgotten which.
-pub fn mute_hint(app: &Earlybird) -> String {
+pub fn mute_hint(app: &Earlybird, cx: &App) -> String {
     let (by_key, key) = key(&app.client.node());
     let first = if by_key { format!("Hold {} to talk. ", keys::name(key)) } else { String::new() };
-    first + "Mute (Ctrl+Shift+M)"
+    first + &hint("Mute", Does::Mute, cx)
 }
 
 /// Turns our microphone off, or on again.
-pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> ContextMenu<Button> {
     let button = if app.muted || app.deafened {
-        tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(palette(cx).danger)
+        tool("mute", IconName::MicOff, hint("Unmute", Does::Mute, cx)).text_color(palette(cx).danger)
     } else {
-        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)").tooltip(mute_hint(app))
+        tool("mute", IconName::Mic, hint("Mute", Does::Mute, cx)).tooltip(mute_hint(app, cx))
     };
-    button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
+    menus::on_our_sound(button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))), cx)
 }
 
 /// Stops us hearing anyone, or has us hear them again.
-pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> ContextMenu<Button> {
     let button = if app.deafened {
-        tool("deafen", IconName::HeadphoneOff, "Undeafen (Ctrl+Shift+D)").text_color(palette(cx).danger)
+        tool("deafen", IconName::HeadphoneOff, hint("Undeafen", Does::Deafen, cx)).text_color(palette(cx).danger)
     } else {
-        tool("deafen", IconName::Headphones, "Deafen (Ctrl+Shift+D)")
+        tool("deafen", IconName::Headphones, hint("Deafen", Does::Deafen, cx))
     };
-    button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx)))
+    menus::on_our_sound(button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx))), cx)
 }
 
 /// How high a person is in the small window, and everything else in it.
@@ -571,8 +578,8 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         })
         .collect();
     let (muted, deafened) = (app.muted || app.deafened, app.deafened);
-    let control = |id: &'static str, icon: IconName, hint: &'static str, off: bool| {
-        let button = Button::new(id).icon(Icon::new(icon)).tooltip(hint).accessibility_label(hint).flex_1();
+    let control = |id: &'static str, icon: IconName, said: SharedString, off: bool| {
+        let button = Button::new(id).icon(Icon::new(icon)).tooltip(said.clone()).accessibility_label(said).flex_1();
         if off { button.danger() } else { button }
     };
     let mute = if muted { (IconName::MicOff, "Unmute") } else { (IconName::Mic, "Mute") };
@@ -612,13 +619,15 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .p_2()
                 .flex()
                 .gap_2()
-                .child(control("small-mute", mute.0, mute.1, muted).on_click(cx.listener(|app, _, _, cx| {
+                .child(control("small-mute", mute.0, mute.1.into(), muted).on_click(cx.listener(|app, _, _, cx| {
                     app.toggle_mute(cx);
                 })))
-                .child(control("small-deafen", deafen.0, deafen.1, deafened).on_click(cx.listener(|app, _, _, cx| {
-                    app.toggle_deafen(cx);
-                })))
-                .child(control("small-close", IconName::X, "Close this window", false).on_click(cx.listener(
+                .child(control("small-deafen", deafen.0, deafen.1.into(), deafened).on_click(cx.listener(
+                    |app, _, _, cx| {
+                        app.toggle_deafen(cx);
+                    },
+                )))
+                .child(control("small-close", IconName::X, "Close this window".into(), false).on_click(cx.listener(
                     |app, _, window, cx| {
                         app.small_call = None;
                         cx.notify();
@@ -626,11 +635,122 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                     },
                 )))
                 .child(
-                    control("small-leave", IconName::PhoneOff, "Leave the call", false)
+                    control("small-leave", IconName::PhoneOff, "Leave the call".into(), false)
                         .on_click(cx.listener(|app, _, window, cx| app.leave_voice(window, cx))),
                 ),
         )
         .into_any_element()
+}
+
+/// The voice channel that is most alive on a server, or on the one a conversation belongs to: the first of those with
+/// the most people.
+pub fn to_join(app: &Earlybird, server: ServerId) -> Option<(ServerId, EventId, String)> {
+    let node = app.client.node();
+    let home = if node.talk(&server).is_some() { talks::home_of(&node, &server) } else { Some(server) }?;
+    let rooms = node.server(&home)?.channels_of(ChannelKind::Voice).map(|room| (home, room.id, room.name.clone()));
+    let rooms: Vec<_> = rooms.collect();
+    drop(node);
+    rooms.into_iter().rev().max_by_key(|(_, id, _)| app.client.voice_members(home, *id).len())
+}
+
+/// The voice channel we are in, and on which server.
+fn where_we_are(app: &Earlybird) -> Option<String> {
+    let spot = app.client.voice()?;
+    if let Some(place) = app.client.visiting() {
+        return Some(format!("{} · {}, as a guest", place.channel_name, place.server_name));
+    }
+    let node = app.client.node();
+    let state = node.server(&spot.server)?;
+    Some(format!("{} · {}", state.channel(&spot.channel)?.name, state.name))
+}
+
+/// The call we are in, in one line across the window: for Simple, while the list with the panel is away.
+pub fn strip(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement> {
+    /// Tells its birds apart from others.
+    const HERE: usize = 50_000;
+    let p = palette(cx);
+    let call = app.call.as_ref()?;
+    let spot = app.client.voice()?;
+    let place = where_we_are(app)?;
+    let there = occupants(app, spot.server, &[(spot.channel, String::new())]).into_iter().flatten();
+    let there: Vec<_> = there.map(Seat::in_voice).collect();
+    let problem = call.status.problem.clone();
+    let sharing = call.sharing.is_some();
+    let visiting = app.client.visiting().is_some();
+    let screens = screen::status(app, cx);
+    let faces = faces(app, 32., 232., p.bright, there, HERE, cx);
+    let words = div()
+        .id("voice-status")
+        .aria_label(format!("Voice connected: {place}"))
+        .test_support()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.online)
+                .child(Icon::new(IconName::SignalHigh).size(px(16.)).text_color(p.online))
+                .child("In a call"),
+        )
+        .child(div().truncate().text_size(px(13.)).text_color(p.secondary).child(place));
+    let share = if sharing {
+        tool("share", IconName::ScreenShareOff, hint("Stop sharing", Does::Share, cx)).text_color(p.danger)
+    } else {
+        tool("share", IconName::ScreenShare, hint("Share screen", Does::Share, cx))
+    };
+    let more = [
+        tool("small-call", IconName::PictureInPicture2, "Small window that stays on top")
+            .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
+        tool("devices", IconName::AudioLines, "Microphone and speakers")
+            .on_click(cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx))),
+        tool("leave-voice", IconName::PhoneOff, "Leave voice")
+            .text_color(p.danger)
+            .on_click(cx.listener(|app, _, window, cx| app.leave_voice(window, cx))),
+    ];
+    let controls = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(microphone(app, cx))
+        .child(headphones(app, cx))
+        .child(share.on_click(cx.listener(|app, _, window, cx| app.toggle_share(window, cx))))
+        .when(!visiting, |this| {
+            this.child(
+                tool("soundboard", IconName::Music, "Soundboard")
+                    .on_click(cx.listener(move |_, _, window, cx| extras::soundboard(spot.server, window, cx))),
+            )
+            .child(
+                tool("guest", IconName::UserPlus, "Invite a guest")
+                    .on_click(cx.listener(|app, _, window, cx| dialogs::invite_guest(app, window, cx))),
+            )
+        })
+        .children(more);
+    Some(
+        div()
+            .pl_4()
+            .pr_2()
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(18.))
+            .bg(p.panel)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(words)
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(faces))
+                    .child(controls),
+            )
+            .children(problem.map(|problem| div().text_size(px(13.)).text_color(p.danger).child(problem)))
+            .when(!screens.is_empty(), |this| this.child(div().flex().gap_4().children(screens)))
+            .into_any_element(),
+    )
 }
 
 /// Those listed in the panel are numbered from here on, to be told apart from those beside it.
@@ -642,14 +762,7 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
     let call = app.call.as_ref()?;
     let spot = app.client.voice()?;
     let visiting = app.client.visiting();
-    let place = match &visiting {
-        Some(place) => format!("{} · {}, as a guest", place.channel_name, place.server_name),
-        None => {
-            let node = app.client.node();
-            let state = node.server(&spot.server)?;
-            format!("{} · {}", state.channel(&spot.channel)?.name, state.name)
-        }
-    };
+    let place = where_we_are(app)?;
     // The channel is not beside us, so who is there is said here.
     let there: Vec<_> = visiting
         .iter()
@@ -681,13 +794,19 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                 .child("Voice connected"),
         )
         .child(div().text_size(letters(12., cx)).text_color(p.secondary).truncate().child(place));
-    let control = |id: &'static str, icon: IconName, hint: &'static str| {
-        Button::new(id).icon(Icon::new(icon)).tooltip(hint).accessibility_label(hint).cursor_pointer().w_auto().flex_1()
+    let control = |id: &'static str, icon: IconName, said: SharedString| {
+        Button::new(id)
+            .icon(Icon::new(icon))
+            .tooltip(said.clone())
+            .accessibility_label(said)
+            .cursor_pointer()
+            .w_auto()
+            .flex_1()
     };
     let share = if sharing {
-        control("share", IconName::ScreenShareOff, "Stop sharing (Ctrl+Shift+S)").danger()
+        control("share", IconName::ScreenShareOff, hint("Stop sharing", Does::Share, cx)).danger()
     } else {
-        control("share", IconName::ScreenShare, "Share screen (Ctrl+Shift+S)")
+        control("share", IconName::ScreenShare, hint("Share screen", Does::Share, cx))
     };
     Some(
         div()
@@ -717,20 +836,20 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                     .child(share.on_click(cx.listener(|app, _, window, cx| app.toggle_share(window, cx))))
                     .when(visiting.is_none(), |this| {
                         this.child(
-                            control("soundboard", IconName::Music, "Soundboard").on_click(
+                            control("soundboard", IconName::Music, "Soundboard".into()).on_click(
                                 cx.listener(move |_, _, window, cx| extras::soundboard(spot.server, window, cx)),
                             ),
                         )
                         .child(
-                            control("guest", IconName::UserPlus, "Invite a guest")
+                            control("guest", IconName::UserPlus, "Invite a guest".into())
                                 .on_click(cx.listener(|app, _, window, cx| dialogs::invite_guest(app, window, cx))),
                         )
                     })
                     .child(
-                        control("small-call", IconName::PictureInPicture2, "Small window that stays on top")
+                        control("small-call", IconName::PictureInPicture2, "Small window that stays on top".into())
                             .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
                     )
-                    .child(control("devices", IconName::AudioLines, "Microphone and speakers").on_click(
+                    .child(control("devices", IconName::AudioLines, "Microphone and speakers".into()).on_click(
                         cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx)),
                     )),
             )

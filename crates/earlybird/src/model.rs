@@ -1,13 +1,16 @@
 //! What the chat shows, worked out from a server's state. No drawing here.
 
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
 use earlybird_core::{
-    AssetKind, Bird, EventId, Friend, Key, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
+    AssetKind, Bird, EventId, Friend, Key, Message, Node, Pictures, Piece, Power, Rank, ServerId, ServerState, pieces,
 };
 use gpui_kit::SharedString;
 
 use crate::format::local;
 use crate::roles::{self, Sight, Tint};
+use crate::seen::{self, Reader};
 use crate::tags;
 
 /// Messages from one person closer together than this share one header.
@@ -71,6 +74,8 @@ pub enum Row {
     Earlier(usize),
     Start(SharedString),
     Day(NaiveDate),
+    /// From here on, this many are new.
+    New(usize),
     Message(Box<MessageRow>),
 }
 
@@ -95,6 +100,8 @@ pub struct MessageRow {
     pub can_delete: bool,
     pub pinned: bool,
     pub can_pin: bool,
+    /// For whom this is the last of ours that they have read, and when they did.
+    pub seen: Vec<Reader>,
 }
 
 /// A message in words alone, with the names of the emoji and stickers in it, and of whoever it tags.
@@ -117,8 +124,15 @@ pub fn preview(state: &ServerState, text: &str) -> String {
     if short.len() < line.len() || text.lines().count() > 1 { format!("{short}…") } else { short }
 }
 
-/// The newest `limit` messages of a channel, with day markers.
-pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, limit: usize) -> Vec<Row> {
+/// The newest `limit` messages of a channel, with day markers. What others said later than `new_after` is new.
+pub fn rows(
+    node: &Node,
+    state: &ServerState,
+    sight: Sight,
+    channel: &EventId,
+    limit: usize,
+    new_after: Option<u64>,
+) -> Vec<Row> {
     let me = &node.me();
     let messages = state.messages(channel);
     let hidden = messages.len().saturating_sub(limit);
@@ -131,11 +145,18 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
     let may_delete = roles::may(node, sight, &state.id, Power::Messages);
     // Everyone may in private.
     let may_pin = may_delete || *channel == state.id;
+    let is_new = |message: &&Message| message.author != *me && new_after.is_some_and(|after| message.ts > after);
+    let first_new = messages.iter().find(is_new).map(|message| message.id);
+    let mut last_read: HashMap<EventId, Vec<Reader>> = seen::last_read(node, state, messages).into_iter().collect();
     let mut previous: Option<(Key, u64, NaiveDate)> = None;
     for message in &messages[hidden..] {
         let day = local(message.ts).date_naive();
         if previous.is_none_or(|(_, _, d)| d != day) {
             rows.push(Row::Day(day));
+        }
+        let starts_new = first_new == Some(message.id);
+        if starts_new {
+            rows.push(Row::New(messages.iter().filter(is_new).count()));
         }
         let reply = |id: &EventId| match state.message(id) {
             Some(m) => (Some(Who::on(state, &m.author)), preview(state, &m.text).into()),
@@ -143,7 +164,8 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
         };
         let replies: Vec<_> = message.replies.iter().map(reply).collect();
         let thread = state.thread_of(&message.id);
-        let grouped = replies.is_empty()
+        let grouped = !starts_new
+            && replies.is_empty()
             && previous.is_some_and(|(author, ts, d)| {
                 author == message.author && d == day && message.ts.saturating_sub(ts) < GROUP_MS
             });
@@ -168,6 +190,7 @@ pub fn rows(node: &Node, state: &ServerState, sight: Sight, channel: &EventId, l
             can_delete: message.author == *me || may_delete,
             pinned: state.is_pinned(&message.id),
             can_pin: may_pin,
+            seen: last_read.remove(&message.id).unwrap_or_default(),
         })));
     }
     rows
@@ -213,7 +236,7 @@ mod tests {
         node.post(server, channel, "three", Some(first)).unwrap();
         let state = node.server(&server).unwrap();
 
-        let all = rows(&node, state, None, &channel, 100);
+        let all = rows(&node, state, None, &channel, 100, None);
         assert!(matches!(&all[0], Row::Start(name) if name == "general"));
         assert!(matches!(all[1], Row::Day(_)));
         let messages: Vec<_> = all
@@ -228,7 +251,7 @@ mod tests {
         assert_eq!(messages[0].rank, Some(Rank::Owner));
         assert_eq!((messages[0].author.name.as_ref(), messages[0].author.pictures), ("Ada", Pictures::default()));
 
-        let newest = rows(&node, state, None, &channel, 1);
+        let newest = rows(&node, state, None, &channel, 1, None);
         assert_eq!(newest[0], Row::Earlier(2));
         assert_eq!(newest.len(), 3);
     }

@@ -1,5 +1,73 @@
 # Changes
 
+## 0.4.0 - 2026-12-26
+
+Works together with 0.3.0, 0.2.1, 0.2.0 and 0.1.1.
+
+### New
+
+- Private messages beside a server. The speech bubble at the top, or Ctrl+Shift+P, slides them in at the right edge, and the
+  rest of the window makes room. They stay while you go from channel to channel and server to server. "Message" on
+  somebody's profile and a click on a notice about a private message open there too, so that you stay where you are
+- See who has read what you wrote, and when. It says so below the last message each of them has read. Click it for
+  everybody, or right-click a message and choose "Seen by". Only whoever wrote a message is told. If you would rather
+  not, turn it off in Settings, under Privacy and network: then you do not see it from others either. Friends with 0.3.0
+  or older neither tell nor see it until they update
+- Simple is a new look, no longer a small copy of others. Each server has a colour of its own, and fills the window with it
+  - **One line.** A conversation has the whole window, and one large, light line below it. Write there, or write the first
+    letters of a place and press Tab to go there. What is new elsewhere, and who is in voice, is right beside it
+  - **Side by side.** Open up to six conversations beside each other, with Ctrl and a click, with Ctrl+Shift+B, or with
+    "Open beside" after a right-click. Each has its own line, and they are there again the next time. Whoever is in voice
+    sits in a column of their own
+  - **What is new.** Home greets you with everything you have not read yet, place by place, with a box to answer in each,
+    and with the calls that are going on
+  - The list of servers and channels comes with a click or Ctrl+B. If you would rather always see it, or have the
+    colours of your theme everywhere, both are in Settings, under Look
+- Six more views for your servers: a desert before evening, blossoms in spring, palms by a lagoon, cabins in the snow,
+  balloons in autumn, and the Earth from the moon. In the server's settings, under Name and view, and when you start one.
+  Friends with an older version see one of the views they know instead
+- Your own messages can have the colours of the new views, and the new views can be behind your photo
+- An owner can delete a server for everyone, from its menu or its settings. You type its name first, as this cannot be
+  undone. Friends who are away lose it when they are next online. Those with 0.3.0 or older keep seeing it until they
+  update
+- Right-click a server, a channel, a voice channel, somebody, a message, your microphone or the space beside the channels
+  for what can be done with it. In a call, that is where you turn one person up, down or off for yourself, and choose
+  your microphone, your headphones and the noise cancelling
+- Mute a server, a channel or a conversation, for 15 minutes up to for good, or choose which of its messages are worth a
+  notification. What is muted is paler and no longer counted, unless you are tagged. Nobody is told
+- Mark a message as unread to come back to it later
+- Mark a server, a channel or everything as read without opening it. Shift+Esc does it for the server you are on
+- Everything can be larger or smaller, from 80 to 200 %: with Ctrl++ and Ctrl+-, or in Settings, under Ease of use. There
+  you can also have words and buttons stand out more, and nothing slide or grow. At first, all three are as you have set
+  them in Windows
+- Come back to a conversation and a line shows from where on it is new, with how much. If that is further up, a button
+  takes you there
+- Everything works without a mouse: F6 goes from one part of the window to the next, the arrow keys from message to
+  message, Tab to what can be clicked. What has the keyboard has a ring around it
+- Alt+Left goes back to where you were, and Alt+Right forward again. So do the buttons on the side of a mouse
+- Just start typing, wherever you clicked last, and it goes into the message box
+- More keys: Ctrl+1 to Ctrl+9 for your servers, Alt+Home for Home, Alt+Shift+Up and Down for the next place with
+  something new, and Ctrl+/ or F1 for the list of all of them
+- Choose your own keys, in Settings, under Key binds. Mute, deafen and leave can have a key that works while a game is in
+  front, as holding a key to talk already did. It may be a button on the side of your mouse. You hear a short sound,
+  so you know it worked
+
+### Better
+
+- "Find anything" (Ctrl+K) starts with the places where something is new, and says how much
+- Leaving a server is in its menu in Skies too
+- Point at a message for its buttons: they are larger and fewer, with three quick reactions. The rest, and deleting, is
+  behind the three dots, so that nobody deletes something by a slip. The same goes for renaming and removing a channel
+- "Jump to the newest" says how much was said below while you were reading further up, and no longer disappears then
+- Warnings are easier to read in the Dark, Light, Forest and Paper themes
+- What a bird wears no longer covers or cuts off something else: hats sit clear of glasses and eyebrows, a bow or a flower
+  goes onto the hat, headphones follow the head, and the beak is in front of scarves, ties and glasses
+- Tall hats and feathers are seen in full where you choose them, in lists, and beside messages
+- All the colours for a part of your bird fit beside each other, and all the settings are in the list without scrolling
+- By day, your own conversations on Home can be read
+- In a wide window, the line above what is new is in the middle, like the messages
+- In small windows, nobody at the end of a wire is cut off, and neither are the hints where you write
+
 ## 0.3.0 - 2026-12-25
 
 Works together with 0.2.1, 0.2.0 and 0.1.1.

@@ -27,7 +27,7 @@ use crate::gallery::{Reel, draw, reel};
 use crate::model::Who;
 use crate::pictures::open_file;
 use crate::sidebar::tool;
-use crate::theme::palette;
+use crate::theme::{self, palette};
 use crate::{shown, talks};
 
 const WIDTH: f32 = 440.;
@@ -512,7 +512,10 @@ impl Earlybird {
 /// The button beside the message box, to share something.
 pub fn button(cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let app = cx.entity();
-    tool("share-files", IconName::CirclePlus, "Share a folder or files").dropdown_menu(move |menu, _, _| {
+    let button = tool("share-files", IconName::CirclePlus, "Share a folder or files");
+    // On a page of its own colour, that of the theme may not show.
+    let button = button.when_some(theme::here(), |button, p| button.text_color(p.secondary));
+    button.dropdown_menu(move |menu, _, _| {
         let item = |label: &'static str, icon: IconName, folders: bool| {
             let app = app.clone();
             PopupMenuItem::new(label).icon(Icon::new(icon)).on_click(move |_, window, cx| {

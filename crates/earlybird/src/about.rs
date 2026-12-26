@@ -17,7 +17,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, is_skies, letters, style};
 use crate::files;
-use crate::format::{colour, initials, local, moment};
+use crate::format::{colour_among, initials, local, moment};
 use crate::model::{Who, in_words};
 use crate::pages::{Draft, Inside, head, note, part, warning};
 use crate::profile::{face, small_heading};
@@ -173,7 +173,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .flex()
         .items_center()
         .justify_center()
-        .bg(colour(&server))
+        .bg(colour_among(&server, &app.client.node().my_servers()))
         .text_color(rgb(0xFFFFFF))
         .text_size(px(24.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -346,13 +346,17 @@ struct Offer {
     app: Entity<Earlybird>,
     archive: Option<Arc<Archive>>,
     name: Entity<InputState>,
-    /// Whether we were on it.
+    /// Whether we were on it, and it was not deleted since.
     ours: bool,
     problem: Option<SharedString>,
 }
 
 fn offer(app: &mut Earlybird, archive: Archive, window: &mut Window, cx: &mut Context<Earlybird>) {
-    let ours = archive.state().members.contains_key(&app.client.node().me());
+    let ours = {
+        let node = app.client.node();
+        let deleted = node.server(&archive.state().id).is_some_and(|state| state.deleted.is_some());
+        !deleted && archive.state().members.contains_key(&node.me())
+    };
     let app = cx.entity();
     let name = archive.state().name.clone();
     let offer = cx.new(|cx| {

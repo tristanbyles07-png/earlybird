@@ -56,6 +56,10 @@ pub struct Ink {
     /// Behind something to click, and that while it is pointed at.
     pub over: Hsla,
     pub pointed: Hsla,
+    /// Behind a line in a list, that while it is pointed at, and that of the one that is open.
+    pub row: Hsla,
+    pub row_pointed: Hsla,
+    pub open: Hsla,
 }
 
 impl Ink {
@@ -66,13 +70,16 @@ impl Ink {
 
     fn of(style: &Style) -> Self {
         let pointed = style.over_sky.opacity((style.over_sky.a * 1.6).min(1.));
-        Self { words: style.ink, soft: style.soft, over: style.over_sky, pointed }
+        let (row, row_pointed, open) = (style.row, style.row_pointed, style.sheet);
+        Self { words: style.ink, soft: style.soft, over: style.over_sky, pointed, row, row_pointed, open }
     }
 
     /// On a view itself, which is the same by day.
     pub fn on_view() -> Self {
         let clear = |part: f32| white().opacity(part);
-        Self { words: white(), soft: clear(0.92), over: clear(0.14), pointed: clear(0.22) }
+        // Its words are white by day as well, so what is below them has to be dark.
+        let Self { row, row_pointed, open, .. } = Self::of(&crate::design::skies(true));
+        Self { words: white(), soft: clear(0.92), over: clear(0.14), pointed: clear(0.22), row, row_pointed, open }
     }
 }
 
@@ -276,6 +283,15 @@ mod tests {
 
     #[test]
     fn words_can_be_read_in_every_view() {
+        // Those of our own on Home, which are on the city, by night and by day.
+        let (ink, city) = (Ink::on_view(), &View::City.colours().open);
+        for below in city.sky.into_iter().chain([city.far, city.near]).map(rgb) {
+            for (row, what) in
+                [(ink.row, "a line on Home"), (ink.row_pointed, "one pointed at"), (ink.open, "an open one")]
+            {
+                check(ink.words, over(row, below), 4.5, what);
+            }
+        }
         for view in View::ALL {
             for night in [true, false] {
                 let (style, p) = (design::skies(night), look(night).palette);

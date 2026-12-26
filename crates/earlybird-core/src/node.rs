@@ -11,12 +11,14 @@ mod acts;
 mod archive;
 mod birds;
 mod copy;
+mod deleted;
 mod friends;
 mod joining;
 mod kept;
 mod limits;
 mod mail;
 mod pictures;
+mod reads;
 mod shares;
 mod sync;
 mod talks;
@@ -29,6 +31,7 @@ pub use kept::{Card, FileParcel};
 pub(crate) use mail::Left;
 use mail::Mail;
 pub use mail::{CheckedLoad, Lacks, Leaving, Taken};
+pub use reads::{MAX_READS, Reads};
 pub(crate) use shares::KeptShare;
 pub use sync::{Ingested, VersionVector};
 pub(crate) use talks::Held;
@@ -136,7 +139,12 @@ impl Node {
         };
         node.order = node.setting(ORDER).map_or_else(Vec::new, |kept| kept.split(' ').filter_map(server_id).collect());
         node.dress_talks();
+        // One may have been deleted in a way that only this version understands.
+        for server in node.servers.keys().copied().collect::<Vec<_>>() {
+            node.clear_out(server)?;
+        }
         node.tidy_shares()?;
+        node.tidy_reads()?;
         node.forget_old_pictures()?;
         Ok(node)
     }

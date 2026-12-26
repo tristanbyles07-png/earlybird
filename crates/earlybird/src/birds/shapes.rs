@@ -48,12 +48,35 @@ pub struct Glasses {
     pub shines: bool,
 }
 
+pub struct Hat {
+    pub name: &'static str,
+    pub pieces: &'static [Flat],
+    /// How far it is lifted, so that it lies clear of the glasses.
+    pub up: f32,
+    /// How far up it reaches, once it is lifted.
+    pub top: f32,
+    /// Where on it a bow or a flower goes.
+    pub pin: (f32, f32),
+}
+
+/// Where an extra goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Under the chin, and under the beak.
+    Neck,
+    /// Over the ears, and under a hat.
+    Ears,
+    /// At the side of the head, or on the hat.
+    Pinned,
+    /// Over the eyes, and under the glasses.
+    Brows,
+}
+
 pub struct Extra {
     pub name: &'static str,
     pub pieces: [Option<Flat>; 2],
     pub line: Option<Flat>,
-    /// It hangs under the chin.
-    pub neck: bool,
+    pub place: Place,
 }
 
 pub struct Mark {
@@ -184,7 +207,7 @@ pub const KINDS: [Kind; 8] = [
         rim: None,
         top: None,
         mask: None,
-        around: Some(Flat("M23.2 35A8.8 5.2 0 1 1 40.8 35A8.8 5.2 0 1 1 23.2 35Z", "#54202a")),
+        around: Some(Flat("M23.2 36.9A8.8 5.4 0 1 1 40.8 36.9A8.8 5.4 0 1 1 23.2 36.9Z", "#54202a")),
         crest: "M20 14C21 6 26 -1 34.5 -6C34.4 -3 34.8 -.8 36 1.2C38 .8 40 1.2 42 2.4C40.6 5 41 9 42.5 13.5C38 18 24 18 20 14Z",
         crest_colour: None,
         beak: "M32 31C28.3 31.5 25.1 33.8 25.2 36C26.7 39.5 29.3 42.9 32 43.5C34.7 42.9 37.3 39.5 38.8 36C38.9 33.8 35.7 31.5 32 31Z",
@@ -279,11 +302,11 @@ pub const KINDS: [Kind; 8] = [
     },
 ];
 
-pub const HATS: [(&str, &[Flat]); 9] = [
-    ("None", &[]),
-    (
-        "Cap",
-        &[
+pub const HATS: [Hat; 9] = [
+    Hat { name: "None", pieces: &[], up: 0., top: 9., pin: (0., 0.) },
+    Hat {
+        name: "Cap",
+        pieces: &[
             Flat("M13 16C12.5 4 21 -2 32 -2C43 -2 51.5 4 51 16C40 12.5 24 12.5 13 16Z", "#e5484d"),
             Flat("M23.5 13.2C24 5 27.5 .5 32 .5C36.5 .5 40 5 40.5 13.2C35 12.4 29 12.4 23.5 13.2Z", "#fff1e0"),
             Flat(
@@ -292,10 +315,13 @@ pub const HATS: [(&str, &[Flat]); 9] = [
             ),
             Flat("M29.8 -2.2A2.2 1.4 0 1 1 34.2 -2.2A2.2 1.4 0 1 1 29.8 -2.2Z", "#b8323a"),
         ],
-    ),
-    (
-        "Beanie",
-        &[
+        up: 3.,
+        top: -5.,
+        pin: (45.5, 7.5),
+    },
+    Hat {
+        name: "Beanie",
+        pieces: &[
             Flat("M12.5 15C11 1.5 21 -5 32 -5C43 -5 53 1.5 51.5 15Z", "#2fa58f"),
             Flat("M26.6 -7A5.4 5 0 1 1 37.4 -7A5.4 5 0 1 1 26.6 -7Z", "#fff6ea"),
             Flat(
@@ -307,18 +333,24 @@ pub const HATS: [(&str, &[Flat]); 9] = [
                 "#2fa58f",
             ),
         ],
-    ),
-    (
-        "Top hat",
-        &[
+        up: 2.5,
+        top: -12.3,
+        pin: (45., 8.),
+    },
+    Hat {
+        name: "Top hat",
+        pieces: &[
             Flat("M10.5 14A21.5 4.4 0 1 1 53.5 14A21.5 4.4 0 1 1 10.5 14Z", "#5b4c80"),
             Flat("M19.5 13L18 -12C26 -14.4 38 -14.4 46 -12L44.5 13C37 15 27 15 19.5 13Z", "#4a3d6b"),
             Flat("M19 5.5C27 7.8 37 7.8 45 5.5L44.5 11.5C37 13.6 27 13.6 19.5 11.5Z", "#e5484d"),
         ],
-    ),
-    (
-        "Cowboy hat",
-        &[
+        up: 3.,
+        top: -14.4,
+        pin: (43.5, 5.),
+    },
+    Hat {
+        name: "Cowboy hat",
+        pieces: &[
             Flat(
                 "M18.5 13C17 2 20.5 -8 26 -7.5C29 -7.2 30 -5.5 32 -5.5C34 -5.5 35 -7.2 38 -7.5C43.5 -8 47 2 45.5 13Z",
                 "#b0743f",
@@ -329,10 +361,13 @@ pub const HATS: [(&str, &[Flat]); 9] = [
             ),
             Flat("M18.2 7.5C27 10 37 10 45.8 7.5L45.7 11.8C37 14 27 14 18.3 11.8Z", "#6f4323"),
         ],
-    ),
-    (
-        "Party hat",
-        &[
+        up: 4.5,
+        top: -10.3,
+        pin: (43.5, 3.5),
+    },
+    Hat {
+        name: "Party hat",
+        pieces: &[
             Flat("M19 15L32 -15L45 15C37 18.2 27 18.2 19 15Z", "#ff6fa3"),
             Flat(
                 "M22.6 6.7C28.5 9.6 35.5 9.6 41.4 6.7L39.7 2.8C34.8 5 29.2 5 24.3 2.8ZM27.2 -3.9C30.4 -2.8 33.6 -2.8 36.8 -3.9L35.1 -7.8C33 -7.2 31 -7.2 28.9 -7.8Z",
@@ -340,10 +375,13 @@ pub const HATS: [(&str, &[Flat]); 9] = [
             ),
             Flat("M28 -15.5A4 4 0 1 1 36 -15.5A4 4 0 1 1 28 -15.5Z", "#6fd3ff"),
         ],
-    ),
-    (
-        "Crown",
-        &[
+        up: 3.,
+        top: -19.7,
+        pin: (38.5, 6.),
+    },
+    Hat {
+        name: "Crown",
+        pieces: &[
             Flat(
                 "M14.5 15.5L12.5 -3.5C12.5 -5 14.5 -5.5 15.3 -4L22.5 4.5L30.6 -7C31.3 -8 32.7 -8 33.4 -7L41.5 4.5L48.7 -4C49.5 -5.5 51.5 -5 51.5 -3.5L49.5 15.5C40 18.6 24 18.6 14.5 15.5Z",
                 "#ffc93d",
@@ -355,10 +393,13 @@ pub const HATS: [(&str, &[Flat]); 9] = [
                 "#4aa8ff",
             ),
         ],
-    ),
-    (
-        "Wizard hat",
-        &[
+        up: 2.5,
+        top: -8.4,
+        pin: (45.5, 10.),
+    },
+    Hat {
+        name: "Wizard hat",
+        pieces: &[
             Flat("M8 15A24 4.8 0 1 1 56 15A24 4.8 0 1 1 8 15Z", "#3a4bb5"),
             Flat(
                 "M17.5 14C22.5 4 26 -9 37.5 -18C37 -14 38.5 -11 42 -9.5C39.5 -8.5 39 -6.5 40 -3.5C42 3 44 9 46.5 14C37 17 27 17 17.5 14Z",
@@ -369,10 +410,13 @@ pub const HATS: [(&str, &[Flat]); 9] = [
                 "#ffe07a",
             ),
         ],
-    ),
-    (
-        "Santa hat",
-        &[
+        up: 4.5,
+        top: -19.8,
+        pin: (43., 6.),
+    },
+    Hat {
+        name: "Santa hat",
+        pieces: &[
             Flat("M14 14C14 0 24 -9.5 36 -9.5C47.5 -9.5 55.5 -2 58 10L52 14.5Z", "#e5484d"),
             Flat("M52.1 11A4.4 4.2 0 1 1 60.9 11A4.4 4.2 0 1 1 52.1 11Z", "#fffaf2"),
             Flat(
@@ -380,7 +424,10 @@ pub const HATS: [(&str, &[Flat]); 9] = [
                 "#fffaf2",
             ),
         ],
-    ),
+        up: 3.,
+        top: -10.5,
+        pin: (19.5, 8.),
+    },
 ];
 
 pub const GLASSES: [Glasses; 7] = [
@@ -448,13 +495,16 @@ pub const GLASSES: [Glasses; 7] = [
     Glasses {
         name: "Monocle",
         lens: Flat("M34.4 28A9.8 9.8 0 1 1 54 28A9.8 9.8 0 1 1 34.4 28Z", "rgba(255,255,255,.12)"),
-        frame: Flat("M34.4 28A9.8 9.8 0 1 1 54 28A9.8 9.8 0 1 1 34.4 28ZM52.6 33C55 39 55.4 45 53 52", "#e3a52a"),
+        frame: Flat(
+            "M34.4 28A9.8 9.8 0 1 1 54 28A9.8 9.8 0 1 1 34.4 28ZM52.8 32.6C55.2 36.4 55.4 41 52.4 45.6",
+            "#e3a52a",
+        ),
         shines: false,
     },
 ];
 
 pub const EXTRAS: [Extra; 7] = [
-    Extra { name: "None", pieces: [None, None], line: None, neck: false },
+    Extra { name: "None", pieces: [None, None], line: None, place: Place::Brows },
     Extra {
         name: "Headphones",
         pieces: [
@@ -464,8 +514,11 @@ pub const EXTRAS: [Extra; 7] = [
             )),
             None,
         ],
-        line: Some(Flat("M5 21C5 -1 59 -1 59 21", "#f4efff")),
-        neck: false,
+        line: Some(Flat(
+            "M5.4 26C6.4 20.4 10.6 15.7 15.4 12.6C20.2 9.5 26 8 32 8C38 8 43.8 9.5 48.6 12.6C53.4 15.7 57.6 20.4 58.6 26",
+            "#f4efff",
+        )),
+        place: Place::Ears,
     },
     Extra {
         name: "Scarf",
@@ -477,7 +530,7 @@ pub const EXTRAS: [Extra; 7] = [
             Some(Flat("M40 51.5L48.5 49.2L51.5 60.5C48.8 62.8 45.2 63.6 42.2 62.6Z", "#c43840")),
         ],
         line: None,
-        neck: true,
+        place: Place::Neck,
     },
     Extra {
         name: "Bow tie",
@@ -489,7 +542,7 @@ pub const EXTRAS: [Extra; 7] = [
             Some(Flat("M28.6 53.8A3.4 3.4 0 1 1 35.4 53.8A3.4 3.4 0 1 1 28.6 53.8Z", "#2c66b0")),
         ],
         line: None,
-        neck: true,
+        place: Place::Neck,
     },
     Extra {
         name: "Bow",
@@ -501,7 +554,7 @@ pub const EXTRAS: [Extra; 7] = [
             Some(Flat("M46.8 12.2A3.2 3.2 0 1 1 53.2 12.2A3.2 3.2 0 1 1 46.8 12.2Z", "#e5628e")),
         ],
         line: None,
-        neck: false,
+        place: Place::Pinned,
     },
     Extra {
         name: "Flower",
@@ -513,13 +566,13 @@ pub const EXTRAS: [Extra; 7] = [
             Some(Flat("M47.2 13A2.8 2.8 0 1 1 52.8 13A2.8 2.8 0 1 1 47.2 13Z", "#ffc93d")),
         ],
         line: None,
-        neck: false,
+        place: Place::Pinned,
     },
     Extra {
         name: "Eyebrows",
         pieces: [None, None],
         line: Some(Flat("M12.5 17.5C16 14.5 21 14.5 25 17M51.5 17.5C48 14.5 43 14.5 39 17", "#2b2140")),
-        neck: false,
+        place: Place::Brows,
     },
 ];
 

@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::birds::{self, Being, Shown};
 use crate::design::{corner, letters, style};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::pages::note;
 use crate::theme::palette;
@@ -222,7 +223,7 @@ pub fn picker(app: &Earlybird, cx: &mut Context<Earlybird>) -> Div {
         |text: &'static str| div().text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(p.bright).child(text);
     let mut list = div().flex().flex_col().gap(px(2.));
     for (n, (being, name, about, on)) in rows.into_iter().enumerate() {
-        let shown = Shown { size: 44., whole: false, moving: false, ink: style(cx).ink, sun: None };
+        let shown = Shown { size: 44., whole: false, over: false, moving: false, ink: style(cx).ink, sun: None };
         let mood = match being {
             Being::Away => Mood::Away,
             Being::Busy => Mood::Busy,
@@ -247,6 +248,7 @@ pub fn picker(app: &Earlybird, cx: &mut Context<Earlybird>) -> Div {
                 .gap(px(14.))
                 .rounded(corner(8., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .map(|this| if on { this.bg(p.surface) } else { this.hover(|s| s.bg(p.hover)) })
                 .on_click(cx.listener(move |app, _, window, cx| {
                     let to = match being {

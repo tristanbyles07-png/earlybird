@@ -200,6 +200,12 @@ impl Earlybird {
     }
 
     pub fn on_enter(&mut self, enter: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        let sends = enter.shift || enter.secondary;
+        if let Some(n) = self.chosen_find().filter(|_| !sends)
+            && self.go_to_found(n, window, cx)
+        {
+            return cx.stop_propagation();
+        }
         let chosen = self.tagging.as_ref().filter(|_| !enter.shift && !enter.secondary);
         let Some((n, tagging)) = chosen.and_then(|tagging| Some((tagging.at?, tagging))) else { return };
         // A whole name needs no picking: it is sent.
@@ -209,12 +215,16 @@ impl Earlybird {
     }
 
     pub fn on_down(&mut self, _: &MoveDown, _: &mut Window, cx: &mut Context<Self>) {
-        if self.step_tag(1, cx) {
+        if self.step_tag(1, cx) || self.step_found(1, cx) {
             cx.stop_propagation();
         }
     }
 
     pub fn on_tab(&mut self, _: &IndentInline, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.is_finding().then(|| self.chosen_find().unwrap_or(0));
+        if found.is_some_and(|n| self.go_to_found(n, window, cx)) {
+            return cx.stop_propagation();
+        }
         let at = self.tagging.as_ref().map(|tagging| tagging.at.unwrap_or(0));
         if at.is_some_and(|n| self.pick_tag(n, window, cx)) {
             cx.stop_propagation();

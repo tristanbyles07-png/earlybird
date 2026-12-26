@@ -85,8 +85,9 @@ that redraw by themselves, which carries on what `part.rs` started. Settings bec
 keys spread over the app.
 
 The window comes in [two looks](decisions/0010-two-designs.md). What a feature does and says is written once, in its own
-file. Only where things are, and what they are drawn with, differs: `skies/` has Skies, while `simple.rs` and `sidebar.rs`
-have Simple. Both use the same pages for settings (`pages.rs`).
+file. Only where things are, and what they are drawn with, differs: `skies/` has Skies, while `simple/` and `sidebar.rs`
+have Simple. Conversations side by side are an `Earlybird` each, as those in a window of their own are. Both looks use the
+same pages for settings (`pages.rs`).
 
 ## Rules that keep old copies working
 

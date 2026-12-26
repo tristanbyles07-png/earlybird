@@ -14,12 +14,14 @@ use super::sky::Scenery;
 use super::wire::{Seat, Wire, wire};
 use super::{GOLD, Ink, Kind, below, button, side, view_of};
 use crate::app::Earlybird;
+use crate::binds::{Does, hint};
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::screen::Place;
 use crate::settings::Section;
 use crate::theme::palette;
 use crate::voice::{Person, mute_hint, occupants};
-use crate::{dialogs, extras, pages};
+use crate::{dialogs, extras, menus, pages};
 
 /// How high the bar is, and that with everybody on a wire in it.
 const LOW: f32 = 84.;
@@ -118,7 +120,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let Some((spot, (channel, server, problem))) = app.client.voice().zip(where_we_are(app)) else {
         return div().into_any_element();
     };
-    let wide = app.room.width.as_f32() - side::WIDE - EDGE;
+    let wide = app.wide() - side::WIDE - EDGE;
     let sharing = app.call.as_ref().is_some_and(|call| call.sharing.is_some());
     let visiting = app.client.visiting().is_some();
     let on_stage = app.on_stage();
@@ -127,25 +129,26 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let fits = fits(wide, buttons, has_wire(app));
 
     let (muted, deafened) = (app.muted || app.deafened, app.deafened);
-    let act = |id: &'static str, icon: IconName, label: &'static str, tip: &'static str, on: bool, words: bool| {
+    let act = |id: &'static str, icon: IconName, label: &'static str, tip: SharedString, on: bool, words: bool| {
         let button = button(id, if on { Kind::Main } else { Kind::OnCall }, cx);
-        let button = button.h(px(BUTTON)).rounded(px(16.)).icon(Icon::new(icon)).tooltip(tip).accessibility_label(tip);
+        let button =
+            button.h(px(BUTTON)).rounded(px(16.)).icon(Icon::new(icon)).tooltip(tip.clone()).accessibility_label(tip);
         if words { button.label(label) } else { button.w(px(BUTTON)).px(px(0.)) }.flex_none()
     };
     let mute = if muted {
-        act("mute", IconName::MicOff, "Unmute", "Unmute (Ctrl+Shift+M)", true, fits.mute)
+        act("mute", IconName::MicOff, "Unmute", hint("Unmute", Does::Mute, cx), true, fits.mute)
     } else {
-        act("mute", IconName::Mic, "Mute", "Mute (Ctrl+Shift+M)", false, fits.mute).tooltip(mute_hint(app))
+        act("mute", IconName::Mic, "Mute", hint("Mute", Does::Mute, cx), false, fits.mute).tooltip(mute_hint(app, cx))
     };
     let deafen = if deafened {
-        act("deafen", IconName::HeadphoneOff, "Hear again", "Undeafen (Ctrl+Shift+D)", true, fits.deafen)
+        act("deafen", IconName::HeadphoneOff, "Hear again", hint("Undeafen", Does::Deafen, cx), true, fits.deafen)
     } else {
-        act("deafen", IconName::Headphones, "Stop hearing", "Deafen (Ctrl+Shift+D)", false, fits.deafen)
+        act("deafen", IconName::Headphones, "Stop hearing", hint("Deafen", Does::Deafen, cx), false, fits.deafen)
     };
     let share = if sharing {
-        act("share", IconName::ScreenShareOff, "Stop sharing", "Stop sharing (Ctrl+Shift+S)", true, fits.share)
+        act("share", IconName::ScreenShareOff, "Stop sharing", hint("Stop sharing", Does::Share, cx), true, fits.share)
     } else {
-        act("share", IconName::ScreenShare, "Share screen", "Share screen (Ctrl+Shift+S)", false, fits.share)
+        act("share", IconName::ScreenShare, "Share screen", hint("Share screen", Does::Share, cx), false, fits.share)
     };
     let mut acts: Vec<Button> = vec![
         mute.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
@@ -155,37 +158,39 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     if !visiting {
         let server = spot.server;
         acts.push(
-            act("soundboard", IconName::Music, "Sounds", "Soundboard", false, false)
+            act("soundboard", IconName::Music, "Sounds", "Soundboard".into(), false, false)
                 .on_click(cx.listener(move |_, _, window, cx| extras::soundboard(server, window, cx))),
         );
         acts.push(
-            act("guest", IconName::UserPlus, "Guest", "Invite a guest", false, false)
+            act("guest", IconName::UserPlus, "Guest", "Invite a guest".into(), false, false)
                 .on_click(cx.listener(|app, _, window, cx| dialogs::invite_guest(app, window, cx))),
         );
     }
     acts.push(
-        act("small-call", IconName::PictureInPicture2, "Small", "Small window that stays on top", false, false)
+        act("small-call", IconName::PictureInPicture2, "Small", "Small window that stays on top".into(), false, false)
             .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
     );
     acts.push(
-        act("devices", IconName::AudioLines, "Devices", "Microphone and speakers", false, false)
+        act("devices", IconName::AudioLines, "Devices", "Microphone and speakers".into(), false, false)
             .on_click(cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx))),
     );
     if has_chat {
         let beside = app.stage.chat;
         let tip = if beside { "Hide the chat" } else { "Show the chat beside it" };
         acts.push(
-            act("chat-beside", IconName::MessageCircle, "Chat", tip, beside, false)
+            act("chat-beside", IconName::MessageCircle, "Chat", tip.into(), beside, false)
                 .on_click(cx.listener(move |app, _, window, cx| app.show_chat_beside(!beside, window, cx))),
         );
     }
     if on_stage {
-        acts.push(act("stop-watching", IconName::MonitorX, "Stop watching", "Stop watching", false, false).on_click(
-            cx.listener(|app, _, window, cx| {
-                app.stop_watching(cx);
-                app.focus_composer(window, cx);
-            }),
-        ));
+        acts.push(
+            act("stop-watching", IconName::MonitorX, "Stop watching", "Stop watching".into(), false, false).on_click(
+                cx.listener(|app, _, window, cx| {
+                    app.stop_watching(cx);
+                    app.focus_composer(window, cx);
+                }),
+            ),
+        );
     }
     let leave = leave(Kind::Bright, fits.leave, cx).h(px(BUTTON)).rounded(px(16.));
     let leave = if fits.leave { leave } else { leave.w(px(BUTTON)).px(px(0.)) };
@@ -245,6 +250,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .children(acts)
                 .child(leave),
         );
+    let bar = menus::on_our_sound(bar, cx);
     div()
         .size_full()
         .flex()
@@ -312,6 +318,7 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
         .gap(px(11.))
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(ink.over))
         .on_click(cx.listener(|app, _, window, cx| app.open_lounge(window, cx)))
         .child(dot)
@@ -324,10 +331,10 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
         None => place.into_any_element(),
     };
     let small = |button: Button| button.flex_none().h(px(40.)).rounded(px(13.));
-    let icon = |id: &'static str, icon: IconName, tip: &'static str, on: bool, cx: &App| {
+    let icon = |id: &'static str, icon: IconName, tip: SharedString, on: bool, cx: &App| {
         let button = small(button(id, if on { Kind::Main } else { Kind::Quiet }, cx)).w(px(40.)).px(px(0.));
         let button = if on { button } else { button.bg(p.button) };
-        button.icon(Icon::new(icon).size(px(19.))).tooltip(tip).accessibility_label(tip)
+        button.icon(Icon::new(icon).size(px(19.))).tooltip(tip.clone()).accessibility_label(tip)
     };
     let show = watching.map(|(title, outside)| {
         div()
@@ -345,29 +352,29 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
                     .on_click(cx.listener(|app, _, window, cx| app.show_stage(window, cx))),
             )
             .when(roomy, |this| {
-                this.child(icon("stop-watching", IconName::MonitorX, "Stop watching", false, cx).on_click(cx.listener(
-                    |app, _, window, cx| {
+                this.child(icon("stop-watching", IconName::MonitorX, "Stop watching".into(), false, cx).on_click(
+                    cx.listener(|app, _, window, cx| {
                         app.stop_watching(cx);
                         app.focus_composer(window, cx);
-                    },
-                )))
+                    }),
+                ))
             })
     });
     let preview = sharing.is_some_and(|sharing| !sharing.mirrored).then(|| {
-        icon("show-own-stream", IconName::Eye, "Show the preview of your stream", false, cx)
+        icon("show-own-stream", IconName::Eye, "Show the preview of your stream".into(), false, cx)
             .on_click(cx.listener(|app, _, window, cx| app.show_mirror(true, window, cx)))
     });
     let stop = shares.then(|| {
-        icon("share", IconName::ScreenShareOff, "Stop sharing (Ctrl+Shift+S)", true, cx)
+        icon("share", IconName::ScreenShareOff, hint("Stop sharing", Does::Share, cx), true, cx)
             .on_click(cx.listener(|app, _, window, cx| app.toggle_share(window, cx)))
     });
     let mute = if app.muted || app.deafened {
-        icon("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)", true, cx)
+        icon("mute", IconName::MicOff, hint("Unmute", Does::Mute, cx), true, cx)
     } else {
-        icon("mute", IconName::Mic, "Mute (Ctrl+Shift+M)", false, cx).tooltip(mute_hint(app))
+        icon("mute", IconName::Mic, hint("Mute", Does::Mute, cx), false, cx).tooltip(mute_hint(app, cx))
     };
     let hear = app.deafened.then(|| {
-        icon("deafen", IconName::HeadphoneOff, "Undeafen (Ctrl+Shift+D)", true, cx)
+        icon("deafen", IconName::HeadphoneOff, hint("Undeafen", Does::Deafen, cx), true, cx)
             .on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx)))
     });
     // White does not show by day, when what it lies on is white as well.
@@ -393,7 +400,7 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
         .children(preview)
         .children(stop)
         .child(leave);
-    Some(pill.into_any_element())
+    Some(menus::on_our_sound(pill, cx).into_any_element())
 }
 
 /// Our own screen while others see it, and the one we watch while it is not in front of us.

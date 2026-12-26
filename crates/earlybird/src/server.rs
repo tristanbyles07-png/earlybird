@@ -9,12 +9,13 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::component::{Disableable, Icon, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, style};
+use crate::ease::Reachable;
 use crate::format::moment;
 use crate::members::{Banned, everybody, unban};
 use crate::model::Who;
@@ -103,6 +104,7 @@ pub fn view_card(
         .border_2()
         .border_color(if on { p.bright } else { transparent_black() })
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.opacity(0.92))
         .child(
             div()
@@ -372,6 +374,7 @@ fn line(
                 .items_center()
                 .gap(px(14.))
                 .cursor_pointer()
+                .reachable(cx)
                 .hover(|s| s.bg(p.hover))
                 .child(photo)
                 .child(
@@ -640,6 +643,129 @@ pub fn may_leave(app: &Earlybird, server: &ServerId) -> bool {
     node.server(server).is_some_and(|state| state.rank_of(&node.me()) != Some(Rank::Owner) || state.owners() > 1)
 }
 
+/// Whether we may delete it, which only its owners may.
+pub fn may_delete(app: &Earlybird, server: &ServerId) -> bool {
+    roles::my_rank(&app.client.node(), app.sight, server) == Some(Rank::Owner)
+}
+
+/// Asks for a server's name before it is deleted for everyone.
+struct Deleting {
+    app: Entity<Earlybird>,
+    server: ServerId,
+    name: String,
+    people: usize,
+    typed: Entity<InputState>,
+    _typing: Subscription,
+}
+
+pub fn confirm_deleting(app: &Earlybird, server: ServerId, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let state = app.client.node().server(&server).map(|state| (state.name.clone(), state.members.len()));
+    let Some((name, people)) = state.filter(|_| may_delete(app, &server)) else { return };
+    let app = cx.entity();
+    let title = format!("Delete {name}?");
+    let form = cx.new(|cx| {
+        let typed = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
+        dialogs::focus_later(&typed, window, cx);
+        let typing = cx.subscribe_in(&typed, window, |this: &mut Deleting, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.delete(window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        });
+        Deleting { app, server, name, people, typed, _typing: typing }
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        // Enter only counts where the name is typed.
+        dialog.title(title.clone()).w(px(520.)).child(form.clone()).on_ok(|_, _, _| false)
+    });
+}
+
+impl Deleting {
+    /// Whether the name was typed. How it is spaced, and what is a capital, does not matter.
+    fn is_sure(&self, cx: &App) -> bool {
+        let plain = |name: &str| name.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        plain(&self.typed.read(cx).value()) == plain(&self.name)
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_sure(cx) {
+            return;
+        }
+        window.close_dialog(cx);
+        let server = self.server;
+        self.app.update(cx, |app, cx| app.delete_server(server, window, cx));
+    }
+}
+
+impl Render for Deleting {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let whom = match self.people {
+            0 | 1 => "It goes away".to_owned(),
+            2 => "It goes away for both of you".to_owned(),
+            people => format!("It goes away for all {people} people on it"),
+        };
+        let server = self.server;
+        let save = Button::new("save-first").ghost().icon(Icon::new(IconName::Archive)).label("Save a copy first");
+        let save = save.on_click(cx.listener(move |this, _, window, cx| {
+            this.app.update(cx, |app, cx| about::save(app, server, window, cx));
+        }));
+        let delete =
+            Button::new("delete-server").danger().icon(Icon::new(IconName::Trash)).label("Delete for everyone");
+        let delete = delete.disabled(!self.is_sure(cx));
+        let delete = delete.on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
+        let cancel = Button::new("cancel").ghost().label("Cancel").on_click(|_, window, cx| window.close_dialog(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_color(p.secondary).child(format!(
+                "{whom}, with its channels and all that was said there. This cannot be undone, not even by you."
+            )))
+            .child(div().text_color(p.secondary).child(
+                "Friends who are away lose it when they are next online. One who still has version 0.3.0 or an \
+                     older one keeps seeing it until they update.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_color(p.text).child(format!("Type “{}” to be sure:", self.name)))
+                    .child(Input::new(&self.typed)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(save)
+                    .child(div().flex_1())
+                    .child(cancel)
+                    .child(delete),
+            )
+    }
+}
+
+/// The page to delete it from.
+pub fn delete(server: ServerId, cx: &mut Context<Earlybird>) -> AnyView {
+    pages::plain(
+        move |app, cx| {
+            let delete = Button::new("ask-delete").danger().icon(Icon::new(IconName::Trash)).label("Delete the server");
+            let delete =
+                delete.on_click(cx.listener(move |app, _, window, cx| confirm_deleting(app, server, window, cx)));
+            let about = "It goes away for everyone, with all that was said there. You are asked once more, and can save \
+                         a copy first.";
+            div()
+                .max_w(px(620.))
+                .child(head(format!("Delete {}", name_of(app, &server)), about, None, cx))
+                .child(div().flex().child(delete))
+                .into_any_element()
+        },
+        cx,
+    )
+}
+
 pub fn leave(server: ServerId, cx: &mut Context<Earlybird>) -> AnyView {
     pages::plain(
         move |app, cx| {
@@ -653,7 +779,9 @@ pub fn leave(server: ServerId, cx: &mut Context<Earlybird>) -> AnyView {
                 let pick = pick.on_click(cx.listener(move |app, _, window, cx| {
                     app.open_page(Place::Server(server, Page::People), window, cx);
                 }));
-                ("You are its only owner. Make someone else an owner first, so that it keeps one.", pick)
+                let about = "You are its only owner. Make someone else an owner first, so that it keeps one. If nobody \
+                             needs it any more, you can delete it instead.";
+                (about, pick)
             };
             div()
                 .max_w(px(620.))

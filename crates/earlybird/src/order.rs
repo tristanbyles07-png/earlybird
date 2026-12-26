@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::is_skies;
-use crate::format::{colour, initials};
+use crate::format::initials;
 use crate::skies::GOLD;
 use crate::skies::sky::{self, open};
 use crate::skies::view::View;
@@ -16,12 +16,19 @@ use crate::theme::palette;
 const PANEL: (f32, f32) = (190., 116.);
 const TILE: f32 = 48.;
 
+/// How a server looks while it is dragged: its view in Skies, and its colour in Simple.
+#[derive(Clone, Copy)]
+pub enum Dragged {
+    View(View),
+    Colour(Hsla),
+}
+
 /// A server that is being dragged.
 #[derive(Clone)]
 struct Moving {
     server: ServerId,
     name: String,
-    view: View,
+    look: Dragged,
 }
 
 /// What is under the pointer meanwhile. `at`: where on the server it was taken hold of.
@@ -32,16 +39,20 @@ struct Held {
 
 impl Render for Held {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Moving { server, name, view } = &self.moving;
+        let Moving { name, look, .. } = &self.moving;
         let words = div().text_color(white()).font_weight(FontWeight::BOLD);
         let (wide, high) = if is_skies(cx) { PANEL } else { (TILE, TILE) };
         let held = div().relative().w(px(wide)).h(px(high)).overflow_hidden().shadow_lg();
-        let held = if is_skies(cx) {
-            let name = words.absolute().top_3().left_4().right_3().truncate().text_size(px(19.)).child(name.clone());
-            held.rounded(px(20.)).child(open(*view, sky::CARD, 1.)).child(name)
-        } else {
-            let name = words.size_full().flex().items_center().justify_center().text_size(px(17.));
-            held.rounded(px(16.)).bg(colour(server)).child(name.child(initials(&self.moving.name)))
+        let held = match look {
+            Dragged::View(view) => {
+                let name =
+                    words.absolute().top_3().left_4().right_3().truncate().text_size(px(19.)).child(name.clone());
+                held.rounded(px(20.)).child(open(*view, sky::CARD, 1.)).child(name)
+            }
+            Dragged::Colour(hue) => {
+                let name = words.size_full().flex().items_center().justify_center().text_size(px(17.));
+                held.rounded(px(16.)).bg(*hue).child(name.child(initials(&self.moving.name)))
+            }
         };
         // In the middle under the pointer.
         div().pl(self.at.x - px(wide / 2.)).pt(self.at.y - px(high / 2.)).child(held.opacity(0.92))
@@ -53,10 +64,10 @@ pub fn movable<E: StatefulInteractiveElement>(
     tile: E,
     server: ServerId,
     name: &str,
-    view: View,
+    look: Dragged,
     cx: &mut Context<Earlybird>,
 ) -> E {
-    let moving = Moving { server, name: name.to_owned(), view };
+    let moving = Moving { server, name: name.to_owned(), look };
     let (skies, hover) = (is_skies(cx), palette(cx).strong_border);
     tile.on_drag(moving, |moving, at, _, cx| {
         let moving = moving.clone();

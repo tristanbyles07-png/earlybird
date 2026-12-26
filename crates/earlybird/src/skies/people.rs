@@ -7,7 +7,9 @@ use gpui_kit::*;
 
 use super::{Ink, side};
 use crate::app::Earlybird;
+use crate::ease::Reachable;
 use crate::members::{Banned, Group, everybody, unban};
+use crate::menus;
 use crate::model::Who;
 use crate::profile::{self, Pointed, badge};
 use crate::roles::{Tint, readable, tinted};
@@ -59,7 +61,7 @@ fn person(
     let at = Pointed::Member(key);
     let doing = app.doing(&key).filter(|_| here);
     let photo = side::person(app, &who, 40., cx);
-    div()
+    let row = div()
         .id(("member", index))
         .aria_label(format!("Member {}", who.name))
         .test_support()
@@ -72,6 +74,7 @@ fn person(
         .gap_3()
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .text_color(if here { ink.words } else { ink.soft })
         .hover(move |s| s.bg(ink.over))
@@ -93,7 +96,8 @@ fn person(
                         .children(badge(rank, cx)),
                 )
                 .children(doing.map(|doing| super::below(doing, ink).text_size(px(13.)).line_height(px(18.)))),
-        )
+        );
+    menus::on_person(row, Some(server), key, cx)
 }
 
 pub fn panel(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {

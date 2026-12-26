@@ -9,6 +9,8 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
+use crate::ease::Reachable;
+use crate::menus;
 use crate::model::Who;
 use crate::profile::{self, Pointed, badge, face_and_sign};
 use crate::roles::{self, Tint, tinted};
@@ -16,10 +18,10 @@ use crate::sidebar::{COLUMN, heading};
 use crate::theme::palette;
 
 /// The words above some people, in the colours of their role if they are listed for one.
-fn title(text: String, tint: Option<Tint>, cx: &App) -> impl IntoElement + use<> {
-    let text = SharedString::from(text);
-    let words = tinted(&text, tint, cx);
-    let line = div().id(text.clone()).aria_label(text).test_support();
+fn title(name: &str, count: usize, tint: Option<Tint>, cx: &App) -> impl IntoElement + use<> {
+    let words = tinted(&SharedString::from(format!("{name}, {count}")), tint, cx);
+    let label = SharedString::from(format!("{} — {count}", name.to_uppercase()));
+    let line = div().id(label.clone()).aria_label(label).test_support();
     line.px_4().pt_4().pb_1().flex().child(heading("", cx).child(words))
 }
 
@@ -38,7 +40,7 @@ fn person(
     let photo = face_and_sign(app, &who, 32., app.pointed == Some(at), p.sidebar, cx);
     let doing = app.doing(&key).filter(|_| online);
     let name = tinted(&who.name, who.tint, cx);
-    div()
+    let row = div()
         .id(("member", index))
         .aria_label(format!("Member {}", who.name))
         .test_support()
@@ -51,6 +53,7 @@ fn person(
         .gap_3()
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.secondary)
@@ -81,7 +84,8 @@ fn person(
                         .text_color(p.muted)
                         .child(doing)
                 })),
-        )
+        );
+    menus::on_person(row, Some(server), key, cx)
 }
 
 /// People listed under the same words.
@@ -154,14 +158,14 @@ pub fn panel(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
     let Some((groups, banned)) = everybody(app, server) else { return column };
     let mut index = 0;
     for group in groups {
-        column = column.child(title(group.label(), group.tint, cx));
+        column = column.child(title(&group.name, group.people.len(), group.tint, cx));
         for (who, rank) in group.people {
             index += 1;
             column = column.child(person(app, server, who, rank, group.here, index, cx));
         }
     }
     if !banned.is_empty() {
-        column = column.child(title(format!("BANNED — {}", banned.len()), None, cx));
+        column = column.child(title("Banned", banned.len(), None, cx));
         for (i, Banned { key, name, why }) in banned.into_iter().enumerate() {
             column = column.child(
                 div()

@@ -88,10 +88,20 @@ pub struct Scheduled {
     pub going: BTreeSet<Key>,
 }
 
+/// That an owner ended a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deleted {
+    pub by: Key,
+    /// Who was on it then. They are the ones to tell.
+    pub people: BTreeSet<Key>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerState {
     pub id: ServerId,
     pub name: String,
+    /// Nobody is on it any more, and nothing is left of it but its name and who was told to go.
+    pub deleted: Option<Deleted>,
     pub channels: Vec<Channel>,
     pub members: BTreeMap<Key, Member>,
     pub banned: BTreeSet<Key>,
@@ -281,6 +291,7 @@ impl ServerState {
         }
         ensure!(self.is_founded(), "the server's first event is missing");
         ensure!(body.server == Some(self.id), "event belongs to another server");
+        ensure!(self.deleted.is_none(), "this server was deleted");
         let author = &body.author;
         if let Action::Join { invite, display_name } = &body.action {
             ensure!(!self.banned.contains(author), "you are banned from this server");
@@ -344,6 +355,7 @@ impl ServerState {
             Action::Leave => {
                 ensure!(rank != Rank::Owner || self.owners() > 1, "make someone else an owner before you leave");
             }
+            Action::DeleteServer => ensure!(rank == Rank::Owner, "only an owner can delete a server"),
             Action::SetPictures(_) | Action::SetBird(_) | Action::Later => {}
             Action::AddAsset { kind, name, .. } => {
                 ensure!(self.may(author, Power::Extras, body.ts), "you may not add those");
@@ -537,6 +549,12 @@ impl ServerState {
                 }
             }
             Action::Leave => self.part_with(&author),
+            Action::DeleteServer => {
+                let before = std::mem::replace(self, Self::new(self.id));
+                self.deleted = Some(Deleted { by: author, people: before.members.into_keys().collect() });
+                (self.name, self.names) = (before.name, before.names);
+                (self.banned, self.removed, self.reasons) = (before.banned, before.removed, before.reasons);
+            }
             Action::SetPictures(pictures) => {
                 self.pictures.insert(author, *pictures);
             }

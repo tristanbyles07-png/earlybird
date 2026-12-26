@@ -11,15 +11,17 @@ use gpui_kit::*;
 
 use super::wire::{Seat, faces, named};
 use super::{Ink, below, count};
-use crate::app::{Earlybird, tagged, unread};
+use crate::app::{Earlybird, tagged};
+use crate::binds::{Does, hint};
 use crate::design::style;
+use crate::ease::Reachable;
 use crate::model::{self, Who};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::settings::Section;
-use crate::sidebar::{tag_badge, tool};
+use crate::sidebar::{QUIET, tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
-use crate::{birds, channels, events, friends, pages, roles, talks, voice};
+use crate::{birds, channels, events, friends, hush, menus, pages, roles, talks, voice};
 
 /// How wide it is, up to where the conversation begins, and how much of that stays free on both sides.
 pub const WIDE: f32 = 284.;
@@ -31,12 +33,17 @@ const GAP: f32 = 7.;
 const FACE: f32 = 36.;
 
 pub fn left(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
+    let server = app.beside().filter(|_| app.pages.is_none());
     let list = match (pages::list(app), app.beside()) {
         (Some((back, lines)), _) => all_pages(back, lines, cx),
         (None, Some(server)) => places(app, server, cx),
         (None, None) => conversations(app, cx),
     };
     let list = div().id("channels").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pb_3().children(list);
+    let list = match server {
+        Some(server) => menus::beside_channels(list, server, cx).into_any_element(),
+        None => list.into_any_element(),
+    };
     let corner = corner(app, cx);
     div().w(px(WIDE)).h_full().flex().flex_col().child(list).child(corner).into_any_element()
 }
@@ -70,12 +77,13 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
         .mb(px(GAP))
         .rounded(px(ROUND))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(style.text))
         .text_color(ink.words);
     if open {
-        bubble.bg(style.sheet).font_weight(FontWeight::SEMIBOLD)
+        bubble.bg(ink.open).font_weight(FontWeight::SEMIBOLD)
     } else {
-        bubble.bg(style.row).hover(move |s| s.bg(style.row_pointed))
+        bubble.bg(ink.row).hover(move |s| s.bg(ink.row_pointed))
     }
 }
 
@@ -83,7 +91,7 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
 fn all_pages(back: String, lines: Vec<pages::Line>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let ink = Ink::behind(cx);
     let label = format!("Back to {back}");
-    let back = row("back-to", false, 48., ink, cx)
+    let back = row("back-to", false, 44., ink, cx)
         .mb_3()
         .aria_label(label.clone())
         .test_support()
@@ -94,7 +102,9 @@ fn all_pages(back: String, lines: Vec<pages::Line>, cx: &mut Context<Earlybird>)
             app.close_page(window, cx);
         }));
     let lines = lines.into_iter().enumerate().map(|(n, line)| {
-        row(("page", n), line.open, 48., ink, cx)
+        // All of them fit into a window as large as it is at first.
+        row(("page", n), line.open, 44., ink, cx)
+            .mb(px(5.))
             .aria_label(line.name)
             .test_support()
             .child(Icon::new(line.icon).size(px(20.)))
@@ -117,7 +127,7 @@ fn words(name: impl Into<SharedString>, line: Option<String>, strong: bool, ink:
 }
 
 /// The last thing said, and by whom, if there is anything new to say about it.
-fn last_said(app: &Earlybird, server: &ServerId, channel: &EventId) -> Option<String> {
+pub fn last_said(app: &Earlybird, server: &ServerId, channel: &EventId) -> Option<String> {
     let node = app.client.node();
     let state = node.server(server)?;
     let last = state.messages(channel).last()?;
@@ -133,6 +143,7 @@ struct Line {
     icon: Option<IconName>,
     new: usize,
     tagged: bool,
+    quiet: bool,
     thread: bool,
 }
 
@@ -147,8 +158,9 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         id: c.id,
         name: c.name.clone(),
         icon: c.gathering.map(|_| IconName::CalendarClock),
-        new: unread(&node, &server, &c.id),
+        new: hush::news(&node, &server, &c.id),
         tagged: tagged(&node, &server, &c.id),
+        quiet: hush::is_quiet(&node, &server, &c.id),
         thread: c.from.is_some(),
     });
     let private = talks::channels_beside(&node, &server, app.sight).into_iter().map(|id| Line {
@@ -156,8 +168,9 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         id,
         name: talks::title(&node, &id),
         icon: Some(IconName::Lock),
-        new: unread(&node, &id, &id),
+        new: hush::news(&node, &id, &id),
         tagged: tagged(&node, &id, &id),
+        quiet: hush::is_quiet(&node, &id, &id),
         thread: false,
     });
     let lines: Vec<Line> = public.chain(private).collect();
@@ -211,13 +224,13 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
 }
 
 fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
-    let Line { server, id, name, icon, new, tagged, thread } = line;
+    let Line { server, id, name, icon, new, tagged, quiet, thread } = line;
     let open = app.reading() == Some(id);
     let new = if open { 0 } else { new };
     let said = (new > 0).then(|| last_said(app, &server, &id)).flatten();
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let ink = Ink::behind(cx);
-    row(("channel", index), open, if said.is_some() { 60. } else { 46. }, ink, cx)
+    let line = row(("channel", index), open, if said.is_some() { 60. } else { 46. }, ink, cx)
         .aria_label(label)
         .test_support()
         .when(thread, |this| {
@@ -226,10 +239,11 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         })
         .child(words(name, said, new > 0 || open, ink))
         .children(icon.map(|icon| Icon::new(icon).size(px(16.)).text_color(ink.soft)))
+        .when(quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
         .when(tagged && !open, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count(new, cx)))
-        .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)))
-        .into_any_element()
+        .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)));
+    menus::on_channel(line, server, id, cx).into_any_element()
 }
 
 /// The voice channels. A click joins, and opens the page of the one we are in.
@@ -255,12 +269,8 @@ fn voice_channels(
         let sign = |icon: IconName| Icon::new(icon).size(px(17.)).text_color(ink.soft).into_any_element();
         if people.is_empty() {
             let row = row(("voice", n), open, 46., ink, cx).aria_label(label).test_support();
-            rows.push(
-                row.child(words(name, None, false, ink))
-                    .child(sign(IconName::Volume2))
-                    .on_click(join)
-                    .into_any_element(),
-            );
+            let row = row.child(words(name, None, false, ink)).child(sign(IconName::Volume2)).on_click(join);
+            rows.push(menus::on_room(row, server, id, cx).into_any_element());
             continue;
         }
         let count = people.len();
@@ -271,22 +281,20 @@ fn voice_channels(
         let faces = faces(app, FACE, WIDE - 2. * EDGE - 28., ink.words, seats, from, cx);
         from += count;
         let top = div().h(px(40.)).flex().items_center().gap_2().child(words(name, Some(line), true, ink)).child(aside);
-        rows.push(
-            bubble(("voice", n), open, ink, cx)
-                .aria_label(label)
-                .test_support()
-                .pl(px(16.))
-                .pr(px(12.))
-                .pt(px(10.))
-                .pb(px(13.))
-                .flex()
-                .flex_col()
-                .gap(px(9.))
-                .on_click(join)
-                .child(top)
-                .child(faces)
-                .into_any_element(),
-        );
+        let row = bubble(("voice", n), open, ink, cx)
+            .aria_label(label)
+            .test_support()
+            .pl(px(16.))
+            .pr(px(12.))
+            .pt(px(10.))
+            .pb(px(13.))
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .on_click(join)
+            .child(top)
+            .child(faces);
+        rows.push(menus::on_room(row, server, id, cx).into_any_element());
     }
     rows
 }
@@ -395,15 +403,16 @@ pub fn talks_beside(
                 None => round(IconName::Users, 40., ink),
             };
             let said = last_said(app, &id, &id);
-            row(("talk", n), open, 60., ink, cx)
+            let row = row(("talk", n), open, 60., ink, cx)
                 .aria_label(format!("Conversation {}", talk.name))
                 .test_support()
                 .child(picture)
                 .child(words(talk.name, said, open || talk.new > 0, ink))
+                .when(talk.quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
                 .when(talk.tagged, |this| this.child(tag_badge(cx)))
                 .when(talk.new > 0, |this| this.child(count(talk.new, cx)))
-                .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
-                .into_any_element()
+                .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));
+            menus::on_channel(row, id, id, cx).into_any_element()
         })
         .collect()
 }
@@ -433,6 +442,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
         .gap(px(10.))
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(ink.over))
         .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
         .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
@@ -461,7 +471,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
 
 /// The way to the settings.
 pub fn gear(cx: &mut Context<Earlybird>) -> Button {
-    tool("settings", IconName::SlidersHorizontal, "Settings (Ctrl+,)")
+    tool("settings", IconName::SlidersHorizontal, hint("Settings", Does::Settings, cx))
         .h(px(44.))
         .w(px(40.))
         .on_click(cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::You), window, cx)))

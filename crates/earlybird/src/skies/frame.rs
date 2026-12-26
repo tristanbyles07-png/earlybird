@@ -12,12 +12,14 @@ use gpui_kit::*;
 use super::sky::{self, Scenery};
 use super::{Ink, below, call, count, home, lounge, menu, moves, rail, side, start, view_here};
 use crate::app::Earlybird;
+use crate::binds::{Does, hint, key_for};
 use crate::design::{heading, style};
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::pages::{self, Place};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::theme::palette;
-use crate::{birds, channels, chat, dialogs, friends, talks};
+use crate::{aside, birds, channels, chat, dialogs, friends, menus, talks};
 
 /// How high the bar across the top is.
 pub const TOP: f32 = 84.;
@@ -50,7 +52,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         return page
             .bg(palette(cx).rail)
             .child(bar)
-            .child(div().flex_1().min_h_0().px(px(20.)).pb(px(20.)).child(panels))
+            .child(div().flex_1().min_h_0().px(px(20.)).pb(px(20.)).track_focus(&app.regions.page).child(panels))
             .into_any_element();
     }
 
@@ -58,18 +60,18 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     let behind = app.parts.skies.show(("behind", 0), Scenery::Behind(view, style.night), cx);
     let at_lounge = app.at_lounge();
     let people = app.server.is_some() && app.members_shown() && !at_lounge && app.pages.is_none();
-    let roomy = app.is_roomy();
+    let roomy = app.people_fit();
     let sheet = || div().relative().flex_1().min_w_0().h_full().flex().rounded(px(ROUND)).overflow_hidden();
     let middle = if at_lounge {
         let beside = app.server.filter(|_| app.chat_beside()).map(|server| chat::view(app, server, cx));
-        let wide = app.room.width.as_f32() - side::WIDE - EDGE;
+        let wide = app.wide() - side::WIDE - EDGE;
         lounge::page(app, stage, beside, wide, cx)
     } else if let Some(page) = pages::view(app, cx) {
-        sheet().child(page)
+        sheet().track_focus(&app.regions.page).child(page)
     } else {
         match app.server {
             Some(server) => sheet().child(chat::view(app, server, cx)),
-            None => sheet().child(friends::view(app, cx)),
+            None => sheet().track_focus(&app.regions.page).child(friends::view(app, cx)),
         }
     };
     let body = div()
@@ -79,9 +81,9 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         .flex()
         .pr(px(EDGE))
         .pb(px(EDGE))
-        .child(app.parts.left(side::WIDE))
+        .child(app.parts.left(&app.regions, side::WIDE))
         .child(middle)
-        .when(people && roomy, |this| this.child(app.parts.members(PEOPLE)))
+        .when(people && roomy, |this| this.child(app.parts.members(&app.regions, PEOPLE)))
         // Where there is no room beside the conversation, they lie over it.
         .when(people && !roomy, |this| {
             this.child(
@@ -97,9 +99,10 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .border_1()
                     .border_color(palette(cx).border)
                     .shadow_lg()
-                    .child(app.parts.members(PEOPLE)),
+                    .child(app.parts.members(&app.regions, PEOPLE)),
             )
         });
+    let body = aside::beside(app, body, cx);
     let menu = app.menu_open.then(|| menu::menu(app, cx));
     let growing = app.moves.growing(app.room, style.night, cx);
     let page = page.child(behind);
@@ -120,12 +123,12 @@ fn above(inside: impl IntoElement) -> Div {
 }
 
 /// A picture to click in the top bar.
-fn icon(id: &'static str, icon: IconName, tip: &'static str, on: bool, cx: &App) -> Button {
+fn icon(id: &'static str, icon: IconName, tip: SharedString, on: bool, cx: &App) -> Button {
     let style = style(cx);
     let button = Button::new(id).ghost().w(px(BUTTON)).h(px(BUTTON)).rounded(px(14.)).cursor_pointer();
     button
         .icon(Icon::new(icon).size(px(20.)).text_color(style.ink))
-        .tooltip(tip)
+        .tooltip(tip.clone())
         .accessibility_label(tip)
         .when(on, |this| this.bg(style.over_sky))
 }
@@ -183,6 +186,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .justify_center()
         .rounded(px(16.))
         .cursor_pointer()
+        .reachable(cx)
         .hover(|s| s.bg(style.over_sky))
         .child(div().rounded(px(12.)).overflow_hidden().child(app.crow(44., cx)))
         // Once they are out, each of them says it.
@@ -202,6 +206,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
             app.rail.slide(!app.rail.is_out());
             cx.notify();
         }));
+    let crow = menus::on_home(crow, cx);
     let rail = if at_home { None } else { rail::rail(app, cx) };
     let out = app.rail.is_out();
     let name = if out && let Some(rail) = rail {
@@ -245,7 +250,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         let menu = if rail.is_some() { moves::opening(menu.relative(), 0.) } else { menu.into_any_element() };
         div().relative().min_w_0().child(menu).children(rail).into_any_element()
     };
-    let call = if app.at_lounge() { None } else { call::pill(app, at_home, app.is_roomy(), cx) };
+    let call = if app.at_lounge() { None } else { call::pill(app, at_home, app.is_wide(), cx) };
     // It gives way to where we are talking, and has the same place in the window as before.
     let wide = match (&call, at_home) {
         (Some(_), _) => 170.,
@@ -254,17 +259,21 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
     };
     let find = find(wide, at_home, cx);
     let light = if style.night {
-        icon("light", IconName::Sun, "Day", false, cx)
+        icon("light", IconName::Sun, "Day".into(), false, cx)
     } else {
-        icon("light", IconName::Moon, "Night", false, cx)
+        icon("light", IconName::Moon, "Night".into(), false, cx)
     };
     let light = light.on_click(cx.listener(|app, _, window, cx| app.turn_light(window, cx)));
     let listed = app.server.is_some() && !app.at_lounge() && app.pages.is_none();
     let people = listed.then(|| {
         let shown = app.members_shown();
-        let tip = if shown { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
+        let tip = if shown { hint("Hide members", Does::Members, cx) } else { hint("Show members", Does::Members, cx) };
         let button = icon("toggle-members", IconName::Users, tip, shown, cx);
         above(button.on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))))
+    });
+    let private = app.may_have_aside().then(|| {
+        let button = icon("private", IconName::MessageCircle, aside::tip(app, cx), app.aside_shown(), cx);
+        above(aside::new_on(button.on_click(cx.listener(|app, _, window, cx| app.toggle_aside(window, cx))), app, cx))
     });
     // Everywhere else our own corner is on the left.
     let ours = at_home.then(|| {
@@ -277,6 +286,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
             .p(px(3.))
             .rounded_full()
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(style.over_sky))
             .on_hover(cx.listener(|app, over, _, cx| app.point(Pointed::Me, *over, cx)))
             .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
@@ -302,6 +312,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
         .child(find)
         .child(above(light))
         .children(people)
+        .children(private)
         .children(ours.into_iter().flatten())
 }
 
@@ -349,6 +360,7 @@ fn find(wide: f32, at_home: bool, cx: &mut Context<Earlybird>) -> impl IntoEleme
         .rounded(px(16.))
         .bg(over)
         .cursor_pointer()
+        .reachable(cx)
         .hover(move |s| s.bg(pointed))
         .child(Icon::new(IconName::Search).size(px(19.)).text_color(ink.words))
         .child(
@@ -361,7 +373,8 @@ fn find(wide: f32, at_home: bool, cx: &mut Context<Earlybird>) -> impl IntoEleme
                 .child("Find anything"),
         )
         .when(wide >= 200., |this| {
-            this.child(div().flex_none().text_size(px(13.)).text_color(ink.soft).child("Ctrl K"))
+            let key = key_for(Does::Find, cx).map(|key| key.replace('+', " "));
+            this.children(key.map(|key| div().flex_none().text_size(px(13.)).text_color(ink.soft).child(key)))
         })
         .on_click(cx.listener(|app, _, window, cx| dialogs::quick_switch(app, window, cx)))
 }

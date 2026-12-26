@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, letters, style};
+use crate::ease::Reachable;
 use crate::gallery::{Clock, Spot, draw};
 use crate::tagging;
 use crate::tags::{self, Taggable};
@@ -299,6 +300,7 @@ impl Picker {
             .justify_center()
             .rounded(corner(6., cx))
             .cursor_pointer()
+            .reachable(cx)
             .hover(|s| s.bg(p.hover))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .child(inside)

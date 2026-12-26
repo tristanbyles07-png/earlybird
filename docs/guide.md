@@ -5,6 +5,7 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 - [Finding your way](#finding-your-way)
 - [Your bird](#your-bird)
 - [Two looks](#two-looks)
+- [Larger, clearer, or without a mouse](#larger-clearer-or-without-a-mouse)
 - [Friends and servers](#friends-and-servers)
 - [Roles](#roles)
 - [Sharing files](#sharing-files)
@@ -17,13 +18,12 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 
 ## Finding your way
 
-This is how it goes in Skies, the usual look. In [Simple](#two-looks) your servers are a
-strip down the left side instead, and the rest is much the same.
+This is how it goes in Skies, the usual look. [Simple](#simple) has other ways to get
+around, and the rest is the same.
 
 **Home** has a panel for each of your servers: who is in voice, what is new, and
 what was said last, with a box to answer it from there. If something newer is said
-while you write, your answer still goes to what you began to answer. In Simple, this is
-on the page with your friends. The last panel has your private conversations and
+while you write, your answer still goes to what you began to answer. The last panel has your private conversations and
 friends. Drag a panel to put your servers in another order, which is yours alone.
 
 The **crow** at the top left has your servers: a click slides them out, with how much is
@@ -37,19 +37,53 @@ Click the **server's name** for its menu: invite friends, see what is planned, a
 channel, or go straight to another server. **Server settings** has the rest, each
 thing on a page of its own. Everybody can read the roles, the people and the rules there.
 
+**Right-click** a server, a channel, somebody or a message to see what can be done with it:
+mark it as read or unread, open it in a window of its own, rename it, reply, and so on. On a
+voice channel, you also find your microphone, your headphones and the noise cancelling. On
+somebody you are in a call with, how loud they are for you.
+
+**Mute** a server, a channel or a conversation there, for a while or until you turn it back
+on. It is paler then and no longer counted, unless somebody tags you. **Notification
+settings** has what lies between: all messages, only when you are tagged, or nothing. Both
+are only for you, on this PC. Nobody is told.
+
 **Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
-page of the settings.
+page of the settings. Before you type, what is new comes first, with how much there is.
 
 **Ctrl+F** searches what was said, on every server and in every conversation you are in.
 What was said where you are comes first. It only looks on your PC.
 
-To keep a message at hand, point at it and click the **pin**. Everyone in the channel
+To keep a message at hand, point at it, click the three dots and then **Pin message**. Everyone in the channel
 finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
+
+**Private messages beside a server** come with the speech bubble at the top right, or with
+Ctrl+Shift+P. In Simple the button says **Private**. They slide in at the right edge, and the
+rest makes room. Click somebody to read and write there while the server stays open, the arrow
+to go back to all of them, and the two arrows to give the conversation the whole window. They
+stay there while you go elsewhere, until you close them. In a small window, the people on the
+server fold away in the meantime.
+
+**Who has read a message** is said below it: with one other person when they did, with more
+who they are. It stands below the last of your messages that somebody has read, so whatever is
+above it they have read too. Click it for everybody and the time, or right-click any message
+of yours and choose **Seen by**.
+
+- Only whoever wrote a message is told, and only once you are both online.
+- Marking something as read without opening it tells nobody.
+- Friends with version 0.3.0 or older never show up there.
+- To keep it to yourself, turn it off in **Settings → Privacy and network**. Then you do not
+  see it from others either.
 
 A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
 the call's buttons below. Anywhere else, the top of the window says which one you are in,
-with the microphone and **Leave**. A click there goes back. In Simple, a bar at the bottom
-has the call, wherever you go.
+with the microphone and **Leave**. A click there goes back.
+
+**Alt+Left** goes back to where you were, and Alt+Right forward again, as in a browser. The
+buttons on the side of a mouse do the same, unless you give them something else to do.
+
+When you come back to a conversation, a line shows from where on it is new. If that is
+further up, click **new messages above**. Wherever you clicked last, you can just start
+typing: it goes into the message box.
 
 Leave a page with changes you have not saved, and they are kept until you are back or
 close Earlybird. A dot marks the page.
@@ -78,14 +112,57 @@ which one you use. You can change at any time, also during a call.
   server's rules picks it in Server settings, under **Name and view**, and everyone
   there sees the same. It has a night and a day side; the sun or moon at the top
   switches, or it follows Windows.
-- **Simple** has plain colours and small lists, with your servers down the side.
-  Only here you can choose a theme, make your own, and send it to friends.
+- **Simple** has one conversation at a time, or several side by side, each in the colour of
+  its server. [Below](#simple) is how to get around in it. Only here you can choose a theme, make your own, and send it to friends.
 
 In Settings, **Look** also has the colour of your own messages in Skies: as the view behind
 them, as another view, or one plain colour. Only you see it.
 
 The little that moves answers something: a server you open, or a friend who joins a call.
 If *Animation effects* are off in Windows, nothing does.
+
+### Simple
+
+A conversation has the whole window, with one light **line** at the bottom. What you write
+there is sent with Enter, as anywhere. If it could be the name of a place, a small list
+shows above it: **Tab** goes to the first one, the arrow keys and Enter to another. Esc
+closes the list. Above the line is where else something is new, and at its end who is in
+voice, with **Join**. During a call, its buttons are there too.
+
+The three lines at the top, a click on the name, or **Ctrl+B** bring the **list** with your
+servers, channels and private conversations. It goes away once you have chosen. The button
+at its top keeps it there for good.
+
+To have conversations **side by side**, hold Ctrl while you click one, press **Ctrl+Shift+B**,
+or right-click one and choose **Open beside**. There can be six. Each has its own line, and
+keeps what you have begun to write. With more than fit, they scroll sideways. If somebody is
+in voice, they have a narrow column of their own. The cross closes a column, and those that
+are left are there again the next time.
+
+**Home**, a click on the crow, has what you have not read yet: the last messages of each
+place, and a box to answer. Answering marks the place as read, and so does **Mark as read**.
+Click a message to go there. At the top are the calls that are going on.
+
+In Settings, **Look** can keep the list open, and turn off the colours of the servers.
+
+## Larger, clearer, or without a mouse
+
+In **Settings**, under **Ease of use**:
+
+- **Size**: everything from 80 to 200 % of its usual size, words, pictures and buttons alike.
+  Ctrl++ and Ctrl+- do it anywhere, and Ctrl+0 brings it back. It never gets so large that
+  the window has no room on your screen.
+- **Stronger contrast**: words, lines and buttons stand out more, and no view shows through
+  behind them.
+- **Less motion**: nothing slides or grows, and GIFs stay still.
+
+Until you change them there, all three are as you have set them in Windows.
+
+Everything can be reached by keyboard. **F6** goes from one part of the window to the next:
+your servers, the channels, the messages, where you write, the people. Among messages, the
+**arrow keys** go up and down, Enter answers, and Tab goes to the message's buttons.
+Elsewhere, **Tab** goes to the next thing to click, and Enter clicks it. A ring shows where
+you are.
 
 ## Friends and servers
 
@@ -106,6 +183,21 @@ be online, or someone who shares a server with you both. Friends on 0.1.1 do not
 
 Messages stay on your PC when you close Earlybird, private ones too. It opens again
 where you left it, with whatever you had not finished writing.
+
+### Leaving or deleting a server
+
+**Leave server** is in the server's menu. You need a new invite to come back, and what you
+said stays. The last owner cannot leave, but can make someone else an owner first.
+
+An owner can **delete** a server for everyone, from the same menu or its settings. You are
+asked for its name first, as this cannot be undone. Everyone's copy then removes what was
+said there, in private channels too, and the emoji and sounds. Private groups stay with
+the people in them.
+
+- Friends who are away lose it when they are next online, and hear that it was you.
+- A friend with version 0.3.0 or an older one keeps seeing it until they update.
+- A copy that somebody saved to a file is theirs to keep. It can start a new server like
+  the old one, without the people and messages.
 
 ### Tagging someone
 
@@ -164,7 +256,8 @@ A new server has a voice channel called Lounge. Owners and admins add more
 with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
 Ctrl+Shift+D deafens. Your voice is sent when Earlybird hears you talk, or, if you
 like that better, while you hold a key.
-Pick your microphone and headphones in Settings, under Voice and screen.
+Pick your microphone and headphones in Settings, under Voice and screen, or with a
+right-click on a voice channel or on your microphone.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
   only while you talk.
@@ -186,7 +279,8 @@ Pick your microphone and headphones in Settings, under Voice and screen.
 - Rather open the microphone yourself? In Settings, under **Voice and screen**, choose *While
   you hold a key*, and which key. A button on the side of your mouse works too. It works
   whichever program is in front, except one that runs as administrator: Windows does not
-  tell Earlybird about keys then. Earlybird only ever asks Windows about that one key.
+  tell Earlybird about keys then. Earlybird only ever asks Windows about
+  that one key, and any others you choose under [Key binds](#shortcuts).
 - Once you speak, all of it is sent until you stop, so the gauge does not take a
   keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than
@@ -309,13 +403,35 @@ installed apps: your identity, servers and messages stay on the PC.
 
 ## Shortcuts
 
+**Settings → Key binds** lists every shortcut. Click a key there and press another one to change it. Esc leaves it as it
+was, Delete takes the key away, and the arrow beside a changed one brings the usual key back.
+
+At the top of that page are keys that work **whichever program is in front**, while you are in a call: mute, deafen, leave,
+and hold to talk. They have none until you choose one. It can be a key such as F9, one with Ctrl, Alt or Shift, or a button on the
+side of your mouse. The game gets the key as well, so pick one it does not use. A short sound says that it worked:
+two notes down for off, two up for on. If a game runs as administrator, Windows may keep its keys from Earlybird.
+
+These are the usual ones:
+
 | Keys | Does |
 |---|---|
 | Ctrl+K | Find a server, channel, person or setting |
 | Ctrl+F | Search what was said |
 | Alt+Up, Alt+Down | Previous or next channel |
+| Alt+Shift+Up, Alt+Shift+Down | Previous or next place with something new |
+| Ctrl+1 to Ctrl+9 | Your servers, in your order |
+| Alt+Home | Home |
+| Alt+Left, Alt+Right | Back to where you were, and forward again |
+| F6, Shift+F6 | Next part of the window, or the one before |
+| Up, Down, among messages | The message above or below |
+| Ctrl++, Ctrl+-, Ctrl+0 | Everything larger, smaller, or as usual |
+| Shift+Esc | Mark the whole server as read |
 | Ctrl+U | Show or hide the members |
+| Ctrl+Shift+P | Private messages beside a server, or away again |
+| Ctrl+B | In Simple: the list of all places |
+| Ctrl+Shift+B | In Simple: another conversation beside this |
 | Ctrl+Shift+M | Mute |
 | Ctrl+Shift+D | Deafen |
 | Ctrl+Shift+S | Share your screen, or stop |
 | Ctrl+, | Settings |
+| Ctrl+/ or F1 | All keys, and changing them |

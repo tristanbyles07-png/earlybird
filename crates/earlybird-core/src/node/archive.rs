@@ -100,6 +100,7 @@ impl Node {
         let (server, me) = (archive.server, self.me());
         ensure!(archive.state.members.contains_key(&me), "you were not on that server when it was saved");
         if !self.my_servers().contains(&server) {
+            ensure!(!self.is_deleted(&server), "that server was deleted: you can start a new one like it");
             let was_here = self.servers.get(&server).is_some_and(|data| data.state.is_founded());
             ensure!(!was_here, "you are no longer on that server: ask someone there for an invite");
             self.clear_pending(server)?;

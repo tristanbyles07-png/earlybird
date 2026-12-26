@@ -20,7 +20,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CHAR,
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WA_ACTIVE,
+    WM_ACTIVATE, WM_CHAR,
 };
 use windows::core::BOOL;
 
@@ -48,6 +49,8 @@ pub struct Found {
     pub visible: bool,
     /// Whether it is the one chosen, or switched on.
     pub checked: bool,
+    /// Whether it has the keyboard.
+    pub focused: bool,
     pub left: f64,
     pub top: f64,
     pub width: f64,
@@ -136,6 +139,8 @@ impl Desk {
             .args(words)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
+            // Most tests are about what is in the list of places. In Simple it only comes when asked for.
+            .env("EARLYBIRD_LIST", "kept")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
             .envs(fixed)
             .envs(settings.iter().map(|(key, value)| (key, value)))
@@ -198,6 +203,7 @@ impl Desk {
                 value: element["value"].as_str().unwrap_or_default().to_owned(),
                 visible: element["visible"] == true,
                 checked: element["checked"] == true,
+                focused: element["focused"] == true,
                 left: side("x"),
                 top: side("y"),
                 width: side("width"),
@@ -246,6 +252,11 @@ impl Desk {
     /// The columns and views it has drawn so far, one after another.
     pub fn drawn(&self) -> Vec<String> {
         self.log().lines().filter_map(|line| line.strip_prefix("drew: ")).map(str::to_owned).collect()
+    }
+
+    /// How often its windows have come to the front or gone from there.
+    pub fn turned(&self) -> usize {
+        self.log().lines().filter(|line| line.starts_with("turned: ")).count()
     }
 
     pub fn click(&self, label: &str) {
@@ -355,9 +366,72 @@ impl Desk {
         self.open_windows().len()
     }
 
+    /// Has the program take its window for the one in front, whatever is. Somebody may be using this PC.
+    pub fn in_front(&self) {
+        let window = self.window("Earlybird");
+        // SAFETY: the message carries no pointers, and a window that has gone does not get it.
+        unsafe { PostMessageW(Some(window), WM_ACTIVATE, WPARAM(WA_ACTIVE as usize), LPARAM(0)) }.unwrap();
+        pause(200);
+    }
+
     /// Goes on in another window. They count from 0, in the order they were opened.
     pub fn turn_to(&self, window: usize) {
         self.tell(&format!("target {}", self.open_windows()[window]["id"]));
+    }
+
+    /// Points at a message until its buttons are there, and presses one of them.
+    pub fn tool(&self, message: &str, tool: &str) {
+        // The list may still be moving, so keep pointing, as a hand would.
+        until("its tools show", || {
+            self.tell(&format!("move label:{}", Value::from(message)));
+            pause(50);
+            self.part(tool).is_some()
+        });
+        self.press(tool);
+        pause(250);
+    }
+
+    /// The same for what is behind the three dots.
+    pub fn more(&self, message: &str, item: &str) {
+        self.tool(message, "more-of-message");
+        self.choose(item);
+    }
+
+    /// Picks something from the menu that is open.
+    pub fn choose(&self, item: &str) {
+        let item = format!("label:{} within=popup-menu", Value::from(item));
+        until("there is a menu", || !self.select(&item).is_empty());
+        pause(150);
+        self.tell(&format!("click {item}"));
+        pause(300);
+    }
+
+    /// Clicks something with the right button, near its top left: what is in the middle may have a menu of its own.
+    pub fn right_click(&self, label: &str) {
+        let there = self.called(label).unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        let (x, y) = (there.left + there.width.min(80.) / 2., there.top + (there.height / 2.).min(24.));
+        self.tell(&format!("click {x} {y} right"));
+        until("there is a menu", || self.part("popup-menu").is_some());
+        pause(250);
+    }
+
+    /// The same with a message, clear of who wrote it.
+    pub fn right_click_message(&self, message: &str) {
+        let there = self.called(message).unwrap_or_else(|| panic!("{} does not show {message}", self.name));
+        self.tell(&format!("click {} {} right", there.left + 100., there.top + there.height - 20.));
+        until("there is a menu", || self.part("popup-menu").is_some());
+        pause(250);
+    }
+
+    /// Whether the menu that is open has this.
+    pub fn offers(&self, item: &str) -> bool {
+        !self.select(&format!("label:{} within=popup-menu", Value::from(item))).is_empty()
+    }
+
+    /// Opens what is behind something in the menu that is open.
+    pub fn point_at(&self, item: &str) {
+        self.tell(&format!("move label:{} within=popup-menu", Value::from(item)));
+        pause(400);
     }
 
     /// How wide and high the window is.
@@ -446,11 +520,21 @@ impl Desk {
         pause(300);
     }
 
+    /// Clicks whatever is there.
+    pub fn click_at(&self, x: f64, y: f64) {
+        self.tell(&format!("click {x} {y}"));
+    }
+
     /// Goes home, from wherever they are. In Skies a click on the crow has the servers slide out, and two go home.
     pub fn go_home(&self) {
         if self.in_skies() {
             self.tell("click id:home count=2");
         } else {
+            // A page of the settings only has the way back.
+            if !self.shows("Home") {
+                self.key("escape");
+                until("the page has closed", || self.shows("Home"));
+            }
             self.click("Home");
         }
     }

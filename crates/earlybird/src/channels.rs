@@ -15,7 +15,10 @@ use gpui_kit::*;
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
 use crate::dialogs;
+use crate::ease::Reachable;
 use crate::format::moment;
+use crate::hush;
+use crate::menus;
 use crate::profile::small_heading;
 use crate::roles;
 use crate::sidebar::{count_badge, tag_badge, tool};
@@ -82,7 +85,7 @@ pub fn rooms_in_use(app: &Earlybird, server: ServerId) -> Vec<EventId> {
 
 /// How much is new on a server, in what is listed.
 pub fn news(node: &Node, state: &ServerState) -> usize {
-    listed(node, state, None).into_iter().map(|c| unread(node, &state.id, &c.id)).sum()
+    listed(node, state, None).into_iter().map(|c| hush::news(node, &state.id, &c.id)).sum()
 }
 
 /// Why nobody can write in a channel now, if that is so.
@@ -244,7 +247,7 @@ impl Render for NewChannel {
 }
 
 /// What can be done with the open channel, for the bar above it.
-pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec<Button> {
+pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let (private, may, voice_free, threads) = {
         let node = app.client.node();
         match node.talk(&server) {
@@ -258,37 +261,45 @@ pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
     };
     let mut tools = Vec::new();
     if voice_free && threads {
-        tools.push(
-            tool("threads", IconName::MessagesSquare, "Threads")
-                .on_click(cx.listener(move |_, _, window, cx| list_threads(server, window, cx))),
-        );
+        let threads = tool("threads", IconName::MessagesSquare, "Threads");
+        let threads = threads.on_click(cx.listener(move |_, _, window, cx| list_threads(server, window, cx)));
+        tools.push(threads.into_any_element());
     }
-    let Some(channel) = app.channel.filter(|_| may) else { return tools };
-    tools.push(tool("rename-channel", IconName::Pencil, "Rename the channel").on_click(cx.listener(
-        move |_, _, window, cx| {
-            dialogs::form(
-                "Rename the channel",
-                "Everyone sees the new name.",
-                "channel-name",
-                "Rename",
-                move |app, name, window, cx| {
-                    let name = neat(name, false);
-                    let result = if private {
-                        app.client.arrange(|node| node.rename_group(server, &name))
-                    } else {
-                        app.client.act(server, |node| node.rename_channel(server, channel, &name))
-                    };
-                    app.report(result, window, cx)
-                },
-                window,
-                cx,
-            );
-        },
-    )));
-    tools.push(tool("remove-channel", IconName::Trash, "Remove the channel").on_click(
-        cx.listener(move |_, _, window, cx| confirm_removal(server, (!private).then_some(channel), window, cx)),
-    ));
+    if let Some(channel) = app.channel.filter(|_| may) {
+        let more = tool("more-of-channel", IconName::Ellipsis, "Rename or remove the channel");
+        // A private channel is a conversation of its own, by the same name.
+        let channel = if private { server } else { channel };
+        tools.push(menus::more_of_channel(more, server, channel, cx).into_any_element());
+    }
     tools
+}
+
+/// Asks for another name. Without a channel, `server` is a private channel itself.
+pub fn rename(
+    app: &Earlybird,
+    server: ServerId,
+    channel: Option<EventId>,
+    window: &mut Window,
+    cx: &mut Context<Earlybird>,
+) {
+    let kind = channel.and_then(|id| Some(app.client.node().server(&server)?.channel(&id)?.kind));
+    let voice = kind == Some(ChannelKind::Voice);
+    dialogs::form(
+        "Rename the channel",
+        "Everyone sees the new name.",
+        if voice { "Channel name" } else { "channel-name" },
+        "Rename",
+        move |app, name, window, cx| {
+            let name = neat(name, voice);
+            let result = match channel {
+                Some(channel) => app.client.act(server, |node| node.rename_channel(server, channel, &name)),
+                None => app.client.arrange(|node| node.rename_group(server, &name)),
+            };
+            app.report(result, window, cx)
+        },
+        window,
+        cx,
+    );
 }
 
 /// Asks once more, then removes a channel of a server. Without one, `server` is a private channel itself.
@@ -381,6 +392,7 @@ fn list_threads(server: ServerId, window: &mut Window, cx: &mut Context<Earlybir
                 .gap_3()
                 .rounded(corner(6., cx))
                 .cursor_pointer()
+                .reachable(cx)
                 .hover(|s| s.bg(p.hover))
                 .child(Icon::new(IconName::MessagesSquare).size(px(18.)).text_color(p.muted))
                 .child(

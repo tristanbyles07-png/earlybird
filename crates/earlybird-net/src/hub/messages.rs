@@ -111,6 +111,17 @@ impl Hub {
                 }
                 Ok(())
             }
+            Frame::Read { place, reads } => {
+                let (heard, new) = lock(&self.shared.node).take_reads(from, place, reads)?;
+                if let Some(peer) = lock(&self.peers).get(&from) {
+                    peer.frames.send(Frame::ReadHeard(heard));
+                }
+                if new {
+                    self.changed();
+                }
+                Ok(())
+            }
+            Frame::ReadHeard(messages) => lock(&self.shared.node).reads_heard(&from, &messages),
             Frame::Bird(bird) => {
                 if lock(&self.shared.node).take_bird(from, bird)? {
                     self.changed();
@@ -159,6 +170,23 @@ impl Hub {
         }
     }
 
+    /// Tells everyone connected which messages of theirs we have read. What they do not hear of now they are told the next
+    /// time we meet.
+    pub(super) fn tell_reads(&self) {
+        let mut peers = lock(&self.peers);
+        let node = lock(&self.shared.node);
+        for (key, peer) in peers.iter_mut() {
+            for (place, mut reads) in node.reads_for(key) {
+                reads.retain(|(message, _)| !peer.told.contains(message));
+                if reads.is_empty() || !peer.frames.has_room() {
+                    continue;
+                }
+                peer.told.extend(reads.iter().map(|(message, _)| *message));
+                peer.frames.send(Frame::Read { place, reads });
+            }
+        }
+    }
+
     fn on_hello(&self, from: Key, address: Vec<u8>, wants: Vec<Want>) -> Result<()> {
         let mut ask_back = false;
         {
@@ -185,7 +213,10 @@ impl Hub {
                     if !hints.is_empty() {
                         peer.frames.send(Frame::Peers(hints));
                     }
-                } else if let Some(history) = node.removal_history(&want.server, &from, &want.have) {
+                } else if let Some(history) = node
+                    .end_of(&want.server, &from, want.invite.as_ref(), &want.have)
+                    .or_else(|| node.removal_history(&want.server, &from, &want.have))
+                {
                     send_events(&peer.frames, want.server, history);
                 }
             }
@@ -266,7 +297,8 @@ impl Hub {
             if Some(*key) == except {
                 continue;
             }
-            if node.may_sync(&server, key, peer.invites.get(&server)) {
+            let invite = peer.invites.get(&server);
+            if node.may_sync(&server, key, invite) || node.is_to_hear_of_the_end(&server, key, invite) {
                 send_events(&peer.frames, server, events.to_vec());
                 continue;
             }

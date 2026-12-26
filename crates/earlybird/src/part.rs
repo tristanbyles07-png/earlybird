@@ -5,11 +5,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::around::Regions;
 use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
 use crate::skies::{self, Skies};
-use crate::{chat, home, members, sidebar};
+use crate::{aside, chat, members, sidebar, simple};
 
 type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
 
@@ -55,6 +56,7 @@ pub struct Parts {
     members: Entity<Part>,
     /// The bar with the call we are in. Skies only.
     call: Entity<Part>,
+    aside: Entity<Part>,
     pub skies: Skies,
 }
 
@@ -65,11 +67,10 @@ impl Parts {
             left: Part::new(
                 app,
                 "left",
-                |app, cx| match (app.design, app.beside()) {
-                    (Design::Skies, _) => skies::side::left(app, cx),
-                    (Design::Simple, _) if app.pages.is_some() => sidebar::pages(app, cx),
-                    (Design::Simple, Some(server)) => sidebar::channels(app, server, cx),
-                    (Design::Simple, None) => home::people(app, cx),
+                |app, cx| match app.design {
+                    Design::Skies => skies::side::left(app, cx),
+                    Design::Simple if app.pages.is_some() => sidebar::pages(app, cx),
+                    Design::Simple => simple::places::list(app, cx),
                 },
                 cx,
             ),
@@ -87,31 +88,37 @@ impl Parts {
                 cx,
             ),
             call: Part::new(app, "call", skies::call::bar, cx),
+            aside: Part::new(app, "aside", aside::list, cx),
             skies: Skies::default(),
         }
     }
 
     /// A column of a set width, as high as there is room.
-    fn column(part: &Entity<Part>, width: f32) -> AnyElement {
-        let style = StyleRefinement::default().flex_none().w(px(width)).h_full();
-        part.clone().cached(style).into_any_element()
+    fn column(part: &Entity<Part>, region: &FocusHandle, width: f32) -> AnyElement {
+        let inside = part.clone().cached(StyleRefinement::default().size_full());
+        div().flex_none().w(px(width)).h_full().track_focus(region).child(inside).into_any_element()
     }
 
-    pub fn rail(&self) -> AnyElement {
-        Self::column(&self.rail, sidebar::RAIL)
+    pub fn rail(&self, regions: &Regions) -> AnyElement {
+        Self::column(&self.rail, &regions.rail, sidebar::RAIL)
     }
 
-    pub fn left(&self, width: f32) -> AnyElement {
-        Self::column(&self.left, width)
+    pub fn left(&self, regions: &Regions, width: f32) -> AnyElement {
+        Self::column(&self.left, &regions.left, width)
     }
 
-    pub fn members(&self, width: f32) -> AnyElement {
-        Self::column(&self.members, width)
+    pub fn members(&self, regions: &Regions, width: f32) -> AnyElement {
+        Self::column(&self.members, &regions.members, width)
     }
 
     /// Fills what it is in.
     pub fn call(&self) -> AnyElement {
         self.call.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+    }
+
+    /// Fills what it is in.
+    pub fn aside(&self) -> AnyElement {
+        self.aside.clone().cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
     /// Fills what it is in.

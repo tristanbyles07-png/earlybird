@@ -14,14 +14,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
-use crate::design::{corner, is_skies, letters};
+use crate::design::{Design, corner, is_skies, letters};
 use crate::home::way;
 use crate::model::Who;
 use crate::pages::{Page, Place};
 use crate::settings::Section;
 use crate::skies::start;
 use crate::theme::palette;
-use crate::{about, channels, sidebar, talks};
+use crate::{about, channels, hush, sidebar, talks};
 
 /// What a dialog's button does, shared with its Enter key. `bool`: close the dialog.
 type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -581,7 +581,7 @@ pub fn confirm(
 
 /// Where one can jump to.
 #[derive(Clone, Copy)]
-enum Goal {
+pub enum Goal {
     Channel(ServerId, EventId),
     /// Joining is what one does with it.
     Voice(ServerId, EventId),
@@ -589,16 +589,27 @@ enum Goal {
     Page(Place),
 }
 
-struct Found {
+pub struct Found {
     goal: Goal,
-    name: String,
+    pub name: String,
     /// What it belongs to.
-    on: String,
-    icon: IconName,
+    pub on: String,
+    pub icon: IconName,
+    /// How much is new there.
+    pub new: usize,
 }
 
 impl Found {
-    fn go(&self, app: &Entity<Earlybird>) -> impl Fn(&mut Window, &mut App) + use<> {
+    /// Whether this is a page of the settings.
+    pub fn is_page(&self) -> bool {
+        matches!(self.goal, Goal::Page(_))
+    }
+
+    pub fn conversation(&self) -> Option<(ServerId, EventId)> {
+        if let Goal::Channel(server, channel) = self.goal { Some((server, channel)) } else { None }
+    }
+
+    pub fn go(&self, app: &Entity<Earlybird>) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
         let (app, goal) = (app.clone(), self.goal);
         move |window, cx| {
             app.update(cx, |app, cx| match goal {
@@ -615,7 +626,7 @@ impl Found {
 }
 
 /// Everything there is to find: first where one can be, then people, then what there is to set.
-fn everything(app: &Earlybird) -> Vec<Found> {
+pub fn everything(app: &Earlybird) -> Vec<Found> {
     let node = app.client.node();
     let states: Vec<_> = node.my_servers().into_iter().filter_map(|id| Some((id, node.server(&id)?))).collect();
     let channels = states.iter().flat_map(|(server, state)| {
@@ -624,6 +635,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
             name: c.name.clone(),
             on: state.name.clone(),
             icon: channels::icon_of(c),
+            new: hush::news(&node, server, &c.id),
         })
     });
     let talks = node.talks().into_iter().map(|id| Found {
@@ -631,6 +643,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
         name: talks::title(&node, &id),
         on: "Private".into(),
         icon: IconName::Lock,
+        new: hush::news(&node, &id, &id),
     });
     let mut found: Vec<_> = channels.chain(talks).collect();
     // Whoever has a conversation with us is among those already.
@@ -639,17 +652,30 @@ fn everything(app: &Earlybird) -> Vec<Found> {
     let others = node.people().into_iter().filter(|key| !written.contains(key));
     let mut people: Vec<_> = others.filter_map(|key| Who::find(&node, None, &key)).collect();
     people.sort_by_key(|who| who.name.to_lowercase());
+    // They only have a conversation once something was written there.
+    let me = node.me();
+    if app.design == Design::Simple && !node.talks().iter().any(|id| talks::is_notes(&node, id)) {
+        found.push(Found {
+            goal: Goal::Person(me),
+            name: "Notes to self".into(),
+            on: "Private".into(),
+            icon: IconName::Pencil,
+            new: 0,
+        });
+    }
     found.extend(people.into_iter().map(|who| Found {
         goal: Goal::Person(who.key),
         name: who.name.to_string(),
         on: "Write to them".into(),
         icon: IconName::User,
+        new: 0,
     }));
     found.extend(Section::ALL.into_iter().map(|(section, icon, name)| Found {
         goal: Goal::Page(Place::App(section)),
         name: name.into(),
         on: "Settings".into(),
         icon,
+        new: 0,
     }));
     found.extend(states.iter().flat_map(|(server, state)| {
         let shown = Page::ALL.into_iter().filter(|(page, ..)| page.is_shown(&node, app.sight, server));
@@ -658,6 +684,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
             name: name.into(),
             on: format!("{} settings", state.name),
             icon,
+            new: 0,
         })
     }));
     found
@@ -665,11 +692,47 @@ fn everything(app: &Earlybird) -> Vec<Found> {
 
 /// Ctrl+K: type part of the name of a server, a channel, somebody or a page of the settings, and go there.
 pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let title = if is_skies(cx) { "Find anything" } else { "Jump to" };
+    let hint = "A server, channel, person or setting";
+    let cx_app = cx.entity();
+    find((title, hint), everything(app), move |one| Box::new(one.go(&cx_app)), window, cx);
+}
+
+/// Every conversation, to open beside the one that is open.
+pub fn find_beside(app: &mut Earlybird, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let talks =
+        everything(app).into_iter().filter(|one| matches!(one.goal, Goal::Channel(..) | Goal::Person(_))).collect();
+    let app = cx.entity();
+    let open = move |one: &Found| -> Go {
+        let (app, goal) = (app.clone(), one.goal);
+        Box::new(move |window, cx| {
+            app.update(cx, |app, cx| match goal {
+                Goal::Channel(server, channel) => app.open_beside(server, channel, window, cx),
+                Goal::Person(key) => match app.client.arrange(|node| node.open_talk(key)) {
+                    Ok(talk) => app.open_beside(talk, talk, window, cx),
+                    Err(error) => {
+                        app.report(Err(error), window, cx);
+                    }
+                },
+                _ => {}
+            });
+        })
+    };
+    find(("Open beside this", "A channel or somebody you write to"), talks, open, window, cx);
+}
+
+type Go = Box<dyn Fn(&mut Window, &mut App)>;
+
+fn find(
+    (title, hint): (&'static str, &'static str),
+    everything: Vec<Found>,
+    open: impl Fn(&Found) -> Go + 'static,
+    window: &mut Window,
+    cx: &mut Context<Earlybird>,
+) {
     /// How many are shown.
     const MOST: usize = 8;
-    let everything = Rc::new(everything(app));
-    let entity = cx.entity();
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder("A server, channel, person or setting"));
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
     focus_later(&input, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let p = palette(cx);
@@ -684,21 +747,26 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
                 further.push(one);
             }
         }
+        if query.is_empty() {
+            // Where something is new is where one most likely wants to go.
+            found.sort_by_key(|one| one.new == 0);
+        }
         found.extend(further);
         found.truncate(MOST);
-        let first = found.first().map(|one| one.go(&entity));
+        let first = found.first().map(|one| open(one));
         let mut list = div().flex().flex_col().gap(px(2.));
         if found.is_empty() {
             list = list.child(div().px_2().py_1().text_color(p.muted).child("Nothing by that name."));
         }
         for (i, one) in found.into_iter().enumerate() {
-            let go = one.go(&entity);
+            let go = open(one);
             list = list.child(
                 sidebar::place(("place", i), one.icon, one.name.clone(), i == 0, false, cx)
                     .when(is_skies(cx), |this| this.h(px(44.)).px_3().gap(px(12.)).rounded(px(12.)))
                     .aria_label(format!("{} on {}", one.name, one.on))
                     .test_support()
                     .child(div().flex_none().text_size(letters(12., cx)).text_color(p.secondary).child(one.on.clone()))
+                    .when(one.new > 0, |this| this.child(sidebar::count_badge(one.new, cx)))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         go(window, cx);
@@ -706,7 +774,7 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
             );
         }
         dialog
-            .title(if is_skies(cx) { "Find anything" } else { "Jump to" })
+            .title(title)
             .w(px(if is_skies(cx) { 520. } else { 460. }))
             .child(div().flex().flex_col().gap_3().child(Input::new(&input)).child(list))
             .on_ok(move |_, window, cx| {

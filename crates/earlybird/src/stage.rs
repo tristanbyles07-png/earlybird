@@ -15,7 +15,9 @@ use gpui_kit::*;
 use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 
 use crate::app::Earlybird;
+use crate::binds::{Does, hint};
 use crate::design::{Design, letters};
+use crate::ease::Reachable;
 use crate::screen::{Place, Watching};
 use crate::skies::frame::ROUND;
 use crate::volume::{self, Panel};
@@ -339,6 +341,7 @@ pub fn control(
         .justify_center()
         .rounded(px(6.))
         .cursor_pointer()
+        .reachable_in(white())
         .hover(|s| s.bg(white().opacity(0.18)))
         .active(|s| s.bg(white().opacity(0.28)))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -395,7 +398,7 @@ fn controls(app: &Earlybird, watching: &Watching, cx: &mut Context<Earlybird>) -
         .child(control(
             "stage-out",
             IconName::PictureInPicture2,
-            "Open in its own window (Ctrl+Shift+O)",
+            hint("Open in its own window", Does::PopOut, cx),
             cx.listener(|app, _, window, cx| app.pop_out_stage(window, cx)),
         ))
         .child(control("stage-full", icon, label, cx.listener(|app, _, window, cx| app.toggle_full(window, cx))))

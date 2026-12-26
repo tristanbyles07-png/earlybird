@@ -22,6 +22,14 @@ use crate::theme::palette;
 const NORMAL: f32 = 100.;
 const LOUDEST: f32 = earlybird_voice::MAX_VOLUME * 100.;
 
+/// Where a panel is: on their profile, over their screen, or in the menu about them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum On {
+    Profile,
+    Stage,
+    Menu,
+}
+
 /// What of a person can be turned up and down by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -60,8 +68,22 @@ impl Earlybird {
         }
     }
 
+    /// What unmuting somebody goes back to, in percent.
+    fn loud_before(&self, of: Of, key: &Key) -> f32 {
+        let kept = self.client.node().setting(&format!("before-{}", setting(of, key)));
+        let kept = kept.and_then(|text| text.parse::<f32>().ok()).filter(|percent| percent.is_finite());
+        kept.map_or(NORMAL, |percent| percent.clamp(5., LOUDEST))
+    }
+
     fn set_volume(&mut self, of: Of, key: &Key, percent: f32) -> Result<()> {
-        let kept = self.client.node().set_setting(&setting(of, key), &format!("{percent:.0}"));
+        let kept = {
+            let node = self.client.node();
+            let before = self::percent(&node, of, key);
+            if percent <= 0. && before > 0. {
+                let _ = node.set_setting(&format!("before-{}", setting(of, key)), &format!("{before:.0}"));
+            }
+            node.set_setting(&setting(of, key), &format!("{percent:.0}"))
+        };
         self.apply_volumes();
         kept
     }
@@ -81,8 +103,7 @@ pub struct Panel {
     key: Key,
     name: SharedString,
     knobs: Vec<Knob>,
-    /// Over their screen rather than on their profile.
-    on_stage: bool,
+    on: On,
     problem: Option<SharedString>,
 }
 
@@ -93,7 +114,7 @@ pub fn of_screen(app: &Earlybird, key: &Key) -> f32 {
 
 /// Only that of their screen, to go over it.
 pub fn on_stage(app: &Earlybird, key: Key, name: &str, cx: &mut Context<Earlybird>) -> Entity<Panel> {
-    Panel::new(key, name, &[(Of::Screen, of_screen(app, &key))], true, cx)
+    Panel::new(app, key, name, &[(Of::Screen, of_screen(app, &key))], On::Stage, cx)
 }
 
 /// `None` if there is nothing of them to hear now.
@@ -106,30 +127,47 @@ pub fn panel(app: &Earlybird, key: Key, name: &str, cx: &mut Context<Earlybird>)
     let volumes = [Of::Voice, Of::Screen].map(|of| (of, percent(&app.client.node(), of, &key)));
     let shown = volumes.into_iter().filter(|(of, percent)| *of == Of::Voice || shares || *percent != NORMAL);
     let shown: Vec<_> = shown.collect();
-    Some(Panel::new(key, name, &shown, false, cx))
+    Some(Panel::new(app, key, name, &shown, On::Profile, cx))
+}
+
+/// Only that of their voice, for the menu about them.
+pub fn in_menu(app: &Earlybird, key: Key, name: &str, cx: &mut Context<Earlybird>) -> Option<Entity<Panel>> {
+    let spot = app.client.voice().filter(|_| app.call.is_some())?;
+    let there = app.client.voice_members(spot.server, spot.channel).iter().any(|member| member.key == key);
+    let percent = percent(&app.client.node(), Of::Voice, &key);
+    there.then(|| Panel::new(app, key, name, &[(Of::Voice, percent)], On::Menu, cx))
 }
 
 impl Knob {
-    fn new(of: Of, percent: f32, cx: &mut Context<Panel>) -> Self {
+    fn new(of: Of, percent: f32, before: f32, cx: &mut Context<Panel>) -> Self {
         let state = cx.new(|_| SliderState::new().min(0.).max(LOUDEST).step(5.).default_value(percent));
         let changes = cx.subscribe(&state, move |panel, _, event, cx| {
             if let SliderEvent::Change(SliderValue::Single(percent)) = event {
                 panel.set(of, *percent, cx);
             }
         });
-        Self { of, state, before: if percent > 0. { percent } else { NORMAL }, _changes: changes }
+        Self { of, state, before: if percent > 0. { percent } else { before }, _changes: changes }
     }
 }
 
 impl Panel {
-    fn new(key: Key, name: &str, volumes: &[(Of, f32)], on_stage: bool, cx: &mut Context<Earlybird>) -> Entity<Self> {
+    fn new(
+        app: &Earlybird,
+        key: Key,
+        name: &str,
+        volumes: &[(Of, f32)],
+        on: On,
+        cx: &mut Context<Earlybird>,
+    ) -> Entity<Self> {
+        let before = |of| app.loud_before(of, &key);
+        let volumes: Vec<_> = volumes.iter().map(|(of, percent)| (*of, *percent, before(*of))).collect();
         let (app, name) = (cx.entity(), SharedString::from(name.to_owned()));
         cx.new(|cx| Self {
             app,
             key,
             name,
-            knobs: volumes.iter().map(|(of, percent)| Knob::new(*of, *percent, cx)).collect(),
-            on_stage,
+            knobs: volumes.into_iter().map(|(of, percent, before)| Knob::new(of, percent, before, cx)).collect(),
+            on,
             problem: None,
         })
     }
@@ -153,7 +191,13 @@ impl Panel {
         cx.notify();
     }
 
-    fn toggle(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether we have turned them off altogether.
+    pub fn is_mute(&self, cx: &App) -> bool {
+        self.knobs.iter().any(|knob| knob.state.read(cx).value().end() <= 0.)
+    }
+
+    /// Mutes them for us, or turns them back up to where they were.
+    pub fn toggle(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Knob { of, state, before, .. } = &self.knobs[index];
         let (of, before, state) = (*of, *before, state.clone());
         let percent = if state.read(cx).value().end() > 0. { 0. } else { before };
@@ -185,7 +229,7 @@ impl Render for Panel {
                     .horizontal()
                     .accessibility_label(format!("Volume of {}'s {what}", self.name));
                 let text = format!("{percent:.0}%");
-                if self.on_stage {
+                if self.on == On::Stage {
                     return div()
                         .flex()
                         .items_center()
@@ -202,15 +246,17 @@ impl Render for Panel {
                                 .child(text),
                         );
                 }
-                let mute = Button::new(("mute-them", index))
-                    .icon(Icon::new(icon))
-                    .tooltip(label.clone())
-                    .accessibility_label(label)
-                    .ghost()
-                    .small()
-                    .on_click(toggle);
+                let mute = (self.on == On::Profile).then(|| {
+                    Button::new(("mute-them", index))
+                        .icon(Icon::new(icon))
+                        .tooltip(label.clone())
+                        .accessibility_label(label)
+                        .ghost()
+                        .small()
+                        .on_click(toggle)
+                });
                 div().flex().flex_col().gap_1().child(small_heading(heading, cx)).child(
-                    div().flex().items_center().gap_2().child(mute).child(div().flex_1().child(slider)).child(
+                    div().flex().items_center().gap_2().children(mute).child(div().flex_1().child(slider)).child(
                         div()
                             .id(("volume-text", index))
                             .aria_label(text.clone())

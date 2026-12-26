@@ -11,14 +11,15 @@ use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, tagged, unread};
+use crate::app::{Earlybird, tagged};
 use crate::design::{corner, letters};
-use crate::dialogs;
+use crate::ease::Reachable;
 use crate::model::Who;
 use crate::profile::{face, face_and_sign, small_heading};
 use crate::roles::Sight;
-use crate::sidebar::{count_badge, tag_badge, tool};
+use crate::sidebar::{QUIET, count_badge, tag_badge, tool};
 use crate::theme::palette;
+use crate::{dialogs, hush, menus};
 
 /// The server a group is shown with, if we are on it.
 pub fn home_of(node: &Node, talk: &TalkId) -> Option<ServerId> {
@@ -26,7 +27,7 @@ pub fn home_of(node: &Node, talk: &TalkId) -> Option<ServerId> {
 }
 
 /// The one other person, in a conversation of two.
-fn other(node: &Node, id: &TalkId) -> Option<Who> {
+pub fn other(node: &Node, id: &TalkId) -> Option<Who> {
     let talk = node.talk(id).filter(|talk| talk.is_pair())?;
     let key = talk.people().iter().find(|key| **key != node.me())?;
     Some(Who::on(node.server(id)?, key))
@@ -112,11 +113,11 @@ pub fn progress(node: &Node, id: &TalkId, takes_for: impl Fn(&Key) -> bool) -> O
 }
 
 pub fn unread_at_home(node: &Node) -> usize {
-    node.talks().iter().filter(|id| home_of(node, id).is_none()).map(|id| unread(node, id, id)).sum()
+    node.talks().iter().filter(|id| home_of(node, id).is_none()).map(|id| hush::news(node, id, id)).sum()
 }
 
 pub fn unread_beside(node: &Node, server: &ServerId) -> usize {
-    node.talks().iter().filter(|id| home_of(node, id) == Some(*server)).map(|id| unread(node, id, id)).sum()
+    node.talks().iter().filter(|id| home_of(node, id) == Some(*server)).map(|id| hush::news(node, id, id)).sum()
 }
 
 /// The private channels of a server, by name. Seen as a role, those that are for it.
@@ -140,25 +141,41 @@ pub struct Line {
     pub people: usize,
     pub new: usize,
     pub tagged: bool,
+    /// Whether it is muted.
+    pub quiet: bool,
 }
 
 /// The conversations shown with a server, or with none.
 pub fn lines(app: &Earlybird, beside: Option<ServerId>) -> Vec<Line> {
+    lines_of(app, |home| home == beside)
+}
+
+/// All there are, those where something was said last first.
+pub fn all(app: &Earlybird) -> Vec<Line> {
+    let mut lines = lines_of(app, |_| true);
+    let node = app.client.node();
+    let last = |id: &TalkId| node.server(id).and_then(|state| state.messages(id).last()).map_or(0, |last| last.ts);
+    lines.sort_by_key(|line| std::cmp::Reverse(last(&line.id)));
+    lines
+}
+
+fn lines_of(app: &Earlybird, wanted: impl Fn(Option<ServerId>) -> bool) -> Vec<Line> {
     let node = app.client.node();
     let empty = |id: &TalkId| node.server(id).is_none_or(|s| s.messages(id).is_empty());
     let shown = |id: &TalkId| {
         // Someone who only looked at us has not written to us.
         let looked = node.talk(id).is_some_and(|talk| talk.is_pair()) && empty(id) && app.server != Some(*id);
         let channel = node.talk(id).is_some_and(|talk| talk.is_channel());
-        home_of(&node, id) == beside && !looked && !channel && !is_notes(&node, id)
+        wanted(home_of(&node, id)) && !looked && !channel && !is_notes(&node, id)
     };
     let line = |id: TalkId| Line {
         id,
         name: title(&node, &id),
         with: other(&node, &id),
         people: node.talk(&id).map_or(0, |talk| talk.people().len()),
-        new: unread(&node, &id, &id),
+        new: hush::news(&node, &id, &id),
         tagged: tagged(&node, &id, &id),
+        quiet: hush::is_quiet(&node, &id, &id),
     };
     node.talks().into_iter().filter(shown).map(line).collect()
 }
@@ -169,7 +186,7 @@ pub fn list(app: &Earlybird, beside: Option<ServerId>, cx: &mut Context<Earlybir
 
 fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
     let p = palette(cx);
-    let Line { id, name, with, people, new, tagged } = line;
+    let Line { id, name, with, people, new, tagged, quiet } = line;
     let open = app.server == Some(id) && !app.on_stage();
     let round = |icon: IconName| {
         let round = div().flex_none().size(px(32.)).rounded_full().flex().items_center().justify_center();
@@ -183,7 +200,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
     let below = (people > 2).then(|| {
         div().text_size(letters(12., cx)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people"))
     });
-    div()
+    let row = div()
         .id(("talk", n))
         .aria_label(format!("Conversation {name}"))
         .test_support()
@@ -196,17 +213,21 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .gap_3()
         .rounded(corner(4., cx))
         .cursor_pointer()
+        .reachable(cx)
         .text_size(px(15.))
         .font_weight(if new > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .text_color(if open || new > 0 { p.bright } else { p.secondary })
         .when(open, |this| this.bg(p.active))
-        .hover(|s| s.bg(p.hover).text_color(p.bright))
-        .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
+        .when(quiet && !open, |this| this.opacity(QUIET))
+        .hover(|s| s.bg(p.hover).text_color(p.bright).opacity(1.))
+        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+            app.go_or_beside(id, id, event, window, cx);
+        }))
         .child(picture)
         .child(div().flex_1().min_w_0().child(div().truncate().line_height(px(18.)).child(name)).children(below))
         .when(tagged, |this| this.child(tag_badge(cx)))
-        .when(new > 0, |this| this.child(count_badge(new, cx)))
-        .into_any_element()
+        .when(new > 0, |this| this.child(count_badge(new, cx)));
+    menus::on_channel(row, id, id, cx).into_any_element()
 }
 
 /// What can be done with an open group, for the bar above it.
@@ -310,7 +331,11 @@ impl Picker {
         match result {
             Ok(talk) => {
                 window.close_dialog(cx);
-                self.app.update(cx, |app, cx| app.select_server(talk, window, cx));
+                self.app.update(cx, |app, cx| {
+                    // Picked beside a server, it opens there as well.
+                    let aside = app.aside_shown() && group.is_none();
+                    if aside { app.open_aside(talk, window, cx) } else { app.select_server(talk, window, cx) }
+                });
             }
             Err(error) => {
                 self.problem = Some(format!("That did not work: {error:#}.").into());
@@ -352,6 +377,7 @@ impl Render for Picker {
                     .gap_3()
                     .rounded(corner(4., cx))
                     .cursor_pointer()
+                    .reachable(cx)
                     .hover(|s| s.bg(p.hover))
                     .child(face)
                     .child(div().flex_1().min_w_0().truncate().text_color(p.bright).child(who.name.clone()))

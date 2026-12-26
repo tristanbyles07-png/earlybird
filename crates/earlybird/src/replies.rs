@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
 use crate::design::{corner, is_skies, style};
+use crate::ease::Reachable;
 use crate::format::hex;
 use crate::skies::{Kind, button};
 use crate::theme::palette;
@@ -25,7 +26,6 @@ pub struct Last {
     about: About,
     /// Who said it. Nobody, if it was us or if it is gone.
     who: Option<String>,
-    channel: String,
     /// Who said it and where.
     pub title: String,
     pub text: String,
@@ -51,7 +51,6 @@ fn last(node: &Node, server: &ServerId, about: Option<About>) -> Option<Last> {
     };
     Some(Last {
         about: (channel.id, id),
-        channel: channel.name.clone(),
         who,
         title,
         text: message.map_or_else(|| "Deleted message".into(), |m| model::preview(state, &m.text)),
@@ -63,7 +62,7 @@ fn last(node: &Node, server: &ServerId, about: Option<About>) -> Option<Last> {
 pub struct Answer {
     input: Entity<InputState>,
     about: Option<About>,
-    hint: String,
+    hint: &'static str,
     _typing: Subscription,
 }
 
@@ -87,13 +86,14 @@ impl Earlybird {
         let servers = self.client.node().my_servers();
         self.answers.retain(|server, _| servers.contains(server));
         for server in servers {
+            // Who and where is right above it. There is little room for a hint in a small window.
             let hint = match self.last_on(&server) {
-                Some(Last { who: Some(who), .. }) => format!("Reply to {who}"),
-                Some(last) => format!("Write in {}", last.channel),
-                None => String::new(),
+                Some(Last { who: Some(_), .. }) => "Reply",
+                Some(_) => "Write",
+                None => "",
             };
             let answer = self.answers.entry(server).or_insert_with(|| {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint.clone()));
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
                 let typing = cx.subscribe_in(&input, window, move |app, input, event, window, cx| match event {
                     InputEvent::PressEnter { .. } => app.send_answer(server, window, cx),
                     InputEvent::Change => {
@@ -103,10 +103,10 @@ impl Earlybird {
                     }
                     _ => {}
                 });
-                Answer { input, about: None, hint: hint.clone(), _typing: typing }
+                Answer { input, about: None, hint, _typing: typing }
             });
             if answer.hint != hint {
-                answer.hint.clone_from(&hint);
+                answer.hint = hint;
                 answer.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
             }
         }
@@ -154,6 +154,9 @@ impl Earlybird {
         let only = new.next().is_some_and(|message| message.id == id) && new.next().is_none();
         drop(new);
         if only && unread(&node, &server, &channel) == 1 {
+            drop(node);
+            self.tell_read(server, channel);
+            let node = self.client.node();
             let _ = node.set_setting(&format!("read/{}", hex(&channel)), &ts.to_string());
         }
     }
@@ -175,6 +178,7 @@ pub fn said(
         .test_support()
         .min_w_0()
         .cursor_pointer()
+        .reachable(cx)
         .child(
             div()
                 .truncate()
@@ -216,7 +220,7 @@ pub fn write(
     let (over, words) = match (skies, style(cx).night) {
         (true, true) => (white().opacity(0.13), white()),
         (true, false) => (white(), p.text),
-        (false, _) => (p.field, p.text),
+        (false, _) => (p.bg, p.text),
     };
     let round = px(if skies { 14. } else { 8. });
     let send = button("send-answer", Kind::OnCall, cx)
@@ -264,13 +268,13 @@ pub fn write(
     )
 }
 
-/// What was said last on our servers, on the page beside friends in Simple.
-pub fn on_servers(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<Div> {
+/// What was said last on these of our servers, at home in Simple.
+pub fn on_servers(app: &Earlybird, shown: impl Fn(&ServerId) -> bool, cx: &mut Context<Earlybird>) -> Option<Div> {
     let p = palette(cx);
     let servers: Vec<_> = {
         let node = app.client.node();
         let named = |id: ServerId| Some((id, node.server(&id)?.name.clone()));
-        node.my_servers().into_iter().filter_map(named).collect()
+        node.my_servers().into_iter().filter(|id| shown(id)).filter_map(named).collect()
     };
     let mut rows = Vec::new();
     for (server, name) in servers {
@@ -290,7 +294,7 @@ pub fn on_servers(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<Div> {
                 .children(write(app, server, &name, &last, 40., cx).map(|this| this.w(relative(0.45)).flex_none())),
         );
     }
-    let title = crate::sidebar::heading("ON YOUR SERVERS".to_owned(), cx);
+    let title = crate::sidebar::heading("Said last".to_owned(), cx);
     (!rows.is_empty())
         .then(|| div().flex_none().flex().flex_col().gap_2().child(div().px_3().pt_4().child(title)).children(rows))
 }

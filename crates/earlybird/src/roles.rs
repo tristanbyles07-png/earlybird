@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, letters, style};
 use crate::dialogs;
+use crate::ease::Reachable;
 use crate::format::moment;
 use crate::model::Who;
 use crate::pages::{self, Draft, Inside, Page, Place, boxed, foot, head, note, part, warning};
@@ -471,6 +472,7 @@ impl Roles {
             .gap_3()
             .rounded(px(style(cx).corner + 2.))
             .cursor_pointer()
+            .reachable(cx)
             .when(open, |this| this.bg(p.active))
             .when(!open, |this| this.hover(|s| s.bg(p.hover)))
             .child(dot(tint, 26., cx))
@@ -520,6 +522,7 @@ impl Roles {
                 .p(px(2.))
                 .rounded_full()
                 .cursor_pointer()
+                .reachable(cx)
                 .border_2()
                 .border_color(if now == Some(colour) { p.bright } else { transparent_black() })
                 .hover(|s| s.opacity(0.8))
@@ -570,7 +573,7 @@ impl Roles {
                     .p(px(3.))
                     .rounded_full()
                     .when(!on, |this| this.opacity(0.45))
-                    .when(ours, |this| this.cursor_pointer().hover(|s| s.opacity(1.).bg(p.hover)))
+                    .when(ours, |this| this.cursor_pointer().reachable(cx).hover(|s| s.opacity(1.).bg(p.hover)))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .child(face)
                     .when(on, |this| this.child(mark))
@@ -786,6 +789,42 @@ struct Giving {
     problem: Option<SharedString>,
 }
 
+/// One role, as far as one person and we ourselves are concerned.
+pub struct Held {
+    pub id: EventId,
+    pub name: String,
+    pub on: bool,
+    /// Whether it is ours to give and to take.
+    pub ours: bool,
+}
+
+/// Every role on a server, and whether they have it.
+pub fn held(app: &Earlybird, server: ServerId, who: &Key) -> Vec<Held> {
+    let (node, now) = (app.client.node(), now_ms());
+    let one = |role: &Role| Held {
+        id: role.id,
+        name: role.info.name.clone(),
+        on: role.is_held_by(who, now),
+        ours: may_handle(&node, app.sight, &server, &role.info),
+    };
+    node.server(&server).map_or_else(Vec::new, |state| state.roles.iter().map(one).collect())
+}
+
+/// Gives somebody a role, for good or until then, or takes it away.
+pub fn set(
+    app: &Earlybird,
+    server: ServerId,
+    role: EventId,
+    who: Key,
+    on: bool,
+    until: Option<u64>,
+) -> anyhow::Result<()> {
+    app.client.act(server, |node| match on {
+        true => node.give_role(server, role, who, until),
+        false => node.take_role(server, role, who),
+    })
+}
+
 pub fn give(server: ServerId, who: Key, window: &mut Window, cx: &mut Context<Earlybird>) {
     let app = cx.entity();
     let giving = cx.new(|_| Giving { app, server, who, holds: None, problem: None });
@@ -831,10 +870,7 @@ impl Render for Giving {
                     cx.listener(move |this, on: &bool, window, cx| {
                         let (on, until) = (*on, this.holds.map(|hold| now_ms() + hold));
                         let result = this.app.update(cx, |app, cx| {
-                            let result = app.client.act(server, |node| match on {
-                                true => node.give_role(server, id, who, until),
-                                false => node.take_role(server, id, who),
-                            });
+                            let result = set(app, server, id, who, on, until);
                             app.refresh(window, cx);
                             result
                         });

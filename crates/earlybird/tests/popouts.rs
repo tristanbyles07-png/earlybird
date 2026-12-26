@@ -24,18 +24,6 @@ fn say(desk: &Desk, words: &str) {
     pause(150);
 }
 
-/// Points at a message and presses one of its tools.
-fn tool(desk: &Desk, message: &str, tool: &str) {
-    // The list may still be moving, so keep pointing, as a hand would.
-    until("its tools show", || {
-        desk.tell(&format!("move label:\"{message}\""));
-        pause(50);
-        desk.part(tool).is_some()
-    });
-    desk.press(tool);
-    pause(250);
-}
-
 #[test]
 #[ignore = "opens windows on this desktop"]
 fn a_conversation_has_its_own_window() {
@@ -77,10 +65,10 @@ fn a_conversation_has_its_own_window() {
 
     say(&bo, "nice window");
     until("what Bo says arrives there", || ada.shows("Bo: nice window"));
-    tool(&ada, "Bo: nice window", "reply");
+    ada.tool("Bo: nice window", "reply");
     say(&ada, "is it not");
     until("Bo is answered", || bo.shows("Ada: is it not"));
-    tool(&ada, "Ada: is it not", "edit");
+    ada.tool("Ada: is it not", "edit");
     ada.key("ctrl-a");
     say(&ada, "it is");
     until("Bo sees the change", || bo.shows("Ada: it is"));
@@ -110,7 +98,8 @@ fn a_conversation_has_its_own_window() {
     until("there is another channel", || ada.shows("Channel other"));
     ada.click("Channel general");
     pause(300);
-    ada.press("remove-channel");
+    ada.press("more-of-channel");
+    ada.choose("Remove channel");
     until("she is asked", || ada.shows("Remove"));
     ada.click("Remove");
     until("the window goes", || ada.windows() == 1);

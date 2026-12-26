@@ -67,6 +67,8 @@ fn messages() -> BTreeMap<String, String> {
         line("status", &Datagram::Status(status)),
         line("bird", &Frame::Bird(Bird::default().with(Part::Hat, 2))),
         line("mood", &Datagram::Mood(Mood::Busy)),
+        line("read", &Frame::Read { place: server, reads: vec![(channel, 300)] }),
+        line("read heard", &Frame::ReadHeard(vec![channel])),
     ]
     .into()
 }
@@ -78,7 +80,7 @@ fn written_down() -> PathBuf {
 #[test]
 fn messages_look_as_in_every_release_since() {
     let now = messages();
-    assert_eq!(now.len(), 28, "two have the same name");
+    assert_eq!(now.len(), 30, "two have the same name");
     for file in fs::read_dir(written_down()).into_iter().flatten().map(|file| file.unwrap().path()) {
         for line in fs::read_to_string(&file).unwrap().lines() {
             let (name, bytes) = line.split_once(": ").unwrap();

@@ -72,6 +72,8 @@ struct Peer {
     asked: BTreeSet<ServerId>,
     /// Letters we have handed them.
     sent: BTreeSet<EventId>,
+    /// Messages of theirs of which we have told them that we read them.
+    told: BTreeSet<EventId>,
 }
 
 /// Something tried again after a while, longer after each failure.
@@ -296,6 +298,7 @@ impl Hub {
                         self.deliver();
                         self.mind_mail();
                     }
+                    Ok(Command::Reads) => self.tell_reads(),
                     Ok(Command::Resync) => {
                         lock(&self.dials).values_mut().for_each(|d| d.not_before = None);
                         self.hello_all();

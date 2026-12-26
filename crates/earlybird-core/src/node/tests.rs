@@ -9,9 +9,11 @@ use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 mod compat;
+mod deleted;
 mod limits;
 mod locking;
 mod mail;
+mod reads;
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 

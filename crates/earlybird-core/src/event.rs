@@ -170,6 +170,8 @@ pub enum Action {
     },
     /// Which bird its author goes by now.
     SetBird(Bird),
+    /// Ends the server for everyone: see `ServerState::deleted`.
+    DeleteServer,
 }
 
 /// Someone being put out of a server: see `Action::Remove`.
@@ -194,6 +196,20 @@ impl Action {
         }
     }
 
+    /// Whether it is part of what people say to each other. Nobody's rights hang on any of it.
+    pub(crate) fn is_talk(&self) -> bool {
+        matches!(
+            self,
+            Self::Post { .. }
+                | Self::PostTo { .. }
+                | Self::Edit { .. }
+                | Self::Delete { .. }
+                | Self::React { .. }
+                | Self::OpenThread { .. }
+                | Self::Pin { .. }
+        )
+    }
+
     pub fn removal(&self) -> Option<Removal<'_>> {
         match self {
             Self::Remove { member, after_seq, ban } => {
@@ -208,7 +224,7 @@ impl Action {
 }
 
 /// How many kinds of action this version knows.
-const KNOWN_ACTIONS: u32 = 36;
+const KNOWN_ACTIONS: u32 = 37;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
@@ -348,7 +364,7 @@ mod tests {
     fn what_a_newer_version_made_is_kept_unread() {
         let secret = SecretKey::generate();
         let author = *secret.public().as_bytes();
-        let last = Action::SetBird(Bird::default());
+        let last = Action::DeleteServer;
         assert_eq!(postcard::to_stdvec(&last).unwrap()[0] as u32, KNOWN_ACTIONS - 1, "count the new kind");
         let mut bytes = postcard::to_stdvec(&(Some([3u8; 32]), author, 5u64, 9u64)).unwrap();
         bytes.extend([KNOWN_ACTIONS as u8, 1, 2, 3]);

@@ -47,9 +47,32 @@ pub fn initials(name: &str) -> String {
 const COLOURS: [u32; 10] =
     [0x5865F2, 0x2D7D46, 0x0F7C78, 0x1F75B8, 0x8E4EC6, 0xBF3B80, 0xC8393C, 0xB3541E, 0x916410, 0x5C6779];
 
+/// Those for servers, whose pages are as dark as they go in a dark theme. Yellow would be mud there.
+const SERVERS: [u32; 10] =
+    [0x5865F2, 0x2D7D46, 0x0F7C78, 0x1F75B8, 0x8E4EC6, 0xBF3B80, 0xC8393C, 0xB3541E, 0x5B7A1E, 0x5C6779];
+
 /// A steady colour for a key or id, so people are easy to tell apart.
 pub fn colour(bytes: &[u8; 32]) -> Hsla {
     rgb(COLOURS[usize::from(bytes[0]) % COLOURS.len()]).into()
+}
+
+/// The colour of one of our servers. No two have the same, as long as there are not more of them than colours.
+pub fn colour_among(id: &[u8; 32], ours: &[[u8; 32]]) -> Hsla {
+    let mut ours = ours.to_vec();
+    ours.sort_unstable();
+    let mut taken = [false; SERVERS.len()];
+    for one in ours {
+        if taken.iter().all(|taken| *taken) {
+            taken = [false; SERVERS.len()];
+        }
+        let first = usize::from(one[0]) % SERVERS.len();
+        let free = (0..SERVERS.len()).map(|n| (first + n) % SERVERS.len()).find(|n| !taken[*n]).unwrap_or(first);
+        taken[free] = true;
+        if one == *id {
+            return rgb(SERVERS[free]).into();
+        }
+    }
+    rgb(SERVERS[usize::from(id[0]) % SERVERS.len()]).into()
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -66,4 +89,29 @@ pub fn unhex(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&text[2 * n..2 * n + 2], 16).ok()?;
     }
     Some(id)
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::{SERVERS, colour, colour_among};
+
+    #[test]
+    fn servers_do_not_share_a_colour_while_there_are_enough() {
+        let id = |first: u8, second: u8| {
+            let mut id = [0; 32];
+            (id[0], id[1]) = (first, second);
+            id
+        };
+        // All of them would have the same one.
+        let ours: Vec<_> = (0..SERVERS.len() as u8).map(|n| id(10, n)).collect();
+        let mut seen: Vec<_> = ours.iter().map(|one| colour_among(one, &ours)).collect();
+        assert_eq!(seen[0], colour(&ours[0]));
+        while let Some(one) = seen.pop() {
+            assert!(!seen.contains(&one));
+        }
+        // More of them than colours still have one.
+        let many: Vec<_> = (0..30).map(|n| id(n, n)).collect();
+        many.iter().for_each(|one| assert!(colour_among(one, &many).a > 0.));
+        assert_eq!(colour_among(&id(3, 0), &[]), colour(&id(3, 0)));
+    }
 }
