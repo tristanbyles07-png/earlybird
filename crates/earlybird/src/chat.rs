@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::about;
 use crate::app::Earlybird;
+use crate::binds::{Does, hint};
 use crate::channels;
 use crate::codes;
 use crate::design::{Design, corner, is_skies, letters, style};
@@ -140,7 +141,11 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
             }))
     });
     let roomy = app.room.width >= px(RAIL + 2. * COLUMN + 440.);
-    let members = if app.show_members { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
+    let members = if app.show_members {
+        hint("Hide members", Does::Members, cx)
+    } else {
+        hint("Show members", Does::Members, cx)
+    };
     let tools = div()
         .flex_none()
         .flex()
@@ -148,7 +153,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .gap_2()
         .children(next)
         .child(
-            tool("search-messages", IconName::Search, "Search messages (Ctrl+F)")
+            tool("search-messages", IconName::Search, hint("Search messages", Does::Search, cx))
                 .on_click(cx.listener(|_, _, window, cx| search::open(window, cx))),
         )
         .children(search::pins_button(app, server, cx))
@@ -165,7 +170,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         // In a window of its own there is nowhere else to go.
         .when(app.main.is_none(), |this| {
             this.child(
-                tool("pop-out", IconName::PictureInPicture2, "Open in its own window (Ctrl+Shift+O)")
+                tool("pop-out", IconName::PictureInPicture2, hint("Open in its own window", Does::PopOut, cx))
                     .on_click(cx.listener(|app, _, window, cx| app.pop_out(window, cx))),
             )
             // The channel's name comes first where there is little room. Ctrl+K is there all the same.

@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::{Earlybird, tagged, unread};
+use crate::binds::{Does, hint, key_for};
 use crate::design::{is_skies, label, style};
 use crate::ease::Reachable;
 use crate::format::{colour, initials};
@@ -35,8 +36,9 @@ pub const RAIL: f32 = 72.;
 const TILE: f32 = 48.;
 
 /// A button that is only a picture, and says what it does when pointed at.
-pub fn tool(id: &'static str, icon: IconName, tip: &'static str) -> Button {
-    Button::new(id).icon(Icon::new(icon)).tooltip(tip).accessibility_label(tip).ghost().cursor_pointer()
+pub fn tool(id: &'static str, icon: IconName, tip: impl Into<SharedString>) -> Button {
+    let tip = tip.into();
+    Button::new(id).icon(Icon::new(icon)).tooltip(tip.clone()).accessibility_label(tip).ghost().cursor_pointer()
 }
 
 /// Looks like a box to search in, and opens the list of places to jump to.
@@ -60,7 +62,7 @@ pub fn find(text: &'static str, cx: &mut Context<Earlybird>) -> impl IntoElement
         .reachable(cx)
         .hover(|s| s.text_color(p.text))
         .child(div().flex_1().min_w_0().truncate().child(text))
-        .child(div().flex_none().text_size(px(11.)).child("Ctrl+K"))
+        .children(key_for(Does::Find, cx).map(|key| div().flex_none().text_size(px(11.)).child(key)))
         .on_click(cx.listener(|app, _, window, cx| dialogs::quick_switch(app, window, cx)))
 }
 
@@ -409,7 +411,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
         .child(voice::microphone(app, cx))
         .child(voice::headphones(app, cx))
         .child(
-            tool("settings", IconName::Settings, "Settings (Ctrl+,)")
+            tool("settings", IconName::Settings, hint("Settings", Does::Settings, cx))
                 .on_click(cx.listener(|app, _, window, cx| app.open_page(Place::App(Section::You), window, cx))),
         )
 }

@@ -217,7 +217,7 @@ fn what_is_new_is_found_and_read_without_opening_it() {
     ada.key("alt-home");
     until("home again", || !ada.shows("Channel general"));
     ada.key("ctrl-/");
-    until("the keys are listed", || ada.shows("Settings: Keyboard shortcuts"));
+    until("the keys are listed", || ada.shows("Settings: Key binds"));
     pause(400);
     ada.picture("keys");
 }

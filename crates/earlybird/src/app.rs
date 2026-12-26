@@ -20,6 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::around::{Regions, Trail};
+use crate::binds::Listening;
 use crate::birds::Moods;
 use crate::chimes::Chimes;
 use crate::design::{self, Design, Light};
@@ -45,8 +46,8 @@ use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    FillScreen, GoBack, GoForward, GoTo, LeaveFullScreen, MakeLarger, MakeSmaller, MarkRead, NextChannel, NextNew,
-    NextPart, OpenSettings, PopOut, PreviousChannel, PreviousNew, PreviousPart, QuickSwitch, SearchMessages,
+    FillScreen, GoBack, GoForward, GoTo, LeaveCall, LeaveFullScreen, MakeLarger, MakeSmaller, MarkRead, NextChannel,
+    NextNew, NextPart, OpenSettings, PopOut, PreviousChannel, PreviousNew, PreviousPart, QuickSwitch, SearchMessages,
     ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare, UsualSize,
 };
 use crate::{
@@ -88,6 +89,8 @@ pub struct Earlybird {
     looking: bool,
     /// When the last message was said that has been on screen.
     pub seen: u64,
+    /// Keys that work whichever program is in front.
+    pub listening: Listening,
     pub trail: Trail,
     pub regions: Regions,
     pub composer: Entity<TextareaState>,
@@ -359,6 +362,7 @@ impl Earlybird {
             looking: false,
             seen: 0,
             trail: Trail::default(),
+            listening: Listening::default(),
             regions,
             composer,
             name_input,
@@ -1194,10 +1198,13 @@ impl Render for Earlybird {
                 .on_any_mouse_down(|_, window, _| window.prevent_default())
                 .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
                 .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
-                    this.tell_main(cx, |app, _, cx| app.toggle_mute(cx));
+                    this.tell_main(cx, |app, _, cx| app.mute_by_key(cx));
                 }))
                 .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
-                    this.tell_main(cx, |app, _, cx| app.toggle_deafen(cx));
+                    this.tell_main(cx, |app, _, cx| app.deafen_by_key(cx));
+                }))
+                .on_action(cx.listener(|this, _: &LeaveCall, _, cx| {
+                    this.tell_main(cx, |app, window, cx| app.leave_by_key(window, cx));
                 }))
                 .on_action(cx.listener(|this, _: &MakeLarger, window, cx| this.step_size(true, window, cx)))
                 .on_action(cx.listener(|this, _: &MakeSmaller, window, cx| this.step_size(false, window, cx)))
@@ -1261,14 +1268,15 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.step_back(false, window, cx)))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|this, _, window, cx| this.step_back(true, window, cx)),
+                cx.listener(|this, _, window, cx| this.side_button(true, window, cx)),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|this, _, window, cx| this.step_back(false, window, cx)),
+                cx.listener(|this, _, window, cx| this.side_button(false, window, cx)),
             )
-            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
-            .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.mute_by_key(cx)))
+            .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.deafen_by_key(cx)))
+            .on_action(cx.listener(|this, _: &LeaveCall, window, cx| this.leave_by_key(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))
             .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
             .on_action(cx.listener(|this, _: &FillScreen, window, cx| this.toggle_full(window, cx)))

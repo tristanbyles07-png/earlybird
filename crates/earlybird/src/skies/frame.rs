@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::sky::{self, Scenery};
 use super::{Ink, below, call, count, home, lounge, menu, moves, rail, side, start, view_here};
 use crate::app::Earlybird;
+use crate::binds::{Does, hint, key_for};
 use crate::design::{heading, style};
 use crate::ease::Reachable;
 use crate::model::Who;
@@ -121,12 +122,12 @@ fn above(inside: impl IntoElement) -> Div {
 }
 
 /// A picture to click in the top bar.
-fn icon(id: &'static str, icon: IconName, tip: &'static str, on: bool, cx: &App) -> Button {
+fn icon(id: &'static str, icon: IconName, tip: SharedString, on: bool, cx: &App) -> Button {
     let style = style(cx);
     let button = Button::new(id).ghost().w(px(BUTTON)).h(px(BUTTON)).rounded(px(14.)).cursor_pointer();
     button
         .icon(Icon::new(icon).size(px(20.)).text_color(style.ink))
-        .tooltip(tip)
+        .tooltip(tip.clone())
         .accessibility_label(tip)
         .when(on, |this| this.bg(style.over_sky))
 }
@@ -257,15 +258,15 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
     };
     let find = find(wide, at_home, cx);
     let light = if style.night {
-        icon("light", IconName::Sun, "Day", false, cx)
+        icon("light", IconName::Sun, "Day".into(), false, cx)
     } else {
-        icon("light", IconName::Moon, "Night", false, cx)
+        icon("light", IconName::Moon, "Night".into(), false, cx)
     };
     let light = light.on_click(cx.listener(|app, _, window, cx| app.turn_light(window, cx)));
     let listed = app.server.is_some() && !app.at_lounge() && app.pages.is_none();
     let people = listed.then(|| {
         let shown = app.members_shown();
-        let tip = if shown { "Hide members (Ctrl+U)" } else { "Show members (Ctrl+U)" };
+        let tip = if shown { hint("Hide members", Does::Members, cx) } else { hint("Show members", Does::Members, cx) };
         let button = icon("toggle-members", IconName::Users, tip, shown, cx);
         above(button.on_click(cx.listener(|app, _, _, cx| app.toggle_members(cx))))
     });
@@ -366,7 +367,8 @@ fn find(wide: f32, at_home: bool, cx: &mut Context<Earlybird>) -> impl IntoEleme
                 .child("Find anything"),
         )
         .when(wide >= 200., |this| {
-            this.child(div().flex_none().text_size(px(13.)).text_color(ink.soft).child("Ctrl K"))
+            let key = key_for(Does::Find, cx).map(|key| key.replace('+', " "));
+            this.children(key.map(|key| div().flex_none().text_size(px(13.)).text_color(ink.soft).child(key)))
         })
         .on_click(cx.listener(|app, _, window, cx| dialogs::quick_switch(app, window, cx)))
 }

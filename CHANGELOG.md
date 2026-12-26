@@ -24,6 +24,9 @@
 - Just start typing, wherever you clicked last, and it goes into the message box
 - More keys: Ctrl+1 to Ctrl+9 for your servers, Alt+Home for Home, Alt+Shift+Up and Down for the next place with
   something new, and Ctrl+/ or F1 for the list of all of them
+- Choose your own keys, in Settings, under Key binds. Mute, deafen and leave can have a key that works while a game is in
+  front, as holding a key to talk already did. It may be a button on the side of your mouse. You hear a short sound,
+  so you know it worked
 
 ### Better
 

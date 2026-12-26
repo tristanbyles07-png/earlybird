@@ -23,6 +23,19 @@ fn settings(desk: &Desk, page: &str) {
     pause(300);
 }
 
+/// Turns the wheel down the page until this shows.
+fn reach(desk: &Desk, label: &str) {
+    for _ in 0..12 {
+        // What is further down is there already, out of sight.
+        if desk.called(label).is_some_and(|it| it.top > 80. && it.top + it.height < f64::from(SIZE.1) - 90.) {
+            return;
+        }
+        desk.tell("scroll 760 450 0 -250");
+        pause(150);
+    }
+    panic!("there is no {label} on the page");
+}
+
 /// How much larger than usual everything in the window is, by how little of it there is room for.
 fn is_times(desk: &Desk, times: f64) -> bool {
     let wide = desk.shape().0;
@@ -205,4 +218,89 @@ fn one_can_go_back_and_see_what_is_new() {
     until("home", || !ada.shows("Channel general"));
     ada.key("alt-left");
     until("back once more", || ada.shows("Settings: Sounds"));
+}
+
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn keys_can_be_chosen() {
+    let ada = Desk::open("keys", "ada", SIZE, &[]);
+    ada.go_by("Ada");
+    ada.add("add-create");
+    ada.write("Friends");
+    ada.key("enter");
+    until("there is a server", || ada.shows("Voice channel Lounge"));
+
+    settings(&ada, "Key binds");
+    ada.picture("page");
+    let choose = |what: &str, now: &str, key: &str| {
+        reach(&ada, &format!("Key for {what}: {now}"));
+        ada.click(&format!("Key for {what}: {now}"));
+        until("it waits for a key", || ada.shows(&format!("Key for {what}: Press a key…")));
+        ada.key(key);
+    };
+    // Not one that does something else, or one to write with.
+    choose("Settings", "Ctrl+,", "ctrl-k");
+    let taken = "Ctrl+K is taken: Find a server, channel, person or setting. Change that one first.";
+    until("that one is taken", || ada.shows(taken));
+    pause(300);
+    ada.picture("taken");
+    choose("Settings", "Ctrl+,", "m");
+    let writes = "You need this one to write. Hold Ctrl or Alt with it, or choose F1 to F12.";
+    until("that one is for writing", || ada.shows(writes));
+    choose("Settings", "Ctrl+,", "escape");
+    until("nothing has changed", || ada.shows("Key for Settings: Ctrl+,") && !ada.shows(writes));
+    choose("Settings", "Ctrl+,", "f9");
+    until("there is a new one", || ada.shows("Key for Settings: F9"));
+    choose("Search what was said", "Ctrl+F", "delete");
+    until("and none for the other", || ada.shows("Key for Search what was said: No key"));
+    pause(300);
+    ada.picture("chosen");
+
+    let ada = Desk::open_as_it_was(ada.close(), "keys", "ada-again");
+    until("she is back", || ada.shows("Voice channel Lounge"));
+    pause(500);
+    ada.key("ctrl-,");
+    pause(500);
+    assert!(!ada.shows("Settings: You"), "the old key still opens the settings");
+    ada.key("f9");
+    until("the new one opens the settings", || ada.shows("Settings: You"));
+    ada.click("Key binds");
+    until("the page opens", || ada.shows("Settings: Key binds"));
+    reach(&ada, "Key for Settings: F9");
+    ada.click("Back to Ctrl+,");
+    until("the usual one is back", || ada.shows("Key for Settings: Ctrl+,"));
+
+    // Whichever program is in front. The key is one that tests pretend to hold.
+    let anywhere = "Mute or unmute, anywhere";
+    ada.tell("scroll 760 450 0 5000");
+    pause(200);
+    ada.click(&format!("Key for {anywhere}: No key"));
+    until("it waits for a key", || ada.shows(&format!("Key for {anywhere}: Press a key…")));
+    ada.key("f7");
+    pause(200);
+    ada.key("f7");
+    until("it is the one that was held", || ada.shows(&format!("Key for {anywhere}: Right Ctrl")));
+    pause(300);
+    ada.picture("anywhere");
+    ada.key("escape");
+    pause(300);
+    ada.key("f7");
+    pause(300);
+    ada.key("f7");
+    pause(200);
+    assert!(!ada.said("chime: Off"), "it only works in a call");
+    ada.click("Voice channel Lounge");
+    until("in the call", || ada.shows("Voice connected: Lounge · Friends"));
+    pause(500);
+    ada.key("f7");
+    until("she is muted", || ada.shows("Unmute (Ctrl+Shift+M)"));
+    until("and hears it", || ada.said("chime: Off at 65%"));
+    pause(400);
+    assert!(ada.shows("Unmute (Ctrl+Shift+M)"), "holding it changes nothing");
+    ada.key("f7");
+    pause(400);
+    assert!(ada.shows("Unmute (Ctrl+Shift+M)"), "and neither does letting go");
+    ada.key("f7");
+    until("she is heard again", || ada.shows("Mute (Ctrl+Shift+M)"));
+    until("and hears that too", || ada.said("chime: On at 65%"));
 }

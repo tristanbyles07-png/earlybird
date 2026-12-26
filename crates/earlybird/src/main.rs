@@ -5,6 +5,7 @@ mod about;
 mod app;
 mod around;
 mod automod;
+mod binds;
 mod birds;
 mod card;
 mod channels;
@@ -96,6 +97,7 @@ actions!(
         ToggleMute,
         ToggleDeafen,
         ToggleShare,
+        LeaveCall,
         PopOut,
         FillScreen,
         LeaveFullScreen,
@@ -182,47 +184,7 @@ fn main() {
         // Until the window knows what was chosen.
         design::apply(design::Design::Simple, true, &theme::ready_made()[0], cx);
         cx.set_global(gallery::Clock::default());
-        cx.bind_keys([
-            KeyBinding::new("ctrl-k", QuickSwitch, None),
-            KeyBinding::new("ctrl-f", SearchMessages, None),
-            KeyBinding::new("alt-down", NextChannel, None),
-            KeyBinding::new("alt-up", PreviousChannel, None),
-            KeyBinding::new("alt-shift-down", NextNew, None),
-            KeyBinding::new("alt-shift-up", PreviousNew, None),
-            KeyBinding::new("shift-escape", MarkRead, None),
-            KeyBinding::new("ctrl-/", ShowShortcuts, None),
-            KeyBinding::new("f1", ShowShortcuts, None),
-            KeyBinding::new("ctrl-u", ToggleMembers, None),
-            KeyBinding::new("ctrl-,", OpenSettings, None),
-            KeyBinding::new("ctrl-shift-m", ToggleMute, None),
-            KeyBinding::new("ctrl-shift-d", ToggleDeafen, None),
-            KeyBinding::new("ctrl-shift-s", ToggleShare, None),
-            KeyBinding::new("ctrl-shift-o", PopOut, None),
-            KeyBinding::new("f11", FillScreen, None),
-            KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
-            KeyBinding::new("alt-home", GoTo(0), None),
-            KeyBinding::new("alt-left", GoBack, None),
-            KeyBinding::new("alt-right", GoForward, None),
-            // Ctrl with these goes from word to word while one writes, as everywhere in Windows.
-            KeyBinding::new("alt-left", GoBack, Some("Input")),
-            KeyBinding::new("alt-right", GoForward, Some("Input")),
-            KeyBinding::new("f6", NextPart, None),
-            KeyBinding::new("shift-f6", PreviousPart, None),
-            KeyBinding::new("ctrl-=", MakeLarger, None),
-            KeyBinding::new("ctrl-+", MakeLarger, None),
-            KeyBinding::new("ctrl-shift-=", MakeLarger, None),
-            KeyBinding::new("ctrl--", MakeSmaller, None),
-            KeyBinding::new("ctrl-0", UsualSize, None),
-            KeyBinding::new("up", PickAbove, Some("Messages")),
-            KeyBinding::new("down", PickBelow, Some("Messages")),
-            KeyBinding::new("home", PickFirst, Some("Messages")),
-            KeyBinding::new("end", PickLast, Some("Messages")),
-            KeyBinding::new("enter", AnswerPicked, Some("Messages")),
-            KeyBinding::new("tab", ToButtons, Some("Messages")),
-            KeyBinding::new("escape", StopPicking, Some("Messages")),
-        ]);
-        let numbers = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
-        cx.bind_keys(numbers.into_iter().enumerate().map(|(n, keys)| KeyBinding::new(keys, GoTo(n + 1), None)));
+        binds::start(client.as_ref().ok().map(|client| client.node()).as_deref(), cx);
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));
         let closing = main_window.clone();

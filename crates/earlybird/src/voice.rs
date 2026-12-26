@@ -16,6 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::Earlybird;
+use crate::binds::{Does, hint};
 use crate::chimes::Room;
 use crate::design::{Design, corner, letters};
 use crate::ease::Reachable;
@@ -168,6 +169,7 @@ impl Earlybird {
             _watch: watch,
         });
         self.apply_volumes();
+        self.listen_for_keys(window, cx);
         self.chime(Chime::Join);
         Ok(())
     }
@@ -220,6 +222,7 @@ impl Earlybird {
 
     fn end_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.call, self.lounge) = (None, false);
+        self.stop_listening();
         self.chime(Chime::Leave);
         // The call's controls go away, and would take the keyboard with them.
         if !window.has_active_dialog(cx) {
@@ -493,18 +496,18 @@ impl Earlybird {
 }
 
 /// What the button says that mutes us. Whoever holds a key to talk may have forgotten which.
-pub fn mute_hint(app: &Earlybird) -> String {
+pub fn mute_hint(app: &Earlybird, cx: &App) -> String {
     let (by_key, key) = key(&app.client.node());
     let first = if by_key { format!("Hold {} to talk. ", keys::name(key)) } else { String::new() };
-    first + "Mute (Ctrl+Shift+M)"
+    first + &hint("Mute", Does::Mute, cx)
 }
 
 /// Turns our microphone off, or on again.
 pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
     let button = if app.muted || app.deafened {
-        tool("mute", IconName::MicOff, "Unmute (Ctrl+Shift+M)").text_color(palette(cx).danger)
+        tool("mute", IconName::MicOff, hint("Unmute", Does::Mute, cx)).text_color(palette(cx).danger)
     } else {
-        tool("mute", IconName::Mic, "Mute (Ctrl+Shift+M)").tooltip(mute_hint(app))
+        tool("mute", IconName::Mic, hint("Mute", Does::Mute, cx)).tooltip(mute_hint(app, cx))
     };
     button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
 }
@@ -512,9 +515,9 @@ pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
 /// Stops us hearing anyone, or has us hear them again.
 pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
     let button = if app.deafened {
-        tool("deafen", IconName::HeadphoneOff, "Undeafen (Ctrl+Shift+D)").text_color(palette(cx).danger)
+        tool("deafen", IconName::HeadphoneOff, hint("Undeafen", Does::Deafen, cx)).text_color(palette(cx).danger)
     } else {
-        tool("deafen", IconName::Headphones, "Deafen (Ctrl+Shift+D)")
+        tool("deafen", IconName::Headphones, hint("Deafen", Does::Deafen, cx))
     };
     button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx)))
 }
@@ -567,8 +570,8 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         })
         .collect();
     let (muted, deafened) = (app.muted || app.deafened, app.deafened);
-    let control = |id: &'static str, icon: IconName, hint: &'static str, off: bool| {
-        let button = Button::new(id).icon(Icon::new(icon)).tooltip(hint).accessibility_label(hint).flex_1();
+    let control = |id: &'static str, icon: IconName, said: SharedString, off: bool| {
+        let button = Button::new(id).icon(Icon::new(icon)).tooltip(said.clone()).accessibility_label(said).flex_1();
         if off { button.danger() } else { button }
     };
     let mute = if muted { (IconName::MicOff, "Unmute") } else { (IconName::Mic, "Mute") };
@@ -608,13 +611,15 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .p_2()
                 .flex()
                 .gap_2()
-                .child(control("small-mute", mute.0, mute.1, muted).on_click(cx.listener(|app, _, _, cx| {
+                .child(control("small-mute", mute.0, mute.1.into(), muted).on_click(cx.listener(|app, _, _, cx| {
                     app.toggle_mute(cx);
                 })))
-                .child(control("small-deafen", deafen.0, deafen.1, deafened).on_click(cx.listener(|app, _, _, cx| {
-                    app.toggle_deafen(cx);
-                })))
-                .child(control("small-close", IconName::X, "Close this window", false).on_click(cx.listener(
+                .child(control("small-deafen", deafen.0, deafen.1.into(), deafened).on_click(cx.listener(
+                    |app, _, _, cx| {
+                        app.toggle_deafen(cx);
+                    },
+                )))
+                .child(control("small-close", IconName::X, "Close this window".into(), false).on_click(cx.listener(
                     |app, _, window, cx| {
                         app.small_call = None;
                         cx.notify();
@@ -622,7 +627,7 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                     },
                 )))
                 .child(
-                    control("small-leave", IconName::PhoneOff, "Leave the call", false)
+                    control("small-leave", IconName::PhoneOff, "Leave the call".into(), false)
                         .on_click(cx.listener(|app, _, window, cx| app.leave_voice(window, cx))),
                 ),
         )
@@ -677,13 +682,19 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                 .child("Voice connected"),
         )
         .child(div().text_size(letters(12., cx)).text_color(p.secondary).truncate().child(place));
-    let control = |id: &'static str, icon: IconName, hint: &'static str| {
-        Button::new(id).icon(Icon::new(icon)).tooltip(hint).accessibility_label(hint).cursor_pointer().w_auto().flex_1()
+    let control = |id: &'static str, icon: IconName, said: SharedString| {
+        Button::new(id)
+            .icon(Icon::new(icon))
+            .tooltip(said.clone())
+            .accessibility_label(said)
+            .cursor_pointer()
+            .w_auto()
+            .flex_1()
     };
     let share = if sharing {
-        control("share", IconName::ScreenShareOff, "Stop sharing (Ctrl+Shift+S)").danger()
+        control("share", IconName::ScreenShareOff, hint("Stop sharing", Does::Share, cx)).danger()
     } else {
-        control("share", IconName::ScreenShare, "Share screen (Ctrl+Shift+S)")
+        control("share", IconName::ScreenShare, hint("Share screen", Does::Share, cx))
     };
     Some(
         div()
@@ -713,20 +724,20 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
                     .child(share.on_click(cx.listener(|app, _, window, cx| app.toggle_share(window, cx))))
                     .when(visiting.is_none(), |this| {
                         this.child(
-                            control("soundboard", IconName::Music, "Soundboard").on_click(
+                            control("soundboard", IconName::Music, "Soundboard".into()).on_click(
                                 cx.listener(move |_, _, window, cx| extras::soundboard(spot.server, window, cx)),
                             ),
                         )
                         .child(
-                            control("guest", IconName::UserPlus, "Invite a guest")
+                            control("guest", IconName::UserPlus, "Invite a guest".into())
                                 .on_click(cx.listener(|app, _, window, cx| dialogs::invite_guest(app, window, cx))),
                         )
                     })
                     .child(
-                        control("small-call", IconName::PictureInPicture2, "Small window that stays on top")
+                        control("small-call", IconName::PictureInPicture2, "Small window that stays on top".into())
                             .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
                     )
-                    .child(control("devices", IconName::AudioLines, "Microphone and speakers").on_click(
+                    .child(control("devices", IconName::AudioLines, "Microphone and speakers".into()).on_click(
                         cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx)),
                     )),
             )

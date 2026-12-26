@@ -1,5 +1,6 @@
 //! The settings of the app, each on a page of its own.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use earlybird_core::Key;
@@ -17,7 +18,7 @@ use gpui_kit::*;
 
 use crate::app::{BACKED_UP, Earlybird};
 use crate::birds::maker::{DOT, ringed, rings, row_of};
-use crate::design::{Design, Light, corner, letters, quietly};
+use crate::design::{Design, Light, quietly};
 use crate::ease::Reachable;
 use crate::ease::{self, Ease};
 use crate::format::{day_label, hex, local};
@@ -28,7 +29,7 @@ use crate::skies::view::View;
 use crate::soundcheck::{self, Gauge};
 use crate::theme::palette;
 use crate::update::{self, News};
-use crate::{chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
+use crate::{binds, chimes, dialogs, files, install, looks, mood, notices, skies, sounds, tray, voice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -59,35 +60,9 @@ impl Section {
         (Self::Files, IconName::Folder, "Shared files"),
         (Self::Network, IconName::Globe, "Network and data"),
         (Self::Updates, IconName::Download, "Updates"),
-        (Self::Keys, IconName::Keyboard, "Keyboard shortcuts"),
+        (Self::Keys, IconName::Keyboard, "Key binds"),
     ];
 }
-
-const SHORTCUTS: [(&str, &str); 23] = [
-    ("Ctrl+K", "Find a server, channel, person or setting"),
-    ("Ctrl+F", "Search what was said"),
-    ("Alt+↑   Alt+↓", "Channel above or below"),
-    ("Alt+Shift+↑   Alt+Shift+↓", "Next place with something new"),
-    ("Ctrl+1 to Ctrl+9", "Your servers, in your order"),
-    ("Alt+Home", "Home"),
-    ("Alt+←   Alt+→", "Back to where you were, and forward again. The buttons on the side of a mouse do it too"),
-    ("Shift+Esc", "Mark the whole server as read"),
-    ("F6   Shift+F6", "Next part of the window, or the one before: lists, messages, where you write"),
-    ("↑   ↓ among messages", "The message above or below. Enter answers it, Tab goes to its buttons"),
-    ("Tab   Enter", "The next thing to click, and click it"),
-    ("Ctrl++   Ctrl+−   Ctrl+0", "Everything larger, smaller, or as large as usual"),
-    ("Right click", "What can be done with a server, channel, person or message"),
-    ("↑ in an empty box", "Edit your last message"),
-    ("Esc", "Stop replying or editing"),
-    ("Ctrl+U", "Show or hide members"),
-    ("Ctrl+Shift+M", "Mute or unmute"),
-    ("Ctrl+Shift+D", "Deafen or undeafen"),
-    ("Ctrl+Shift+S", "Share your screen, or stop"),
-    ("F11   Esc", "Watch a screen in full screen, and leave it"),
-    ("Ctrl+Shift+O", "Open the conversation, or the screen you watch, in its own window"),
-    ("Ctrl+,", "Settings"),
-    ("Ctrl+/   F1", "This list"),
-];
 
 pub struct Settings {
     app: Entity<Earlybird>,
@@ -101,6 +76,7 @@ pub struct Settings {
     held_back: bool,
     /// Mixes a colour for our own messages.
     mixer: Option<(Entity<ColorPickerState>, Subscription)>,
+    keys: Option<Entity<binds::Page>>,
     /// Draws how far an update is.
     _updates: Subscription,
 }
@@ -110,7 +86,7 @@ struct VoiceParts {
     names: [SharedString; 2],
     gauge: Entity<Gauge>,
     /// Waits for the key that is to be held to talk.
-    picking: Option<Task<()>>,
+    picking: Option<(Task<()>, Rc<()>)>,
 }
 
 /// Microphones first, and then speakers.
@@ -143,11 +119,12 @@ pub fn page(app: &Earlybird, section: Section, window: &mut Window, cx: &mut Con
         let names = DEVICES.map(|(_, key)| in_use(&chosen(key), &voice::devices(key)).into());
         VoiceParts { names, gauge: soundcheck::gauge(app, window, cx), picking: None }
     });
+    let keys = (section == Section::Keys).then(|| binds::page(entity.clone(), cx));
     let settings = cx.new(|cx| {
         let updates = cx.observe(&updates, |_, _, cx| cx.notify());
         let held_back = section == Section::Away && notices::are_held_back();
         let mixer = (section == Section::Look).then(|| mixer(ours, window, cx));
-        Settings { app: entity, me, open: section, voice, sizes: (100, 100), held_back, mixer, _updates: updates }
+        Settings { app: entity, me, open: section, voice, sizes: (100, 100), held_back, mixer, keys, _updates: updates }
     });
     settings.into()
 }
@@ -297,7 +274,7 @@ impl Settings {
             "Text, pictures and buttons. Ctrl++ and Ctrl+− do it anywhere. There is no room on this screen for the \
              largest ones."
         } else {
-            "Text, pictures and buttons. Ctrl++ and Ctrl+− do it anywhere."
+            "Text, pictures and buttons. There are keys for it too."
         };
         let size = part("SIZE", cx).child(div().flex().flex_wrap().gap_2().children(sizes)).child(note(about, cx));
         type Change = fn(&mut Earlybird, bool, &mut Window, &mut Context<Earlybird>);
@@ -326,11 +303,12 @@ impl Settings {
                 Earlybird::use_calm,
             ))
             .child(note("Until you change them, all three are as you have set them in Windows.", cx));
-        let button =
-            Button::new("to-shortcuts").label("All keyboard shortcuts").on_click(cx.listener(|this, _, window, cx| {
+        let button = Button::new("to-shortcuts").label("All keys, and changing them").on_click(cx.listener(
+            |this, _, window, cx| {
                 let there = pages::Place::App(Section::Keys);
                 this.act(|app, window, cx| app.open_page(there, window, cx), window, cx);
-            }));
+            },
+        ));
         let keys = part("WITHOUT A MOUSE", cx)
             .child(note(
                 "Tab goes to the next thing to click, and Enter clicks it. F6 goes from one part of the window to the \
@@ -507,12 +485,13 @@ impl Settings {
 
     /// Takes the next key that is pressed while this window is in front. Esc, or a second click, keeps the one before.
     fn pick_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let alone = self.app.update(cx, |app, _| app.choosing_key());
         let Some(voice) = &mut self.voice else { return };
         if voice.picking.take().is_some() {
             return cx.notify();
         }
         let held = || if cfg!(feature = "driver") { keys::pretended().into_iter().collect() } else { keys::held() };
-        voice.picking = Some(cx.spawn_in(window, async move |this, cx| {
+        let picks = cx.spawn_in(window, async move |this, cx| {
             // The one that pressed this button may still be down.
             let mut before = held();
             loop {
@@ -536,7 +515,8 @@ impl Settings {
                 }
             }
             let _ = this.update(cx, |this, _| this.stop_picking());
-        }));
+        });
+        voice.picking = Some((picks, alone));
         cx.notify();
     }
 
@@ -842,31 +822,6 @@ impl Settings {
         ));
         div().flex().flex_col().gap_6().child(part(version, cx).child(state)).child(looking).children(install)
     }
-
-    fn keys(cx: &App) -> Div {
-        let p = palette(cx);
-        let rows = SHORTCUTS.iter().map(|(keys, what)| {
-            div()
-                .py_2()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(p.border)
-                .child(div().flex_1().child(*what))
-                .child(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .py(px(2.))
-                        .rounded(corner(4., cx))
-                        .bg(p.surface)
-                        .text_size(letters(12., cx))
-                        .text_color(p.secondary)
-                        .child(*keys),
-                )
-        });
-        div().flex().flex_col().children(rows)
-    }
 }
 
 impl Render for Settings {
@@ -892,7 +847,7 @@ impl Render for Settings {
             Section::Files => ("They go straight from one PC to the other.", self.files(cx)),
             Section::Network => ("How your PC finds those of your friends, and what it keeps.", self.network(cx)),
             Section::Updates => ("New versions of Earlybird.", self.updates(cx)),
-            Section::Keys => ("What the keyboard does anywhere in Earlybird.", Self::keys(cx)),
+            Section::Keys => ("Which keys do what, here and while you play.", div().children(self.keys.clone())),
         };
         div().max_w(px(WIDEST)).child(head(title, about, None, cx)).child(page)
     }

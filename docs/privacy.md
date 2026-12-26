@@ -74,6 +74,10 @@ does not.
   Earlybird's folder, pictures you paste, which go to `Pictures\Earlybird`, and a
   server you save as a file yourself.
   [How it works](decisions/0012-what-is-stored-is-locked.md).
+- **Keys that work in other programs** are up to you: there are none until you choose
+  them. In a call, Earlybird asks Windows whether those keys are held, and about no
+  others. While you choose one, for as long as that page waits for a key, it asks about
+  all of them. Nothing about keys is kept or sent, except which ones you chose.
 - **Windows notifications** show what was written, also in private conversations.
   Windows keeps them in a list of its own, on this PC, until you have read the
   message or quit Earlybird. In Settings, under While you are away, you can leave

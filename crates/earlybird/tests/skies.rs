@@ -359,7 +359,7 @@ fn a_look_at_the_settings() {
         "Shared files",
         "Network and data",
         "Updates",
-        "Keyboard shortcuts",
+        "Key binds",
         "Look",
     ] {
         page(&ada, "Settings", name);

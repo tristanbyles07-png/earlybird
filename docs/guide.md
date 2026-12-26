@@ -56,7 +56,7 @@ with the microphone and **Leave**. A click there goes back. In Simple, a bar at 
 has the call, wherever you go.
 
 **Alt+Left** goes back to where you were, and Alt+Right forward again, as in a browser. The
-buttons on the side of a mouse do the same.
+buttons on the side of a mouse do the same, unless you give them something else to do.
 
 When you come back to a conversation, a line shows from where on it is new. If that is
 further up, click **new messages above**. Wherever you clicked last, you can just start
@@ -231,7 +231,8 @@ Pick your microphone and headphones in Settings, under Voice and screen.
 - Rather open the microphone yourself? In Settings, under **Voice and screen**, choose *While
   you hold a key*, and which key. A button on the side of your mouse works too. It works
   whichever program is in front, except one that runs as administrator: Windows does not
-  tell Earlybird about keys then. Earlybird only ever asks Windows about that one key.
+  tell Earlybird about keys then. Earlybird only ever asks Windows about
+  that one key, and any others you choose under [Key binds](#shortcuts).
 - Once you speak, all of it is sent until you stop, so the gauge does not take a
   keyboard out of the middle of a sentence. *Strong* noise cancelling does.
 - It is not lossless. Cancelling echo and noise changes the sound more than
@@ -354,6 +355,16 @@ installed apps: your identity, servers and messages stay on the PC.
 
 ## Shortcuts
 
+**Settings → Key binds** lists every shortcut. Click a key there and press another one to change it. Esc leaves it as it
+was, Delete takes the key away, and the arrow beside a changed one brings the usual key back.
+
+At the top of that page are keys that work **whichever program is in front**, while you are in a call: mute, deafen, leave,
+and hold to talk. They have none until you choose one. It can be a key such as F9, one with Ctrl, Alt or Shift, or a button on the
+side of your mouse. The game gets the key as well, so pick one it does not use. A short sound says that it worked:
+two notes down for off, two up for on. If a game runs as administrator, Windows may keep its keys from Earlybird.
+
+These are the usual ones:
+
 | Keys | Does |
 |---|---|
 | Ctrl+K | Find a server, channel, person or setting |
@@ -372,4 +383,4 @@ installed apps: your identity, servers and messages stay on the PC.
 | Ctrl+Shift+D | Deafen |
 | Ctrl+Shift+S | Share your screen, or stop |
 | Ctrl+, | Settings |
-| Ctrl+/ or F1 | All shortcuts |
+| Ctrl+/ or F1 | All keys, and changing them |

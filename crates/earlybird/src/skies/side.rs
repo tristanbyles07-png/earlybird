@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::wire::{Seat, faces, named};
 use super::{Ink, below, count};
 use crate::app::{Earlybird, tagged, unread};
+use crate::binds::{Does, hint};
 use crate::design::style;
 use crate::ease::Reachable;
 use crate::model::{self, Who};
@@ -460,7 +461,7 @@ fn corner(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + us
 
 /// The way to the settings.
 pub fn gear(cx: &mut Context<Earlybird>) -> Button {
-    tool("settings", IconName::SlidersHorizontal, "Settings (Ctrl+,)")
+    tool("settings", IconName::SlidersHorizontal, hint("Settings", Does::Settings, cx))
         .h(px(44.))
         .w(px(40.))
         .on_click(cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::You), window, cx)))
