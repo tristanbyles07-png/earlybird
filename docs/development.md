@@ -200,7 +200,7 @@ For each release, fetch `earlybird.exe` from the draft, try it, and sign it with
 `earlybird.exe.sig` beside it:
 
 ```powershell
-cargo run -p earlybird-net --example release_key -- sign "$HOME\earlybird-release.key" earlybird.exe 0.3.0
+cargo run -p earlybird-net --example release_key -- sign "$HOME\earlybird-release.key" earlybird.exe 0.4.0
 ```
 
 Add that file to the draft, then publish it. Without it, copies say that the new version is not signed yet, and wait.

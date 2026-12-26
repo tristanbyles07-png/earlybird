@@ -15,7 +15,7 @@ No account. No subscription. Nothing to rent or host.
 
 One file. Run it, pick a name, invite a friend.
 
-[New in 0.3.0](#new-in-030) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
+[New in 0.4.0](#new-in-040) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
 [Guide](docs/guide.md) · [Privacy](docs/privacy.md)
 
 <img src="docs/images/home.png" width="860" alt="Home: a tall panel for each of three servers, each with a view of its own. In the one called Friends, two people sit on a wire at sunrise, because they are in voice">
@@ -30,80 +30,76 @@ picture. Only what a friend missed while they were away waits online, locked so 
 > This is an early version, made for small groups of friends. It has not had an independent security review.
 > [What is protected, and what is not](docs/privacy.md).
 
-## New in 0.3.0
+## New in 0.4.0
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/bird.png" alt="Settings called Your bird: a bird on a wire at sunrise, with kinds, colours and hats to choose from">
-<h3>You are a bird</h3>
-Eight kinds, with colours, eyes, beaks, hats and glasses to choose from. It sleeps while you are away, and covers its eyes
-when you do not want to be disturbed. Rather show a photo? You can.
+<img src="docs/images/private.png" alt="A server with a conversation about a film, and at the right edge a private one with Bo. Below the last message it says: Seen today">
+<h3>Private messages beside a server</h3>
+They slide in at the right edge, and everything else makes room. Stay in your server and answer a friend. Below what you
+wrote, you see who has read it, and when.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/lounge.png" alt="A voice channel: three birds on a wire over hills at sunrise, each with a name and whether they talk">
-<h3>A place to talk</h3>
-A voice channel has a page of its own, with everybody on a wire. That is also where you watch and share screens, with the
-chat beside it if you like.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/chat.png" alt="A conversation about a film night. A message that tags Ada has a golden edge">
-<h3>See it in the chat</h3>
-Pictures show in the conversation, and GIFs play. Paste a screenshot with Ctrl+V. Search all that was said with Ctrl+F,
-and pin what everyone should find again.
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/go-live.png" alt="A window to choose what to share: a film, a screen, and how sharp and smooth">
-<h3>Your screen, or your camera</h3>
-A small preview shows what others see while you share. And your voice can wait for a key, whichever program is in front.
+<img src="docs/images/simple.png" alt="The look called Simple: a purple window with a conversation, and one light line to write in">
+<h3>Simple has ideas of its own</h3>
+Each server fills the window with its colour. One line to write in, up to six conversations side by side, and a Home that
+shows all you have not read, to answer right there.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/watching.png" alt="A friend's shared screen in the middle of the window, showing a film">
-<h3>Watch together, in the app</h3>
-A friend's screen opens where the call is. F11 fills yours with it, and one button gives it a window of its own. Its
-sound leaves calls out: yours, and those in Discord and other apps for calls.
+<img src="docs/images/right-click.png" alt="A menu for a voice channel: leave the call, mute, notifications, your microphone, rename">
+<h3>Right-click anything</h3>
+A server, a channel, a friend, a message. Mute a place for a while, mark it as unread, or turn one person down for
+yourself. Owners can delete a server there too.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/day.png" alt="A server called Friends by day: a pale sky over hills, and a conversation in the middle">
-<h3>A look of its own</h3>
-Every server has a view and fills the window, by night or by day, or as Windows is set. Prefer plain
-colours, and conversations side by side? <a href="docs/images/simple.png">Simple</a> is one switch away.
+<img src="docs/images/keys.png" alt="Settings called Key binds: a list of what keys do, with a button for each">
+<h3>Your own keys</h3>
+Mute, deafen or leave with any key you like, also while a game is in front. The buttons on the side of a mouse go back
+and forward.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/views.png" alt="Views for a server to choose from: hills, peaks, rooftops, northern lights, a city, the sea, a desert, blossoms, palms">
+<h3>Six more views</h3>
+A desert, blossoms, a lagoon, cabins in the snow, balloons, and the Earth from the moon. That makes twelve for your
+servers.
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/ease.png" alt="Settings called Ease of use: sizes from 80 to 200 percent, stronger contrast, less motion">
+<h3>Easier for everyone</h3>
+Everything from 80 to 200 % of its size, stronger contrast, less motion, and all of it without a mouse. A line shows from
+where on a conversation is new.
 </td>
 </tr>
 </table>
 
-**Locked on your disk.** Messages, pictures and settings are locked now, so that a copy of your data folder shows nobody what
-was said. The first start locks what you have. Older versions cannot open the folder after that.
-
-**Nobody misses anything.** What you say now reaches friends who were away, even if you have left by the time they come back,
-and so do files up to 100 MB. They wait in a [mailbox](docs/mailbox.md), locked on your PC before they leave it, and are
-deleted there once your friends have them, or after 30 days. The mailbox is for the people around whoever publishes
-Earlybird: friends, friends of friends, and people on the same servers. For anyone else, things arrive once both are online.
-
 All that is new is in the [changelog](CHANGELOG.md).
 
-<sub>This page is about 0.3.0. The download badge at the top says which version you get. 0.3.0, 0.2.1, 0.2.0 and 0.1.1 work
-together.</sub>
+<sub>This page is about 0.4.0. The download badge at the top says which version you get. 0.4.0, 0.3.0, 0.2.1, 0.2.0 and 0.1.1
+work together, but older ones do not have what is new. Coming from 0.2.1 or older, what you have is locked on your disk at
+the first start, and older versions cannot open it after that.</sub>
 
 ## Everything it does
 
 | | |
 |---|---|
 | **Servers and channels** | Replies, reactions, threads, tags, editing, code blocks and unread markers. Private channels, encrypted for the people in them |
-| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a locked mailbox |
+| **Being a bird** | [Eight kinds](docs/images/bird.png), with colours, hats and glasses to choose from. It sleeps while you are away, and covers its eyes when you do not want to be disturbed. A photo works too |
+| **In the chat** | [Pictures and GIFs](docs/images/chat.png) in the conversation, screenshots with Ctrl+V, a search over all that was said, and pinned messages |
+| **Private messages** | One to one or in a group of up to 25, end-to-end encrypted. If a friend is away, it waits for them in a [locked mailbox](docs/mailbox.md) |
 | **Files and folders** | [Any size](docs/images/files.png), dragged into the chat and sent straight from your PC. Up to 100 MB also waits, locked, for friends who are away. A download that stops goes on where it was |
 | **Voice** | [Click a channel to join](docs/images/lounge.png). Full-range sound at 256 kbit/s, noise cancelling, and a volume for each person |
-| **Screen sharing** | [A screen or one window](docs/images/go-live.png), with its sound, at up to 1440p and 60 frames a second. It uses your graphics card, and adapts when a connection cannot keep up |
+| **Screen sharing** | [A screen or one window](docs/images/go-live.png), with its sound, at up to 1440p and 60 frames a second. It uses your graphics card, and adapts when a connection cannot keep up. Friends [watch it in the app](docs/images/watching.png), where the call is |
 | **All at once** | Files make room for calls and streams on the same connection. On five made-up home connections, streams kept 59 to 60 pictures a second meanwhile. [Measurements](docs/development.md#measured) |
 | **Roles** | [A name, a colour or two](docs/images/role.png), what its people may do, and a place of its own in the member list |
-| **Making it yours** | Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and for Simple themes that set every colour |
+| **Making it yours** | A view for each server, by night or [by day](docs/images/day.png). Moving profile photos and banners, custom emoji and stickers, a soundboard, sound packs, and for Simple themes that set every colour |
 | **Getting together** | Events with reminders, guests who join one call with a code, and a look around a server before joining |
 | **Keeping order** | Rules, kicking and banning with a reason, a message filter, and more than one owner |
-| **Yours to keep** | It opens where you left it, with what you had half written. A server can be saved as a file, and a backup of who you are only opens with your passphrase |
+| **Yours to keep** | Messages, pictures and settings are locked on your disk. It opens where you left it, with what you had half written. A server can be saved as a file, and a backup of who you are only opens with your passphrase |
 | **A real desktop app** | Written in Rust and drawn by your graphics card, with no web browser inside. New versions come in a pop-up, with one click |
 
 ## How it compares

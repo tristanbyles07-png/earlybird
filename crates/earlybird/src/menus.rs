@@ -601,6 +601,7 @@ fn quick(app: &Entity<Earlybird>, id: EventId) -> PopupMenuItem {
             div()
                 .id(("react", n))
                 .aria_label(format!("React with {emoji}"))
+                .test_support()
                 .flex_1()
                 .h(px(36.))
                 .flex()
