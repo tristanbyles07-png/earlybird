@@ -28,6 +28,7 @@ mod larger;
 mod looks;
 mod members;
 mod memory;
+mod menus;
 mod mirror;
 mod model;
 mod mood;
@@ -38,6 +39,7 @@ mod part;
 mod pictures;
 mod popout;
 mod profile;
+mod reading;
 mod replies;
 mod roles;
 mod screen;
@@ -94,9 +96,18 @@ actions!(
         ToggleShare,
         PopOut,
         FillScreen,
-        LeaveFullScreen
+        LeaveFullScreen,
+        NextNew,
+        PreviousNew,
+        MarkRead,
+        ShowShortcuts
     ]
 );
+
+/// Goes to one of our servers, counted from 1, or home with 0.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = earlybird, no_json)]
+struct GoTo(usize);
 
 /// Where this copy keeps its identity and messages.
 fn data_dir() -> PathBuf {
@@ -155,6 +166,11 @@ fn main() {
             KeyBinding::new("ctrl-f", SearchMessages, None),
             KeyBinding::new("alt-down", NextChannel, None),
             KeyBinding::new("alt-up", PreviousChannel, None),
+            KeyBinding::new("alt-shift-down", NextNew, None),
+            KeyBinding::new("alt-shift-up", PreviousNew, None),
+            KeyBinding::new("shift-escape", MarkRead, None),
+            KeyBinding::new("ctrl-/", ShowShortcuts, None),
+            KeyBinding::new("f1", ShowShortcuts, None),
             KeyBinding::new("ctrl-u", ToggleMembers, None),
             KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("ctrl-shift-m", ToggleMute, None),
@@ -164,6 +180,9 @@ fn main() {
             KeyBinding::new("f11", FillScreen, None),
             KeyBinding::new("escape", LeaveFullScreen, Some("Earlybird")),
         ]);
+        let numbers =
+            ["ctrl-0", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
+        cx.bind_keys(numbers.into_iter().enumerate().map(|(n, keys)| KeyBinding::new(keys, GoTo(n), None)));
         // The other windows only show what the main one has.
         let main_window = Rc::new(Cell::new(None));
         let closing = main_window.clone();

@@ -13,7 +13,7 @@ use gpui_kit::component::{Disableable, Icon, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{BACKED_UP, Earlybird};
+use crate::app::{BACKED_UP, Earlybird, unread};
 use crate::design::{corner, is_skies, letters};
 use crate::home::way;
 use crate::model::Who;
@@ -595,6 +595,8 @@ struct Found {
     /// What it belongs to.
     on: String,
     icon: IconName,
+    /// How much is new there.
+    new: usize,
 }
 
 impl Found {
@@ -624,6 +626,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
             name: c.name.clone(),
             on: state.name.clone(),
             icon: channels::icon_of(c),
+            new: unread(&node, server, &c.id),
         })
     });
     let talks = node.talks().into_iter().map(|id| Found {
@@ -631,6 +634,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
         name: talks::title(&node, &id),
         on: "Private".into(),
         icon: IconName::Lock,
+        new: unread(&node, &id, &id),
     });
     let mut found: Vec<_> = channels.chain(talks).collect();
     // Whoever has a conversation with us is among those already.
@@ -644,12 +648,14 @@ fn everything(app: &Earlybird) -> Vec<Found> {
         name: who.name.to_string(),
         on: "Write to them".into(),
         icon: IconName::User,
+        new: 0,
     }));
     found.extend(Section::ALL.into_iter().map(|(section, icon, name)| Found {
         goal: Goal::Page(Place::App(section)),
         name: name.into(),
         on: "Settings".into(),
         icon,
+        new: 0,
     }));
     found.extend(states.iter().flat_map(|(server, state)| {
         let shown = Page::ALL.into_iter().filter(|(page, ..)| page.is_shown(&node, app.sight, server));
@@ -658,6 +664,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
             name: name.into(),
             on: format!("{} settings", state.name),
             icon,
+            new: 0,
         })
     }));
     found
@@ -684,6 +691,10 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
                 further.push(one);
             }
         }
+        if query.is_empty() {
+            // Where something is new is where one most likely wants to go.
+            found.sort_by_key(|one| one.new == 0);
+        }
         found.extend(further);
         found.truncate(MOST);
         let first = found.first().map(|one| one.go(&entity));
@@ -699,6 +710,7 @@ pub fn quick_switch(app: &mut Earlybird, window: &mut Window, cx: &mut Context<E
                     .aria_label(format!("{} on {}", one.name, one.on))
                     .test_support()
                     .child(div().flex_none().text_size(letters(12., cx)).text_color(p.secondary).child(one.on.clone()))
+                    .when(one.new > 0, |this| this.child(sidebar::count_badge(one.new, cx)))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         go(window, cx);

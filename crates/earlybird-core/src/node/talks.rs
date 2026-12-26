@@ -104,10 +104,31 @@ impl Node {
     /// The conversations we are in, the one with the latest news first.
     pub fn talks(&self) -> Vec<TalkId> {
         let me = self.me();
-        let open = |talk: &Talk| talk.people().contains(&me) && !talk.about().closed;
+        // The channels of a server that was deleted may still arrive from those who have not heard of it.
+        let ended = |talk: &Talk| talk.is_channel() && talk.home().is_some_and(|home| self.is_deleted(&home));
+        let open = |talk: &Talk| talk.people().contains(&me) && !talk.about().closed && !ended(talk);
         let mut mine: Vec<_> = self.talks.all.iter().filter(|(_, talk)| open(talk)).collect();
         mine.sort_by_key(|(id, talk)| (std::cmp::Reverse(talk.latest()), **id));
         mine.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Forgets the private channels of a server.
+    pub(super) fn forget_channels_of(&mut self, server: &ServerId) -> Result<()> {
+        let theirs = self.talks.all.iter().filter(|(_, talk)| talk.is_channel() && talk.home() == Some(*server));
+        let theirs: BTreeSet<TalkId> = theirs.map(|(id, _)| *id).collect();
+        if theirs.is_empty() {
+            return Ok(());
+        }
+        let events: Vec<EventId> =
+            self.talks.filed.iter().filter(|(_, talk)| theirs.contains(*talk)).map(|(id, _)| *id).collect();
+        self.store.remove_talk_events(&events)?;
+        for id in &events {
+            self.talks.filed.remove(id);
+            self.talks.owed.remove(id);
+            self.talks.placed.remove(id);
+        }
+        self.talks.all.retain(|id, _| !theirs.contains(id));
+        Ok(())
     }
 
     pub fn talk(&self, id: &TalkId) -> Option<&Talk> {

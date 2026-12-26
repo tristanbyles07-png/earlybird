@@ -88,6 +88,10 @@ name = "looks"
 required-features = ["driver"]
 
 [[test]]
+name = "menus"
+required-features = ["driver"]
+
+[[test]]
 name = "memory"
 required-features = ["driver"]
 

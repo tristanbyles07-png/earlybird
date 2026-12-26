@@ -346,13 +346,17 @@ struct Offer {
     app: Entity<Earlybird>,
     archive: Option<Arc<Archive>>,
     name: Entity<InputState>,
-    /// Whether we were on it.
+    /// Whether we were on it, and it was not deleted since.
     ours: bool,
     problem: Option<SharedString>,
 }
 
 fn offer(app: &mut Earlybird, archive: Archive, window: &mut Window, cx: &mut Context<Earlybird>) {
-    let ours = archive.state().members.contains_key(&app.client.node().me());
+    let ours = {
+        let node = app.client.node();
+        let deleted = node.server(&archive.state().id).is_some_and(|state| state.deleted.is_some());
+        !deleted && archive.state().members.contains_key(&node.me())
+    };
     let app = cx.entity();
     let name = archive.state().name.clone();
     let offer = cx.new(|cx| {

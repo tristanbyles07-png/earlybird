@@ -97,6 +97,12 @@ does not.
   the file, such as where a photo was taken, stay with you.
 - **Copies stay made:** deleting, kicking or banning stops well-behaved copies
   from showing or sending things. It cannot erase what someone already received.
+- **A deleted server** is gone from everyone's screen, and its messages are removed from
+  their copies. How it was set up stays there, locked and out of sight: its name, its people
+  and roles, and what its channels were called. Without that, friends who were away could not
+  check that an owner deleted it. Version 0.3.0 and older removes nothing, and saved files stay.
+  If the last thing somebody did on a server was to write a message, that one message stays on
+  their own PC too, locked in the same way.
 - **What others can make you keep** has limits, so that a hostile member cannot
   fill your disk. From one person that is 16 MB of a day's messages, and 128 MB on
   one server in all. The pictures, emoji and sounds of one server get 256 MB. With

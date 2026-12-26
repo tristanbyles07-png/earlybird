@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use crate::app::Earlybird;
 use crate::design::{corner, letters};
+use crate::menus;
 use crate::model::Who;
 use crate::profile::{self, Pointed, badge, face_and_sign};
 use crate::roles::{self, Tint, tinted};
@@ -38,7 +39,7 @@ fn person(
     let photo = face_and_sign(app, &who, 32., app.pointed == Some(at), p.sidebar, cx);
     let doing = app.doing(&key).filter(|_| online);
     let name = tinted(&who.name, who.tint, cx);
-    div()
+    let row = div()
         .id(("member", index))
         .aria_label(format!("Member {}", who.name))
         .test_support()
@@ -81,7 +82,8 @@ fn person(
                         .text_color(p.muted)
                         .child(doing)
                 })),
-        )
+        );
+    menus::on_person(row, server, key, cx)
 }
 
 /// People listed under the same words.

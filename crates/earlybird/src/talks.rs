@@ -13,12 +13,12 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, tagged, unread};
 use crate::design::{corner, letters};
-use crate::dialogs;
 use crate::model::Who;
 use crate::profile::{face, face_and_sign, small_heading};
 use crate::roles::Sight;
 use crate::sidebar::{count_badge, tag_badge, tool};
 use crate::theme::palette;
+use crate::{dialogs, menus};
 
 /// The server a group is shown with, if we are on it.
 pub fn home_of(node: &Node, talk: &TalkId) -> Option<ServerId> {
@@ -183,7 +183,7 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
     let below = (people > 2).then(|| {
         div().text_size(letters(12., cx)).line_height(px(15.)).text_color(p.muted).child(format!("{people} people"))
     });
-    div()
+    let row = div()
         .id(("talk", n))
         .aria_label(format!("Conversation {name}"))
         .test_support()
@@ -205,8 +205,8 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .child(picture)
         .child(div().flex_1().min_w_0().child(div().truncate().line_height(px(18.)).child(name)).children(below))
         .when(tagged, |this| this.child(tag_badge(cx)))
-        .when(new > 0, |this| this.child(count_badge(new, cx)))
-        .into_any_element()
+        .when(new > 0, |this| this.child(count_badge(new, cx)));
+    menus::on_channel(row, id, id, cx).into_any_element()
 }
 
 /// What can be done with an open group, for the bar above it.

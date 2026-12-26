@@ -16,8 +16,9 @@ use crate::design::style;
 use crate::friends::Tab;
 use crate::model::Who;
 use crate::pages::{Page, Place};
+use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::theme::palette;
-use crate::{channels, dialogs, events, friends, roles, talks};
+use crate::{channels, dialogs, events, friends, reading, roles, talks};
 
 const WIDE: f32 = 408.;
 const FROM_TOP: f32 = 6.;
@@ -46,7 +47,7 @@ fn row(
     aside: Option<String>,
     act: Act,
     cx: &mut Context<Earlybird>,
-) -> AnyElement {
+) -> impl IntoElement + Styled + use<> {
     let p = palette(cx);
     div()
         .id(id)
@@ -63,7 +64,7 @@ fn row(
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.bright)
-        .child(Icon::new(icon).size(px(20.)).text_color(p.bright))
+        .child(Icon::new(icon).size(px(20.)))
         .child(div().flex_none().child(label))
         .child(
             div()
@@ -80,7 +81,6 @@ fn row(
             close(app, cx);
             act(app, window, cx);
         }))
-        .into_any_element()
 }
 
 /// Another place to go to, with its view.
@@ -211,48 +211,101 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
             let node = app.client.node();
             (roles::may(&node, app.sight, &server, Power::Channels), events::next(&node, &server))
         };
-        rows.push(row(
-            "menu-events",
-            IconName::Calendar,
-            "Events",
-            next,
-            |app, window, cx| {
-                go(app, Page::Events, window, cx);
-            },
-            cx,
-        ));
-        if may_add {
-            rows.push(row(
-                "menu-channel",
-                IconName::Plus,
-                "Add a channel",
-                None,
+        if reading::news_on(app, &server) > 0 {
+            rows.push(
+                row(
+                    "menu-read",
+                    IconName::CheckCheck,
+                    "Mark as read",
+                    None,
+                    |app, window, cx| {
+                        if let Some(server) = app.beside() {
+                            app.read_server(server, window, cx);
+                        }
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(
+            row(
+                "menu-events",
+                IconName::Calendar,
+                "Events",
+                next,
                 |app, window, cx| {
-                    channels::create(app, false, window, cx);
+                    go(app, Page::Events, window, cx);
                 },
                 cx,
-            ));
+            )
+            .into_any_element(),
+        );
+        if may_add {
+            rows.push(
+                row(
+                    "menu-channel",
+                    IconName::Plus,
+                    "Add a channel",
+                    None,
+                    |app, window, cx| {
+                        channels::create(app, false, window, cx);
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        rows.push(row(
-            "menu-extras",
-            IconName::FaceSlightlySmiling,
-            "Emoji, stickers and sounds",
-            None,
-            |app, window, cx| {
-                go(app, Page::Extras, window, cx);
-            },
-            cx,
-        ));
-        rows.push(row(
-            "menu-about",
-            IconName::BookOpen,
-            "About and rules",
-            None,
-            |app, window, cx| {
-                go(app, Page::About, window, cx);
-            },
-            cx,
-        ));
+        rows.push(
+            row(
+                "menu-extras",
+                IconName::FaceSlightlySmiling,
+                "Emoji, stickers and sounds",
+                None,
+                |app, window, cx| {
+                    go(app, Page::Extras, window, cx);
+                },
+                cx,
+            )
+            .into_any_element(),
+        );
+        rows.push(
+            row(
+                "menu-about",
+                IconName::BookOpen,
+                "About and rules",
+                None,
+                |app, window, cx| {
+                    go(app, Page::About, window, cx);
+                },
+                cx,
+            )
+            .into_any_element(),
+        );
+        if may_leave(app, &server) {
+            let leave: Act = |app, window, cx| {
+                if let Some(server) = app.beside() {
+                    confirm_leaving(server, window, cx);
+                }
+            };
+            rows.push(
+                row("menu-leave", IconName::LogOut, "Leave server", None, leave, cx)
+                    .text_color(p.danger)
+                    .into_any_element(),
+            );
+        }
+        if may_delete(app, &server) {
+            let delete: Act = |app, window, cx| {
+                if let Some(server) = app.beside() {
+                    confirm_deleting(app, server, window, cx);
+                }
+            };
+            rows.push(
+                row("menu-delete", IconName::Trash, "Delete server", None, delete, cx)
+                    .text_color(p.danger)
+                    .into_any_element(),
+            );
+        }
         div()
             .flex()
             .gap(px(10.))

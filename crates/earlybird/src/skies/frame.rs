@@ -17,7 +17,7 @@ use crate::model::Who;
 use crate::pages::{self, Place};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::theme::palette;
-use crate::{birds, channels, chat, dialogs, friends, talks};
+use crate::{birds, channels, chat, dialogs, friends, menus, talks};
 
 /// How high the bar across the top is.
 pub const TOP: f32 = 84.;
@@ -202,6 +202,7 @@ fn top(app: &mut Earlybird, at_home: bool, cx: &mut Context<Earlybird>) -> Div {
             app.rail.slide(!app.rail.is_out());
             cx.notify();
         }));
+    let crow = menus::on_home(crow, cx);
     let rail = if at_home { None } else { rail::rail(app, cx) };
     let out = app.rail.is_out();
     let name = if out && let Some(rail) = rail {

@@ -18,7 +18,7 @@ use crate::friends::Tab;
 use crate::order::movable;
 use crate::replies::{self, LINE, Last, WHO};
 use crate::voice::occupants;
-use crate::{channels, dialogs, talks};
+use crate::{channels, dialogs, menus, talks};
 
 const GAP: f32 = 12.;
 /// How wide our own panel is.
@@ -281,7 +281,7 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         .test_support()
         .cursor_pointer()
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(server, window, cx)));
-    movable(panel, server, &name, view, cx).into_any_element()
+    menus::on_server(movable(panel, server, &name, view, cx), server, cx).into_any_element()
 }
 
 /// A server that nobody could let us into yet.

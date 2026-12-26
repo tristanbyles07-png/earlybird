@@ -1,6 +1,6 @@
 //! The middle column: the channel's messages and the box you write in.
 
-use earlybird_core::{ChannelKind, Custom, Piece, ServerId, pieces};
+use earlybird_core::{ChannelKind, Custom, EventId, Piece, ServerId, pieces};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -21,6 +21,7 @@ use crate::events;
 use crate::files;
 use crate::format::{day_label, hex, moment, time};
 use crate::gallery::Clock;
+use crate::menus;
 use crate::model::{self, MessageRow, Row};
 use crate::pages;
 use crate::profile::{self, Pointed, badge, face};
@@ -535,12 +536,12 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
     }
     let Said { words, cards, has_files, after } = said(app, m, cx);
     let threads = app.threads_here();
-    block
+    let block = block
         .children(words)
         .children(cards)
         .children(after)
-        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(-18.)).right_4()))
-        .into_any_element()
+        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(-18.)).right_4()));
+    menus::on_message(block, offered(app, m, !has_files, threads), cx).into_any_element()
 }
 
 /// A message in Skies: what others say on the left, with their photo, and what we say on the right.
@@ -634,7 +635,7 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
     let threads = app.threads_here();
     // Clear of the words, but over the name, which is on the other side.
     let up = if nameless { -28. } else { -16. };
-    div()
+    let row = div()
         .id(SharedString::from(hex(&id)))
         .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
         .test_support()
@@ -649,8 +650,8 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)))
         .children(photo)
         .child(column)
-        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(up)).right(px(EDGE))))
-        .into_any_element()
+        .when(pointed, |this| this.child(tools(app, m, !has_files, threads, cx).top(px(up)).right(px(EDGE))));
+    menus::on_message(row, offered(app, m, !has_files, threads), cx).into_any_element()
 }
 
 /// What is in a message, for either design to lay out.
@@ -793,6 +794,31 @@ fn reactions(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> Di
 }
 
 /// What can be done with a message, over its top edge while it is pointed at.
+pub fn confirm_deleting(message: EventId, window: &mut Window, cx: &mut Context<Earlybird>) {
+    dialogs::confirm(
+        "Delete this message?",
+        "It disappears for everyone who receives the deletion. Copies already made stay made.",
+        "Delete",
+        move |app, window, cx| app.delete(message, window, cx),
+        window,
+        cx,
+    );
+}
+
+/// What a right click on a message offers: the same as its tools.
+fn offered(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool) -> menus::Said {
+    menus::Said {
+        id: m.id,
+        text: app.in_words(&m.text).into(),
+        pinned: m.pinned,
+        thread: m.thread.is_some(),
+        may_pin: m.can_pin,
+        may_start_thread: threads,
+        may_edit: m.mine && can_edit,
+        may_delete: m.can_delete,
+    }
+}
+
 fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mut Context<Earlybird>) -> Stateful<Div> {
     let p = palette(cx);
     let id = m.id;
@@ -850,18 +876,10 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
             .on_click(cx.listener(move |app, _, window, cx| app.start_edit(id, window, cx)))
     });
     let delete = m.can_delete.then(|| {
-        tool("delete", IconName::Trash, "Delete").small().text_color(p.danger).on_click(cx.listener(
-            move |_, _, window, cx| {
-                dialogs::confirm(
-                    "Delete this message?",
-                    "It disappears for everyone who receives the deletion. Copies already made stay made.",
-                    "Delete",
-                    move |app, window, cx| app.delete(id, window, cx),
-                    window,
-                    cx,
-                );
-            },
-        ))
+        tool("delete", IconName::Trash, "Delete")
+            .small()
+            .text_color(p.danger)
+            .on_click(cx.listener(move |_, _, window, cx| confirm_deleting(id, window, cx)))
     });
     tools
         .child(more)

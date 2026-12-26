@@ -67,6 +67,7 @@ impl Node {
                 data.add(id, body, event);
             }
             data.update(server, &ids);
+            self.clear_out(server)?;
             self.dress_talks();
             self.catch_up(&server)?;
         }
@@ -81,8 +82,8 @@ impl Node {
             let me = self.me();
             let state = &self.servers[&server].state;
             let member = state.members.contains_key(&me);
-            let dead =
-                invite.expires_ms < now_ms() || state.banned.contains(&me) || !state.still_good_for(&invite, &me);
+            let over = state.deleted.is_some() || invite.expires_ms < now_ms();
+            let dead = over || state.banned.contains(&me) || !state.still_good_for(&invite, &me);
             // Nobody joins without having been shown the rules.
             let unread = !state.rules.is_empty() && self.store.meta(&agreed_key(&server))?.is_none();
             if member || dead {
@@ -177,6 +178,6 @@ impl Node {
 }
 
 /// Whether someone who has all of these does not have that one.
-fn lacks(theirs: &VersionVector, body: &Body) -> bool {
+pub(super) fn lacks(theirs: &VersionVector, body: &Body) -> bool {
     body.seq > theirs.get(&body.author).copied().unwrap_or(0)
 }

@@ -244,7 +244,7 @@ fn a_server_has_all_its_settings_in_one_place() {
         open(&bo, page);
         bo.picture(&format!("reads-{}", page.to_lowercase().replace([' ', ','], "-")));
     }
-    for page in ["Name and view", "Channels", "Message filter"] {
+    for page in ["Name and view", "Channels", "Message filter", "Delete"] {
         assert!(!bo.shows(page), "{page} is not for Bo");
     }
     assert!(bo.part("new-role").is_none() && bo.part("save-about").is_none());

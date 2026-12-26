@@ -18,11 +18,11 @@ use crate::model::Who;
 use crate::order::movable;
 use crate::pages::{self, Page, Place};
 use crate::profile::{self, Pointed, face_and_sign};
-use crate::server::{confirm_leaving, may_leave};
+use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::settings::Section;
 use crate::skies::view::View;
 use crate::theme::palette;
-use crate::{about, channels, dialogs, events, friends, roles, talks, voice};
+use crate::{about, channels, dialogs, events, friends, menus, reading, roles, talks, voice};
 
 /// How high the bar across the top of each column is.
 pub const HEADER: f32 = 48.;
@@ -249,7 +249,7 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
             .aria_label(format!("Server {name}"))
             .test_support()
             .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));
-        list = list.child(movable(tile, id, name, *view, cx));
+        list = list.child(menus::on_server(movable(tile, id, name, *view, cx), id, cx));
     }
     for (index, id) in waiting.into_iter().enumerate() {
         let inside = div().bg(p.bg).child(Icon::new(IconName::Hourglass).size_5().text_color(p.muted));
@@ -273,6 +273,10 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
     );
 
     let home = app.crow(TILE, cx);
+    let home = tile("home", "Home", open.is_none(), at_home, home, cx)
+        .aria_label("Home")
+        .test_support()
+        .on_click(cx.listener(|app, _, window, cx| app.go_home(window, cx)));
     div()
         .w(px(RAIL))
         .h_full()
@@ -282,12 +286,7 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
         .gap_2()
         .pt_1()
         .bg(p.rail)
-        .child(
-            tile("home", "Home", open.is_none(), at_home, home, cx)
-                .aria_label("Home")
-                .test_support()
-                .on_click(cx.listener(|app, _, window, cx| app.go_home(window, cx))),
-        )
+        .child(menus::on_home(home, cx))
         .child(div().flex_none().w(px(32.)).h(px(2.)).rounded_full().bg(p.border))
         .child(list)
 }
@@ -418,10 +417,11 @@ struct May {
     channels: bool,
     /// Its last owner stays.
     leave: bool,
+    delete: bool,
 }
 
 /// The server's name, which opens what can be done with it.
-fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlybird>) -> AnyElement {
+fn server_menu(server: ServerId, name: String, new: bool, may: May, cx: &mut Context<Earlybird>) -> AnyElement {
     type Act = fn(&mut Earlybird, ServerId, &mut Window, &mut Context<Earlybird>);
     let p = palette(cx);
     let app = cx.entity();
@@ -444,17 +444,21 @@ fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlyb
         let item = |label: &'static str, icon: IconName, act: Act| {
             let app = app.clone();
             PopupMenuItem::new(label)
-                .icon(Icon::new(icon))
+                .icon(menus::roomy(icon))
                 .on_click(move |_, window, cx| app.update(cx, |app, cx| act(app, server, window, cx)))
         };
         let page = |label: &'static str, icon: IconName, page: Page| {
             let app = app.clone();
-            PopupMenuItem::new(label).icon(Icon::new(icon)).on_click(move |_, window, cx| {
+            PopupMenuItem::new(label).icon(menus::roomy(icon)).on_click(move |_, window, cx| {
                 app.update(cx, |app, cx| app.open_page(Place::Server(server, page), window, cx));
             })
         };
+        let read = item("Mark as read", IconName::CheckCheck, |app, server, window, cx| {
+            app.read_server(server, window, cx);
+        });
         let mut menu = menu
             .min_w(px(200.))
+            .when(new, |menu| menu.item(read))
             .item(item("Invite people", IconName::UserPlus, dialogs::invite))
             .item(item("Server settings", IconName::SlidersHorizontal, Earlybird::open_server_settings))
             .item(page("Events", IconName::Calendar, Page::Events))
@@ -476,9 +480,16 @@ fn server_menu(server: ServerId, name: String, may: May, cx: &mut Context<Earlyb
             menu = menu.item(page("Message filter", IconName::ShieldCheck, Page::Filter));
         }
         menu = menu.item(item("Save to a file", IconName::Archive, about::save));
+        if may.leave || may.delete {
+            menu = menu.separator();
+        }
         if may.leave {
             let leave: Act = |_, server, window, cx| confirm_leaving(server, window, cx);
-            menu = menu.separator().item(item("Leave server", IconName::LogOut, leave).danger());
+            menu = menu.item(item("Leave server", IconName::LogOut, leave).danger());
+        }
+        if may.delete {
+            let delete: Act = |app, server, window, cx| confirm_deleting(app, server, window, cx);
+            menu = menu.item(item("Delete server", IconName::Trash, delete).danger());
         }
         menu
     });
@@ -507,17 +518,16 @@ fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Early
     let open = app.reading() == Some(id);
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let row = div().relative().px_2().when(thread, |this| this.pl_6());
-    row.when(new > 0 && !open, |this| this.child(mark(8., 32., cx))).child(
-        place(("channel", index), icon, name, open, new > 0, cx)
-            .aria_label(label)
-            .test_support()
-            .on_click(cx.listener(move |app, _, window, cx| {
-                // A group or private channel shown here may be what is open.
-                app.open_channel(server, id, window, cx);
-            }))
-            .when(tagged, |this| this.child(tag_badge(cx)))
-            .when(new > 0, |this| this.child(count_badge(new, cx))),
-    )
+    let line = place(("channel", index), icon, name, open, new > 0, cx)
+        .aria_label(label)
+        .test_support()
+        .on_click(cx.listener(move |app, _, window, cx| {
+            // A group or private channel shown here may be what is open.
+            app.open_channel(server, id, window, cx);
+        }))
+        .when(tagged, |this| this.child(tag_badge(cx)))
+        .when(new > 0, |this| this.child(count_badge(new, cx)));
+    row.when(new > 0 && !open, |this| this.child(mark(8., 32., cx))).child(menus::on_channel(line, server, id, cx))
 }
 
 pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
@@ -525,7 +535,8 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
     let header =
         div().h(px(HEADER)).flex_none().px_2().flex().items_center().gap_1().border_b_1().border_color(p.shade);
     let in_use = channels::rooms_in_use(app, server);
-    let leave = may_leave(app, &server);
+    let (leave, delete) = (may_leave(app, &server), may_delete(app, &server));
+    let new = reading::news_on(app, &server) > 0;
     let node = app.client.node();
     let me = node.me();
     let Some(state) = node.server(&server).filter(|s| s.members.contains_key(&me)) else {
@@ -537,6 +548,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         rules: roles::may(&node, app.sight, &server, Power::Rules),
         channels: roles::may(&node, app.sight, &server, Power::Channels),
         leave,
+        delete,
     };
     let title = state.name.clone();
     let public = channels::listed(&node, state, app.channel).into_iter().map(|c| Line {
@@ -611,7 +623,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         list = list.child(group("PRIVATE GROUPS", None, cx)).children(groups);
     }
 
-    let menu = server_menu(server, title, may, cx);
+    let menu = server_menu(server, title, new, may, cx);
     let header = header.child(div().flex_1().min_w_0().child(menu)).child(
         tool("invite", IconName::UserPlus, "Invite people")
             .on_click(cx.listener(move |app, _, window, cx| dialogs::invite(app, server, window, cx))),

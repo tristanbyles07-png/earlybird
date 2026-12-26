@@ -263,32 +263,44 @@ pub fn tools(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
                 .on_click(cx.listener(move |_, _, window, cx| list_threads(server, window, cx))),
         );
     }
-    let Some(channel) = app.channel.filter(|_| may) else { return tools };
-    tools.push(tool("rename-channel", IconName::Pencil, "Rename the channel").on_click(cx.listener(
-        move |_, _, window, cx| {
-            dialogs::form(
-                "Rename the channel",
-                "Everyone sees the new name.",
-                "channel-name",
-                "Rename",
-                move |app, name, window, cx| {
-                    let name = neat(name, false);
-                    let result = if private {
-                        app.client.arrange(|node| node.rename_group(server, &name))
-                    } else {
-                        app.client.act(server, |node| node.rename_channel(server, channel, &name))
-                    };
-                    app.report(result, window, cx)
-                },
-                window,
-                cx,
-            );
-        },
-    )));
-    tools.push(tool("remove-channel", IconName::Trash, "Remove the channel").on_click(
-        cx.listener(move |_, _, window, cx| confirm_removal(server, (!private).then_some(channel), window, cx)),
-    ));
+    let Some(channel) = app.channel.filter(|_| may).map(|channel| (!private).then_some(channel)) else { return tools };
+    tools.push(
+        tool("rename-channel", IconName::Pencil, "Rename the channel")
+            .on_click(cx.listener(move |app, _, window, cx| rename(app, server, channel, window, cx))),
+    );
+    tools.push(
+        tool("remove-channel", IconName::Trash, "Remove the channel")
+            .on_click(cx.listener(move |_, _, window, cx| confirm_removal(server, channel, window, cx))),
+    );
     tools
+}
+
+/// Asks for another name. Without a channel, `server` is a private channel itself.
+pub fn rename(
+    app: &Earlybird,
+    server: ServerId,
+    channel: Option<EventId>,
+    window: &mut Window,
+    cx: &mut Context<Earlybird>,
+) {
+    let kind = channel.and_then(|id| Some(app.client.node().server(&server)?.channel(&id)?.kind));
+    let voice = kind == Some(ChannelKind::Voice);
+    dialogs::form(
+        "Rename the channel",
+        "Everyone sees the new name.",
+        if voice { "Channel name" } else { "channel-name" },
+        "Rename",
+        move |app, name, window, cx| {
+            let name = neat(name, voice);
+            let result = match channel {
+                Some(channel) => app.client.act(server, |node| node.rename_channel(server, channel, &name)),
+                None => app.client.arrange(|node| node.rename_group(server, &name)),
+            };
+            app.report(result, window, cx)
+        },
+        window,
+        cx,
+    );
 }
 
 /// Asks once more, then removes a channel of a server. Without one, `server` is a private channel itself.

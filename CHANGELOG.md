@@ -8,9 +8,18 @@
   balloons in autumn, and the Earth from the moon. In the server's settings, under Name and view, and when you start one.
   Friends with an older version see one of the views they know instead
 - Your own messages can have the colours of the new views, and the new views can be behind your photo
+- An owner can delete a server for everyone, from its menu or its settings. You type its name first, as this cannot be
+  undone. Friends who are away lose it when they are next online. Those with 0.3.0 or older keep seeing it until they
+  update
+- Right-click a server, a channel, a voice channel, somebody or a message for what can be done with it
+- Mark a server, a channel or everything as read without opening it. Shift+Esc does it for the server you are on
+- More keys: Ctrl+1 to Ctrl+9 for your servers, Ctrl+0 for Home, Alt+Shift+Up and Down for the next place with something
+  new, and Ctrl+/ or F1 for the list of all of them
 
 ### Better
 
+- "Find anything" (Ctrl+K) starts with the places where something is new, and says how much
+- Leaving a server is in its menu in Skies too
 - What a bird wears no longer covers or cuts off something else: hats sit clear of glasses and eyebrows, a bow or a flower
   goes onto the hat, headphones follow the head, and the beak is in front of scarves, ties and glasses
 - Tall hats and feathers are seen in full where you choose them, in lists, and beside messages

@@ -436,6 +436,38 @@ fn a_private_message_reaches_someone_through_a_friend() {
 }
 
 #[test]
+fn a_deleted_server_goes_from_everyone_even_from_those_who_were_away() {
+    let (_a, ada) = person("Ada");
+    let (_b, bo) = person("Bo");
+    let (c, cy) = person("Cy");
+    let server = ada.create_server("Friends").unwrap();
+    join(&bo, &ada, server);
+    join(&cy, &ada, server);
+    let cy_key = key(&cy);
+    wait("Bo to know Cy", || bo.node().server(&server).is_some_and(|s| s.members.contains_key(&cy_key)));
+    // Those who meet know where to find each other later.
+    bo.arrange(|_| Ok(())).unwrap();
+    wait("Bo and Cy to meet", || bo.is_online(&cy_key) && cy.is_online(&key(&bo)));
+    bo.join_voice(server, lounge(&ada, server), false, false).unwrap();
+    drop(cy);
+    wait("Cy to be gone", || !ada.is_online(&cy_key) && !bo.is_online(&cy_key));
+    let invite = ada.invite_code(server).unwrap();
+    ada.act(server, |node| node.delete_server(server)).unwrap();
+    wait("Bo to hear of it", || bo.node().my_servers().is_empty());
+    wait("Bo to be out of voice", || bo.voice().is_none());
+    // An invite that was not used in time leads to the same news.
+    let (_d, dee) = person("Dee");
+    dee.join(&invite).unwrap();
+    wait("Dee to hear of it", || dee.node().server(&server).is_some_and(|state| state.deleted.is_some()));
+    assert!(dee.node().pending_invites().is_empty() && dee.node().my_servers().is_empty());
+    // Cy hears it from Bo, as Ada is away by then.
+    drop(ada);
+    let cy = open(c.path());
+    wait("Cy to hear of it", || cy.node().my_servers().is_empty());
+    assert!(cy.node().server(&server).is_some_and(|state| state.deleted.is_some()));
+}
+
+#[test]
 fn a_short_invite_is_enough_to_join() {
     let (a, ada) = person("Ada");
     let (_b, bo) = person("Bo");

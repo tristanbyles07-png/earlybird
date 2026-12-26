@@ -202,6 +202,17 @@ impl Store {
         Ok(events)
     }
 
+    pub fn remove_events(&self, server: &ServerId, ids: &[EventId]) -> Result<()> {
+        let all = self.db.unchecked_transaction()?;
+        {
+            let mut remove = all.prepare_cached("DELETE FROM events WHERE server = ?1 AND id = ?2")?;
+            for id in ids {
+                remove.execute(params![server, id])?;
+            }
+        }
+        Ok(all.commit()?)
+    }
+
     pub fn forget_events(&self, server: &ServerId) -> Result<()> {
         self.db.execute("DELETE FROM events WHERE server = ?1", [server])?;
         Ok(())
@@ -212,6 +223,16 @@ impl Store {
         for (id, event) in events {
             let locked = self.lock.lock_event("talks", id, event)?;
             all.execute("INSERT OR IGNORE INTO talks VALUES (?1, ?2, x'')", params![id, locked])?;
+        }
+        Ok(all.commit()?)
+    }
+
+    /// Removes events of talks, and what is noted about handing them over.
+    pub fn remove_talk_events(&self, ids: &[EventId]) -> Result<()> {
+        let all = self.db.unchecked_transaction()?;
+        for id in ids {
+            all.execute("DELETE FROM talks WHERE id = ?1", [id])?;
+            all.execute("DELETE FROM owed WHERE id = ?1", [id])?;
         }
         Ok(all.commit()?)
     }

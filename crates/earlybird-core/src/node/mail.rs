@@ -278,7 +278,7 @@ impl Node {
         let recent = data.events.iter_ids().rev().take_while(|((ts, _), _)| *ts > old);
         let mut ours: Vec<_> = recent.filter(|(_, body)| body.author == me).collect();
         ours.reverse();
-        let left = ours.last().is_some_and(|(_, body)| matches!(body.action, Action::Leave));
+        let left = ours.last().is_some_and(|(_, body)| matches!(body.action, Action::Leave | Action::DeleteServer));
         if ours.is_empty() || !(left || data.state.members.contains_key(&me)) {
             return;
         }
@@ -289,7 +289,8 @@ impl Node {
                 people.insert(removal.member, body.seq);
             }
         }
-        people.extend(data.state.members.keys().map(|key| (*key, u64::MAX)));
+        let told = data.state.deleted.iter().filter(|deleted| deleted.by == me).flat_map(|deleted| &deleted.people);
+        people.extend(data.state.members.keys().chain(told).map(|key| (*key, u64::MAX)));
         people.remove(&me);
         let known = self.mail.known.get(server);
         for (who, until) in people {

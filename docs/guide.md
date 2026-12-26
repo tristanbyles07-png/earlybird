@@ -37,8 +37,11 @@ Click the **server's name** for its menu: invite friends, see what is planned, a
 channel, or go straight to another server. **Server settings** has the rest, each
 thing on a page of its own. Everybody can read the roles, the people and the rules there.
 
+**Right-click** a server, a channel, somebody or a message to see what can be done with it:
+mark it as read, open it in a window of its own, rename it, reply, and so on.
+
 **Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
-page of the settings.
+page of the settings. Before you type, what is new comes first, with how much there is.
 
 **Ctrl+F** searches what was said, on every server and in every conversation you are in.
 What was said where you are comes first. It only looks on your PC.
@@ -106,6 +109,21 @@ be online, or someone who shares a server with you both. Friends on 0.1.1 do not
 
 Messages stay on your PC when you close Earlybird, private ones too. It opens again
 where you left it, with whatever you had not finished writing.
+
+### Leaving or deleting a server
+
+**Leave server** is in the server's menu. You need a new invite to come back, and what you
+said stays. The last owner cannot leave, but can make someone else an owner first.
+
+An owner can **delete** a server for everyone, from the same menu or its settings. You are
+asked for its name first, as this cannot be undone. Everyone's copy then removes what was
+said there, in private channels too, and the emoji and sounds. Private groups stay with
+the people in them.
+
+- Friends who are away lose it when they are next online, and hear that it was you.
+- A friend with version 0.3.0 or an older one keeps seeing it until they update.
+- A copy that somebody saved to a file is theirs to keep. It can start a new server like
+  the old one, without the people and messages.
 
 ### Tagging someone
 
@@ -314,8 +332,13 @@ installed apps: your identity, servers and messages stay on the PC.
 | Ctrl+K | Find a server, channel, person or setting |
 | Ctrl+F | Search what was said |
 | Alt+Up, Alt+Down | Previous or next channel |
+| Alt+Shift+Up, Alt+Shift+Down | Previous or next place with something new |
+| Ctrl+1 to Ctrl+9 | Your servers, in your order |
+| Ctrl+0 | Home |
+| Shift+Esc | Mark the whole server as read |
 | Ctrl+U | Show or hide the members |
 | Ctrl+Shift+M | Mute |
 | Ctrl+Shift+D | Deafen |
 | Ctrl+Shift+S | Share your screen, or stop |
 | Ctrl+, | Settings |
+| Ctrl+/ or F1 | All shortcuts |

@@ -185,7 +185,10 @@ impl Hub {
                     if !hints.is_empty() {
                         peer.frames.send(Frame::Peers(hints));
                     }
-                } else if let Some(history) = node.removal_history(&want.server, &from, &want.have) {
+                } else if let Some(history) = node
+                    .end_of(&want.server, &from, want.invite.as_ref(), &want.have)
+                    .or_else(|| node.removal_history(&want.server, &from, &want.have))
+                {
                     send_events(&peer.frames, want.server, history);
                 }
             }
@@ -266,7 +269,8 @@ impl Hub {
             if Some(*key) == except {
                 continue;
             }
-            if node.may_sync(&server, key, peer.invites.get(&server)) {
+            let invite = peer.invites.get(&server);
+            if node.may_sync(&server, key, invite) || node.is_to_hear_of_the_end(&server, key, invite) {
                 send_events(&peer.frames, server, events.to_vec());
                 continue;
             }

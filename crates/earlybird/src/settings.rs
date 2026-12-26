@@ -59,10 +59,15 @@ impl Section {
     ];
 }
 
-const SHORTCUTS: [(&str, &str); 12] = [
+const SHORTCUTS: [(&str, &str); 18] = [
     ("Ctrl+K", "Find a server, channel, person or setting"),
     ("Ctrl+F", "Search what was said"),
     ("Alt+↑   Alt+↓", "Channel above or below"),
+    ("Alt+Shift+↑   Alt+Shift+↓", "Next place with something new"),
+    ("Ctrl+1 to Ctrl+9", "Your servers, in your order"),
+    ("Ctrl+0", "Home"),
+    ("Shift+Esc", "Mark the whole server as read"),
+    ("Right click", "What can be done with a server, channel, person or message"),
     ("↑ in an empty box", "Edit your last message"),
     ("Esc", "Stop replying or editing"),
     ("Ctrl+U", "Show or hide members"),
@@ -72,6 +77,7 @@ const SHORTCUTS: [(&str, &str); 12] = [
     ("F11   Esc", "Watch a screen in full screen, and leave it"),
     ("Ctrl+Shift+O", "Open the conversation, or the screen you watch, in its own window"),
     ("Ctrl+,", "Settings"),
+    ("Ctrl+/   F1", "This list"),
 ];
 
 pub struct Settings {

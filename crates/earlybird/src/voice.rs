@@ -24,7 +24,7 @@ use crate::screen::{self, Sharing, Watching};
 use crate::settings::Section;
 use crate::sidebar::{place, tool};
 use crate::theme::palette;
-use crate::{dialogs, extras, pages};
+use crate::{dialogs, extras, menus, pages};
 
 /// Settings holding the chosen devices. Empty means the system's default.
 pub const INPUT: &str = "voice/input";
@@ -404,17 +404,11 @@ pub fn channel_rows(
     for (index, ((id, name), people)) in channels.into_iter().zip(people).enumerate() {
         let here = joined == Some((server, id));
         let label = format!("Voice channel {name}");
-        rows.push(
-            div()
-                .px_2()
-                .child(
-                    place(("voice", index), IconName::Volume2, name, here, false, cx)
-                        .aria_label(label)
-                        .test_support()
-                        .on_click(cx.listener(move |app, _, window, cx| app.join_voice(server, id, window, cx))),
-                )
-                .into_any_element(),
-        );
+        let line = place(("voice", index), IconName::Volume2, name, here, false, cx)
+            .aria_label(label)
+            .test_support()
+            .on_click(cx.listener(move |app, _, window, cx| app.join_voice(server, id, window, cx)));
+        rows.push(div().px_2().child(menus::on_room(line, server, id, cx)).into_any_element());
         for person in people {
             person_index += 1;
             rows.push(occupant(app, server, person, here, person_index, cx).into_any_element());

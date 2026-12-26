@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use earlybird_core::{
-    Backup, ChannelKind, EventId, Key, MAX_REPLIES, Message, Node, ServerId, ShareId, files_shared_in, now_ms,
+    Backup, ChannelKind, EventId, Key, MAX_REPLIES, Message, Node, ServerId, ServerState, ShareId, files_shared_in,
+    now_ms,
 };
 use earlybird_net::{Client, Reach, Update};
 use earlybird_voice::SoundCheck;
@@ -43,8 +44,8 @@ use crate::theme::Look;
 use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
-    FillScreen, LeaveFullScreen, NextChannel, OpenSettings, PopOut, PreviousChannel, QuickSwitch, SearchMessages,
-    ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
+    FillScreen, GoTo, LeaveFullScreen, MarkRead, NextChannel, NextNew, OpenSettings, PopOut, PreviousChannel,
+    PreviousNew, QuickSwitch, SearchMessages, ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare,
 };
 use crate::{channels, dialogs, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme};
 
@@ -183,6 +184,12 @@ fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
 fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
     let stored = |key: String| node.setting(&key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     stored(format!("read/{}", hex(channel))).max(stored(format!("joined/{}", hex(server))))
+}
+
+/// Says who ended a server, if someone did.
+fn deleted_by(state: &ServerState) -> Option<String> {
+    let deleted = state.deleted.as_ref()?;
+    Some(format!("{} was deleted by {}", state.name, state.name_of(&deleted.by)))
 }
 
 /// What others have said there since, the newest first.
@@ -509,12 +516,20 @@ impl Earlybird {
             let node = client.node();
             let mine = node.my_servers();
             let gone = self.member_of.iter().filter(|(id, _)| !mine.contains(id));
+            // One that we were still waiting to join, too.
+            let awaited = self.server.filter(|id| !mine.contains(id) && !self.member_of.contains_key(id));
+            let awaited = awaited.and_then(|id| node.server(&id)).filter(|_| self.main.is_none());
+            let awaited = awaited.filter(|state| state.deleted.as_ref().is_some_and(|end| end.by != node.me()));
             lost = gone
                 .map(|(id, name)| {
+                    if let Some(words) = node.server(id).and_then(deleted_by) {
+                        return words;
+                    }
                     let why = node.server(id).and_then(|state| state.reasons.get(&node.me()));
                     let why = why.map_or(String::new(), |why| format!(": “{why}”"));
                     format!("You are no longer a member of {name}{why}")
                 })
+                .chain(awaited.and_then(deleted_by))
                 .collect();
             let seen =
                 |(server, role): &(ServerId, EventId)| node.server(server).is_some_and(|s| s.role(role).is_some());
@@ -549,6 +564,8 @@ impl Earlybird {
         self.turn_page(window, cx);
         self.note_place();
         for message in lost {
+            #[cfg(feature = "driver")]
+            eprintln!("told: {message}");
             window.push_notification(Notification::warning(message).autohide(false), cx);
         }
         self.rebuild_rows();
@@ -1083,6 +1100,13 @@ impl Earlybird {
         self.report(result, window, cx);
     }
 
+    /// Deletes a server for everyone. That was asked before.
+    pub fn delete_server(&mut self, server: ServerId, window: &mut Window, cx: &mut Context<Self>) {
+        self.member_of.remove(&server);
+        let result = self.client.act(server, |node| node.delete_server(server));
+        self.report(result, window, cx);
+    }
+
     pub fn set_always_move(&mut self, always: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.always_move = always;
         let result = self.client.node().set_setting(ALWAYS_MOVE, if always { "on" } else { "off" });
@@ -1151,6 +1175,17 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &ToggleMembers, _, cx| this.toggle_members(cx)))
             .on_action(cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| this.step_channel(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextNew, window, cx| this.next_new(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousNew, window, cx| this.next_new(true, window, cx)))
+            .on_action(cx.listener(|this, to: &GoTo, window, cx| this.go_to(to.0, window, cx)))
+            .on_action(cx.listener(|this, _: &MarkRead, window, cx| {
+                if let Some(server) = this.beside() {
+                    this.read_server(server, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                this.open_page(Place::App(Section::Keys), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| this.toggle_deafen(cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))

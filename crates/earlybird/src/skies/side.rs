@@ -19,7 +19,7 @@ use crate::settings::Section;
 use crate::sidebar::{tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
-use crate::{birds, channels, events, friends, pages, roles, talks, voice};
+use crate::{birds, channels, events, friends, menus, pages, roles, talks, voice};
 
 /// How wide it is, up to where the conversation begins, and how much of that stays free on both sides.
 pub const WIDE: f32 = 284.;
@@ -219,7 +219,7 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
     let said = (new > 0).then(|| last_said(app, &server, &id)).flatten();
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let ink = Ink::behind(cx);
-    row(("channel", index), open, if said.is_some() { 60. } else { 46. }, ink, cx)
+    let line = row(("channel", index), open, if said.is_some() { 60. } else { 46. }, ink, cx)
         .aria_label(label)
         .test_support()
         .when(thread, |this| {
@@ -230,8 +230,8 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         .children(icon.map(|icon| Icon::new(icon).size(px(16.)).text_color(ink.soft)))
         .when(tagged && !open, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count(new, cx)))
-        .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)))
-        .into_any_element()
+        .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)));
+    menus::on_channel(line, server, id, cx).into_any_element()
 }
 
 /// The voice channels. A click joins, and opens the page of the one we are in.
@@ -257,12 +257,8 @@ fn voice_channels(
         let sign = |icon: IconName| Icon::new(icon).size(px(17.)).text_color(ink.soft).into_any_element();
         if people.is_empty() {
             let row = row(("voice", n), open, 46., ink, cx).aria_label(label).test_support();
-            rows.push(
-                row.child(words(name, None, false, ink))
-                    .child(sign(IconName::Volume2))
-                    .on_click(join)
-                    .into_any_element(),
-            );
+            let row = row.child(words(name, None, false, ink)).child(sign(IconName::Volume2)).on_click(join);
+            rows.push(menus::on_room(row, server, id, cx).into_any_element());
             continue;
         }
         let count = people.len();
@@ -273,22 +269,20 @@ fn voice_channels(
         let faces = faces(app, FACE, WIDE - 2. * EDGE - 28., ink.words, seats, from, cx);
         from += count;
         let top = div().h(px(40.)).flex().items_center().gap_2().child(words(name, Some(line), true, ink)).child(aside);
-        rows.push(
-            bubble(("voice", n), open, ink, cx)
-                .aria_label(label)
-                .test_support()
-                .pl(px(16.))
-                .pr(px(12.))
-                .pt(px(10.))
-                .pb(px(13.))
-                .flex()
-                .flex_col()
-                .gap(px(9.))
-                .on_click(join)
-                .child(top)
-                .child(faces)
-                .into_any_element(),
-        );
+        let row = bubble(("voice", n), open, ink, cx)
+            .aria_label(label)
+            .test_support()
+            .pl(px(16.))
+            .pr(px(12.))
+            .pt(px(10.))
+            .pb(px(13.))
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .on_click(join)
+            .child(top)
+            .child(faces);
+        rows.push(menus::on_room(row, server, id, cx).into_any_element());
     }
     rows
 }
@@ -397,15 +391,15 @@ pub fn talks_beside(
                 None => round(IconName::Users, 40., ink),
             };
             let said = last_said(app, &id, &id);
-            row(("talk", n), open, 60., ink, cx)
+            let row = row(("talk", n), open, 60., ink, cx)
                 .aria_label(format!("Conversation {}", talk.name))
                 .test_support()
                 .child(picture)
                 .child(words(talk.name, said, open || talk.new > 0, ink))
                 .when(talk.tagged, |this| this.child(tag_badge(cx)))
                 .when(talk.new > 0, |this| this.child(count(talk.new, cx)))
-                .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
-                .into_any_element()
+                .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));
+            menus::on_channel(row, id, id, cx).into_any_element()
         })
         .collect()
 }
