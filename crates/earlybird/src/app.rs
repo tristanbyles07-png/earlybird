@@ -562,6 +562,8 @@ impl Earlybird {
             .and_then(|(s, c)| client.node().server(&s)?.channel(&c).map(|c| (c.kind, c.name.clone())));
         let talk = self.server.filter(|id| client.node().talk(id).is_some());
         let placeholder = match (talk, name) {
+            // There is only little room, and its name is above it.
+            _ if self.chat_beside() => "Message".to_owned(),
             (Some(id), _) => talks::hint(&client.node(), &id),
             (None, Some((ChannelKind::Thread, name))) => format!("Message in {name}"),
             (None, Some((_, name))) => format!("Message #{name}"),

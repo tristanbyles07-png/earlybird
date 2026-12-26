@@ -69,7 +69,7 @@ pub fn face(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Contex
     let photo = who.pictures.photo.filter(|_| who.bird.is_none());
     let Some(id) = photo else { return birds::head(app, who, size, moving, cx) };
     let spot = if size > Spot::Row.width() { Spot::Photo } else { Spot::Row };
-    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
+    let shown = Shown { size, whole: false, over: false, moving, ink: style(cx).ink, sun: None };
     app.only_photo(who, app.picture(id, spot, cx), shown, cx)
 }
 
@@ -284,10 +284,12 @@ pub fn card(
     }
     if let Some(server) = server.filter(|_| rank.is_some()) {
         if may_give {
-            actions.push(Button::new("roles").small().label("Roles").on_click(cx.listener(move |_, _, window, cx| {
-                window.close_dialog(cx);
-                roles::give(server, key, window, cx);
-            })));
+            actions.push(Button::new("roles").when(!mine, |this| this.small()).label("Roles").on_click(cx.listener(
+                move |_, _, window, cx| {
+                    window.close_dialog(cx);
+                    roles::give(server, key, window, cx);
+                },
+            )));
         }
         if my_rank == Some(Rank::Owner) {
             if !mine && rank != Some(Rank::Owner) {

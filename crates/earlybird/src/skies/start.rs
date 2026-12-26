@@ -19,6 +19,10 @@ use crate::pages::{part, warning};
 use crate::theme::palette;
 use crate::{about, dialogs};
 
+/// How many views are beside each other.
+const IN_ROW: usize = 4;
+const _: () = assert!(View::ALL.len().is_multiple_of(IN_ROW), "a row would be left out");
+
 /// Ours, with the name that is being written.
 fn ourselves(app: &Earlybird, name: Option<String>) -> Who {
     let me = Who::me(&app.client.node());
@@ -116,7 +120,7 @@ struct Starting {
 }
 
 /// How large that is, if the window has the room.
-const SIZE: (f32, f32) = (920., 542.);
+const SIZE: (f32, f32) = (920., 572.);
 /// How wide the part is where one writes and chooses.
 const ASKING: f32 = 420.;
 
@@ -167,7 +171,7 @@ impl Starting {
         started.is_ok()
     }
 
-    fn thumb(&self, n: usize, view: View, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn thumb(&self, n: usize, view: View, high: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = view == self.view;
         let sky =
             self.app.update(cx, |app, cx| app.parts.skies.show(("start", n), Scenery::Open(view, sky::THUMB), cx));
@@ -177,12 +181,12 @@ impl Starting {
             .test_support()
             .flex_1()
             .p(px(2.))
-            .rounded(px(18.))
+            .rounded(px(16.))
             .border_2()
             .border_color(if on { palette(cx).bright } else { transparent_black() })
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
-            .child(div().relative().h(px(68.)).rounded(px(14.)).overflow_hidden().child(sky))
+            .child(div().relative().h(px(high)).rounded(px(12.)).overflow_hidden().child(sky))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.view = view;
                 cx.notify();
@@ -223,9 +227,13 @@ impl Render for Starting {
                     .child(shown),
             )
             .child(div().absolute().left_0().top(px(high * 0.66 - 66.)).child(line));
-        let thumbs: Vec<_> = View::ALL.into_iter().enumerate().map(|(n, view)| self.thumb(n, view, cx)).collect();
+        // In a low window, too, all of this is there without scrolling.
+        let low = high < SIZE.1;
+        let tall = if low { 42. } else { 52. };
+        let thumbs: Vec<_> = View::ALL.into_iter().enumerate().map(|(n, view)| self.thumb(n, view, tall, cx)).collect();
         let mut thumbs = thumbs.into_iter();
-        let rows = [(); 2].map(|()| div().flex().gap(px(4.)).children(thumbs.by_ref().take(3).collect::<Vec<_>>()));
+        let rows = [(); View::ALL.len() / IN_ROW]
+            .map(|()| div().flex().gap(px(2.)).children(thumbs.by_ref().take(IN_ROW).collect::<Vec<_>>()));
         let app = self.app.clone();
         let saved = link("add-saved", "Open one you saved", cx).icon(Icon::new(IconName::FolderOpen)).on_click(
             move |_, window, cx| {
@@ -249,10 +257,10 @@ impl Render for Starting {
                 .overflow_y_scroll()
                 .px(px(26.))
                 .pt(px(24.))
-                .pb(px(18.))
+                .pb(px(if low { 10. } else { 18. }))
                 .flex()
                 .flex_col()
-                .gap(px(18.))
+                .gap(px(if low { 14. } else { 18. }))
                 .child(
                     div().child(heading(26., cx).child("Start a server")).child(
                         div().mt_1().text_size(px(16.)).line_height(px(22.)).text_color(p.secondary).child(

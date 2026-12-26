@@ -73,9 +73,9 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
         .text_size(px(style.text))
         .text_color(ink.words);
     if open {
-        bubble.bg(style.sheet).font_weight(FontWeight::SEMIBOLD)
+        bubble.bg(ink.open).font_weight(FontWeight::SEMIBOLD)
     } else {
-        bubble.bg(style.row).hover(move |s| s.bg(style.row_pointed))
+        bubble.bg(ink.row).hover(move |s| s.bg(ink.row_pointed))
     }
 }
 
@@ -83,7 +83,7 @@ fn bubble(id: impl Into<ElementId>, open: bool, ink: Ink, cx: &App) -> Stateful<
 fn all_pages(back: String, lines: Vec<pages::Line>, cx: &mut Context<Earlybird>) -> Vec<AnyElement> {
     let ink = Ink::behind(cx);
     let label = format!("Back to {back}");
-    let back = row("back-to", false, 48., ink, cx)
+    let back = row("back-to", false, 44., ink, cx)
         .mb_3()
         .aria_label(label.clone())
         .test_support()
@@ -94,7 +94,9 @@ fn all_pages(back: String, lines: Vec<pages::Line>, cx: &mut Context<Earlybird>)
             app.close_page(window, cx);
         }));
     let lines = lines.into_iter().enumerate().map(|(n, line)| {
-        row(("page", n), line.open, 48., ink, cx)
+        // All of them fit into a window as large as it is at first.
+        row(("page", n), line.open, 44., ink, cx)
+            .mb(px(5.))
             .aria_label(line.name)
             .test_support()
             .child(Icon::new(line.icon).size(px(20.)))

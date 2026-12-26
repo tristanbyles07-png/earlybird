@@ -372,7 +372,8 @@ pub fn behind(view: View, night: bool) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let (scene, land) = (view.behind(night), view.land());
         paint_run(bounds, &pieces(&quiet(scene), 1.), false, window);
-        for (part, colour) in [(&land.far, scene.far), (&land.near, scene.near)] {
+        let lit = view.lit_behind().then_some((&land.lit, scene.far));
+        for (part, colour) in [(&land.far, scene.far)].into_iter().chain(lit).chain([(&land.near, scene.near)]) {
             paint_land(part, rgb(colour), bounds, BEHIND, bounds.bottom(), window);
         }
     };

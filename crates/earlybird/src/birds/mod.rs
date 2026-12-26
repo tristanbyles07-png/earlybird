@@ -94,12 +94,26 @@ pub struct Shown {
     /// How wide its box is. What it wears reaches above that.
     pub size: f32,
     pub whole: bool,
+    /// What it wears may reach above its box. If not, a head is a little smaller under a tall hat.
+    pub over: bool,
     /// A photo that moves does so.
     pub moving: bool,
     /// The colour of what rises from it while it sleeps.
     pub ink: Hsla,
     /// The colour of the sun behind it, if it sits in a view.
     pub sun: Option<u32>,
+}
+
+impl Shown {
+    /// How large one unit of the drawing is, and how many of them it is moved to the side and down.
+    fn placed(&self, bird: &Bird) -> [f32; 3] {
+        let unit = self.size / BOX;
+        if self.whole || self.over {
+            return [unit, 0., 0.];
+        }
+        let [large, aside, down] = drawing::fitted(bird);
+        [unit * large, aside / large, down / large]
+    }
 }
 
 impl Earlybird {
@@ -143,7 +157,7 @@ impl Earlybird {
     /// Draws it, unless it is drawn already. Gives whether it is.
     pub fn is_drawn(&self, bird: Bird, photo: bool, mood: Mood, shown: Shown, cx: &mut Context<Self>) -> bool {
         let layers: &[Layer] = if photo { &[Layer::Behind, Layer::Before] } else { &[Layer::All] };
-        let wide = self.gallery.pixels(WIDE * shown.size / BOX);
+        let wide = self.gallery.pixels(WIDE * shown.placed(&bird)[0]);
         let still = |layer| Drawing { bird, whole: shown.whole, layer, from: mood, mood, sun: shown.sun };
         // All of them are asked for, whatever the first one gives.
         let missing = layers.iter().filter(|layer| self.drawing(still(**layer), wide, cx).is_none()).count();
@@ -160,17 +174,18 @@ impl Earlybird {
         shown: Shown,
         cx: &mut Context<Self>,
     ) -> Div {
-        let unit = shown.size / BOX;
+        let [unit, aside, down] = shown.placed(&bird);
         let moving = shown.moving || self.always_move;
         let layer = |layer: Layer, cx: &mut Context<Self>| {
             let drawing = Drawing { bird, whole: shown.whole, layer, from: mood, mood, sun: shown.sun };
-            self.layer(drawing, turn, (-LEFT, -ABOVE), unit, cx)
+            self.layer(drawing, turn, (aside - LEFT, down - ABOVE), unit, cx)
         };
         let high = if shown.whole { shown.size * HIGH / BOX } else { shown.size };
         let place = div().flex_none().relative().w(px(shown.size)).h(px(high));
         let place = match photo {
             Some(photo) => {
-                let [left, top, wide, high] = drawing::photo_at(mood, shown.whole).map(|side| side * unit);
+                let [left, top, wide, high] = drawing::photo_at(mood, shown.whole);
+                let [left, top, wide, high] = [left + aside, top + down, wide, high].map(|side| side * unit);
                 let photo = draw(&photo, moving, |image| image.rounded_full(), cx);
                 let photo =
                     div().absolute().left(px(left)).top(px(top)).w(px(wide)).h(px(high)).rounded_full().children(photo);
@@ -179,7 +194,9 @@ impl Earlybird {
             }
             None => place.child(layer(Layer::All, cx)),
         };
-        place.children((mood == Mood::Away).then(|| self.asleep(shown, cx)))
+        // Clear of a hat.
+        let far = if bird.get(Part::Hat) == 0 { 0. } else { shown.size * 5. / BOX };
+        place.children((mood == Mood::Away).then(|| self.asleep(shown, cx).ml(px(far))))
     }
 
     /// One of the pictures that make a bird, with its box at `x` and `y`. All in units of the drawing but for `unit`,
@@ -285,7 +302,7 @@ pub fn around_sign(cx: &App) -> Hsla {
 
 /// Someone's head as it is seen where there is little room.
 pub fn head(app: &Earlybird, who: &Who, size: f32, moving: bool, cx: &mut Context<Earlybird>) -> Div {
-    let shown = Shown { size, whole: false, moving, ink: style(cx).ink, sun: None };
+    let shown = Shown { size, whole: false, over: false, moving, ink: style(cx).ink, sun: None };
     app.bird(who, shown, cx)
 }
 

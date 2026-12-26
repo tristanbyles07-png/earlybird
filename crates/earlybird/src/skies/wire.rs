@@ -18,6 +18,8 @@ use crate::voice::Person;
 
 /// How much room there is beside a bird.
 const BESIDE: f32 = 3.;
+/// How far they stay away from the ends of the wire, so that nothing is cut off: a tail and a sign reach further.
+const MARGIN: f32 = 8.;
 /// How much room the names below a wire take, and that with what everybody does as well.
 const NAMES: f32 = 22.;
 /// How much room is between two faces.
@@ -113,7 +115,8 @@ impl Wire {
     /// last one is for the number of those left.
     pub fn seats(&self, people: usize) -> Vec<f32> {
         let start = self.start.unwrap_or(0.);
-        let room = (self.wide - start - self.seat()).max(0.);
+        let margin = if self.start.is_some() { MARGIN } else { 2. * MARGIN };
+        let room = (self.wide - start - self.seat() - margin).max(0.);
         let most = 1 + (room / (self.size * 0.5)) as usize;
         let count = people.min(most);
         let step = self.step.min(room / count.saturating_sub(1).max(1) as f32);
@@ -175,7 +178,7 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
         let (name, doing) = (one.who.name.clone(), one.doing);
         let signs = signs(&one, gold, size).bottom(px(size * 0.1)).right(px(-3.));
         let landed = one.landed;
-        let shown = Shown { size, whole: true, moving: one.talking, ink: hang.ink, sun: Some(hang.sun) };
+        let shown = Shown { size, whole: true, over: true, moving: one.talking, ink: hang.ink, sun: Some(hang.sun) };
         let outer = outer.child(
             someone(&one, from + n, cx)
                 .test_support()

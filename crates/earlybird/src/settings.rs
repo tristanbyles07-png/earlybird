@@ -202,6 +202,8 @@ impl Settings {
             .test_support()
             .flex_1()
             .min_w_0()
+            .flex()
+            .flex_col()
             .p(px(3.))
             .rounded(px(29.))
             .border_2()
@@ -209,7 +211,8 @@ impl Settings {
             .cursor_pointer()
             .hover(|s| s.opacity(0.94))
             .child(
-                boxed(cx).rounded(px(24.)).p(px(10.)).child(picture).child(
+                // As high as the one beside it, whose words may take more lines.
+                boxed(cx).flex_1().rounded(px(24.)).p(px(10.)).child(picture).child(
                     div().px_2().pt(px(14.)).pb_2().flex().items_center().gap_4().child(words).child(ring(on, cx)),
                 ),
             )

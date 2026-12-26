@@ -25,7 +25,6 @@ pub struct Last {
     about: About,
     /// Who said it. Nobody, if it was us or if it is gone.
     who: Option<String>,
-    channel: String,
     /// Who said it and where.
     pub title: String,
     pub text: String,
@@ -51,7 +50,6 @@ fn last(node: &Node, server: &ServerId, about: Option<About>) -> Option<Last> {
     };
     Some(Last {
         about: (channel.id, id),
-        channel: channel.name.clone(),
         who,
         title,
         text: message.map_or_else(|| "Deleted message".into(), |m| model::preview(state, &m.text)),
@@ -63,7 +61,7 @@ fn last(node: &Node, server: &ServerId, about: Option<About>) -> Option<Last> {
 pub struct Answer {
     input: Entity<InputState>,
     about: Option<About>,
-    hint: String,
+    hint: &'static str,
     _typing: Subscription,
 }
 
@@ -87,13 +85,14 @@ impl Earlybird {
         let servers = self.client.node().my_servers();
         self.answers.retain(|server, _| servers.contains(server));
         for server in servers {
+            // Who and where is right above it. There is little room for a hint in a small window.
             let hint = match self.last_on(&server) {
-                Some(Last { who: Some(who), .. }) => format!("Reply to {who}"),
-                Some(last) => format!("Write in {}", last.channel),
-                None => String::new(),
+                Some(Last { who: Some(_), .. }) => "Reply",
+                Some(_) => "Write",
+                None => "",
             };
             let answer = self.answers.entry(server).or_insert_with(|| {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint.clone()));
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
                 let typing = cx.subscribe_in(&input, window, move |app, input, event, window, cx| match event {
                     InputEvent::PressEnter { .. } => app.send_answer(server, window, cx),
                     InputEvent::Change => {
@@ -103,10 +102,10 @@ impl Earlybird {
                     }
                     _ => {}
                 });
-                Answer { input, about: None, hint: hint.clone(), _typing: typing }
+                Answer { input, about: None, hint, _typing: typing }
             });
             if answer.hint != hint {
-                answer.hint.clone_from(&hint);
+                answer.hint = hint;
                 answer.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
             }
         }

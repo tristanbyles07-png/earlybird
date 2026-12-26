@@ -1,5 +1,23 @@
 # Changes
 
+## Not published yet
+
+### New
+
+- Six more views for your servers: a desert before evening, blossoms in spring, palms by a lagoon, cabins in the snow,
+  balloons in autumn, and the Earth from the moon. In the server's settings, under Name and view, and when you start one.
+  Friends with an older version see one of the views they know instead
+- Your own messages can have the colours of the new views, and the new views can be behind your photo
+
+### Better
+
+- What a bird wears no longer covers or cuts off something else: hats sit clear of glasses and eyebrows, a bow or a flower
+  goes onto the hat, headphones follow the head, and the beak is in front of scarves, ties and glasses
+- Tall hats and feathers are seen in full where you choose them, in lists, and beside messages
+- All the colours for a part of your bird fit beside each other, and all the settings are in the list without scrolling
+- By day, your own conversations on Home can be read
+- In small windows, nobody at the end of a wire is cut off, and neither are the hints where you write
+
 ## 0.3.0 - 2026-12-25
 
 Works together with 0.2.1, 0.2.0 and 0.1.1.

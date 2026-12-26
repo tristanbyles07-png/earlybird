@@ -14,7 +14,7 @@ use gpui_kit::component::{Disableable, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::drawing::{BOX, WIRE};
+use super::drawing::{BOX, CHIN, WIRE, top_of};
 use super::shapes::*;
 use super::{Shown, TURNS, Turning, bird_of};
 use crate::app::Earlybird;
@@ -50,7 +50,10 @@ const ROWS: [(Part, &str); 13] = [
 const CELL: f32 = 72.;
 const HEAD: f32 = 52.;
 const FEET: f32 = 100.;
-pub const DOT: f32 = 40.;
+/// How much room there is above a hat and below a chin.
+const CLEAR: f32 = 12.;
+/// All the colours for one part fit beside each other.
+pub const DOT: f32 = 32.;
 /// How large the bird itself is, and the column it is in.
 const LARGE: f32 = 200.;
 const STAND: f32 = 300.;
@@ -66,7 +69,7 @@ fn choices(part: Part) -> Vec<(&'static str, Option<u32>)> {
     let plain = |names: Vec<&'static str>| names.into_iter().map(|name| (name, None)).collect();
     match part {
         Part::Kind => plain(KINDS.iter().map(|kind| kind.name).collect()),
-        Part::Hat => plain(HATS.iter().map(|hat| hat.0).collect()),
+        Part::Hat => plain(HATS.iter().map(|hat| hat.name).collect()),
         Part::Glasses => plain(GLASSES.iter().map(|glasses| glasses.name).collect()),
         Part::Extra => plain(EXTRAS.iter().map(|extra| extra.name).collect()),
         Part::Feathers => plain(FEATHERS.iter().map(|feathers| feathers.0).collect()),
@@ -325,9 +328,10 @@ impl Maker {
                 Scenery::Open(View::Hills, if large { sky::STAND } else { sky::LOOK }),
                 cx,
             );
-            let shown = Shown { size, whole: true, moving: true, ink, sun: Some(View::Hills.colours().sun) };
+            let shown =
+                Shown { size, whole: true, over: true, moving: true, ink, sun: Some(View::Hills.colours().sun) };
             let whole = app.any_bird(bird, photo.cloned(), mood, turn, shown, cx);
-            let shown = Shown { size: HEAD, whole: false, moving: false, ink, sun: None };
+            let shown = Shown { size: HEAD, whole: false, over: false, moving: false, ink, sun: None };
             (sky, whole, MOODS.map(|(mood, _)| app.tried(bird, photo.cloned(), mood, shown, cx)))
         });
         // The wire goes right below its toes.
@@ -359,7 +363,7 @@ impl Maker {
                 .hover(|s| s.bg(rgba(0xFFFFFF3D)))
                 .on_click(cx.listener(move |this, _, _, cx| this.look_at(one, cx)))
                 .child(face)
-                .child(div().text_size(px(13.)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(div().text_size(px(12.5)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).child(label))
         });
         let looks: Vec<_> = looks.collect();
         let looks = div().p(px(8.)).flex().gap(px(4.)).children(looks);
@@ -412,9 +416,14 @@ impl Maker {
         let dots = matches!(part, Part::Colour | Part::EyeColour | Part::FeatherColour | Part::BeakColour);
         let size = if dots { DOT } else { CELL };
         let round = if dots { DOT / 2. } else { 18. };
+        // With a tall hat among them, all of them are higher, and the heads stay in line.
+        let tops = (0..all.len()).map(|n| top_of(&picked(self.drawn, part, n)));
+        let (unit, top) = (HEAD / BOX, tops.fold(f32::MAX, f32::min));
+        let tall = (CHIN - top) * unit;
+        let high = if dots || part == Part::Feet { size } else { size.max(tall + 2. * CLEAR) };
         let cells = all.into_iter().enumerate().map(|(n, (name, colour))| {
             let on = n == chosen;
-            let inside = div().relative().size(px(size)).rounded(px(round)).overflow_hidden();
+            let inside = div().relative().w(px(size)).h(px(high)).rounded(px(round)).overflow_hidden();
             let inside = match colour {
                 // Some are as dark as the page, or as bright.
                 Some(colour) => inside.bg(rgb(colour)).border_1().border_color(p.muted.opacity(0.45)),
@@ -432,7 +441,7 @@ impl Maker {
                     let place = if whole {
                         place.left(px((CELL - FEET) / 2.)).bottom(px(4.))
                     } else {
-                        place.left(px((CELL - HEAD) / 2.)).top(px((CELL - HEAD) / 2. + 3.))
+                        place.left(px((CELL - HEAD) / 2.)).top(px((high - tall) / 2. - top * unit))
                     };
                     inside.bg(p.surface).child(place.child(bird))
                 }
@@ -449,7 +458,7 @@ impl Maker {
 
 /// How a bird is drawn to choose from.
 fn thumb(whole: bool, ink: Hsla) -> Shown {
-    Shown { size: if whole { FEET } else { HEAD }, whole, moving: false, ink, sun: None }
+    Shown { size: if whole { FEET } else { HEAD }, whole, over: true, moving: false, ink, sun: None }
 }
 
 /// Around one of the pictures or colours to choose from: a ring if it is the one chosen. `round`: its own corners.
