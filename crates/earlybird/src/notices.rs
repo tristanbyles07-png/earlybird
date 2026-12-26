@@ -426,8 +426,11 @@ impl Earlybird {
         };
         // What a window of its own shows is read there in a moment.
         let beside = cx.active_window().and_then(|active| self.shown_beside(active));
-        if let Some(new) = beside.and_then(|spot| now.get_mut(&spot)) {
-            *new = New::default();
+        // So are the columns beside the first one.
+        for spot in beside.into_iter().chain(self.read_beside().into_iter().filter(|_| for_window)) {
+            if let Some(new) = now.get_mut(&spot) {
+                *new = New::default();
+            }
         }
         let to_read = {
             let node = client.node();

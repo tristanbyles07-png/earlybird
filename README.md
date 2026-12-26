@@ -70,8 +70,8 @@ sound leaves calls out: yours, and those in Discord and other apps for calls.
 <td width="50%" valign="top">
 <img src="docs/images/day.png" alt="A server called Friends by day: a pale sky over hills, and a conversation in the middle">
 <h3>A look of its own</h3>
-Every server has a view and fills the window, by night or by day, or as Windows is set. Prefer it plain?
-<a href="docs/images/simple.png">Simple</a> is one switch away.
+Every server has a view and fills the window, by night or by day, or as Windows is set. Prefer plain
+colours, and conversations side by side? <a href="docs/images/simple.png">Simple</a> is one switch away.
 </td>
 </tr>
 </table>

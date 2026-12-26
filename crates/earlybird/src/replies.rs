@@ -217,7 +217,7 @@ pub fn write(
     let (over, words) = match (skies, style(cx).night) {
         (true, true) => (white().opacity(0.13), white()),
         (true, false) => (white(), p.text),
-        (false, _) => (p.field, p.text),
+        (false, _) => (p.bg, p.text),
     };
     let round = px(if skies { 14. } else { 8. });
     let send = button("send-answer", Kind::OnCall, cx)
@@ -265,13 +265,13 @@ pub fn write(
     )
 }
 
-/// What was said last on our servers, on the page beside friends in Simple.
-pub fn on_servers(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<Div> {
+/// What was said last on these of our servers, at home in Simple.
+pub fn on_servers(app: &Earlybird, shown: impl Fn(&ServerId) -> bool, cx: &mut Context<Earlybird>) -> Option<Div> {
     let p = palette(cx);
     let servers: Vec<_> = {
         let node = app.client.node();
         let named = |id: ServerId| Some((id, node.server(&id)?.name.clone()));
-        node.my_servers().into_iter().filter_map(named).collect()
+        node.my_servers().into_iter().filter(|id| shown(id)).filter_map(named).collect()
     };
     let mut rows = Vec::new();
     for (server, name) in servers {
@@ -291,7 +291,7 @@ pub fn on_servers(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<Div> {
                 .children(write(app, server, &name, &last, 40., cx).map(|this| this.w(relative(0.45)).flex_none())),
         );
     }
-    let title = crate::sidebar::heading("ON YOUR SERVERS".to_owned(), cx);
+    let title = crate::sidebar::heading("Said last".to_owned(), cx);
     (!rows.is_empty())
         .then(|| div().flex_none().flex().flex_col().gap_2().child(div().px_3().pt_4().child(title)).children(rows))
 }

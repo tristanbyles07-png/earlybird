@@ -15,15 +15,14 @@ use crate::app::{Earlybird, tagged};
 use crate::binds::{Does, hint, key_for};
 use crate::design::{is_skies, label, style};
 use crate::ease::Reachable;
-use crate::format::{colour, initials};
+use crate::format::{colour_among, initials};
 use crate::model::Who;
-use crate::order::movable;
+use crate::order::{Dragged, movable};
 use crate::pages::{self, Page, Place};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::settings::Section;
-use crate::skies::view::View;
-use crate::theme::palette;
+use crate::theme::{self, palette};
 use crate::{about, channels, dialogs, events, friends, hush, menus, reading, roles, talks, voice};
 
 /// How high the bar across the top of each column is.
@@ -38,7 +37,11 @@ const TILE: f32 = 48.;
 /// A button that is only a picture, and says what it does when pointed at.
 pub fn tool(id: &'static str, icon: IconName, tip: impl Into<SharedString>) -> Button {
     let tip = tip.into();
-    Button::new(id).icon(Icon::new(icon)).tooltip(tip.clone()).accessibility_label(tip).ghost().cursor_pointer()
+    let button = Button::new(id).icon(Icon::new(icon)).tooltip(tip.clone()).accessibility_label(tip).cursor_pointer();
+    match theme::quiet() {
+        Some(quiet) => button.custom(quiet),
+        None => button.ghost(),
+    }
 }
 
 /// Looks like a box to search in, and opens the list of places to jump to.
@@ -46,16 +49,16 @@ pub fn find(text: &'static str, cx: &mut Context<Earlybird>) -> impl IntoElement
     let p = palette(cx);
     div()
         .id("find")
-        .aria_label(text)
+        .aria_label("Find a place")
         .test_support()
         .w_full()
-        .h(px(28.))
-        .px_2()
+        .h(px(34.))
+        .px_3()
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(4.))
-        .bg(p.rail)
+        .rounded(px(10.))
+        .bg(p.field)
         .text_size(px(13.))
         .text_color(p.muted)
         .cursor_pointer()
@@ -76,7 +79,7 @@ pub fn place(id: impl Into<ElementId>, icon: IconName, name: String, open: bool,
         .flex()
         .items_center()
         .gap(px(6.))
-        .rounded(px(4.))
+        .rounded(px(10.))
         .cursor_pointer()
         .reachable(cx)
         .text_size(px(15.))
@@ -97,7 +100,7 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(px(style(cx).label))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette(cx).muted)
-        .child(label(text.into(), cx))
+        .child(label(text.into()))
 }
 
 pub fn count_badge(count: usize, cx: &App) -> Div {
@@ -226,27 +229,28 @@ fn tile(
 pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
     let p = palette(cx);
     let open = app.beside();
-    let (servers, waiting, at_home) = {
+    let (mine, servers, waiting, at_home) = {
         let node = app.client.node();
         let mine = node.my_servers();
-        let servers: Vec<(ServerId, String, usize, View)> = mine
+        let servers: Vec<(ServerId, String, usize)> = mine
             .iter()
             .filter_map(|id| {
                 let state = node.server(id)?;
                 let new = channels::news(&node, state) + talks::unread_beside(&node, id);
-                Some((*id, state.name.clone(), new, View::of(state)))
+                Some((*id, state.name.clone(), new))
             })
             .collect();
         let waiting: Vec<ServerId> =
             node.pending_invites().iter().map(|i| i.server).filter(|s| !mine.contains(s)).collect();
-        (servers, waiting, talks::unread_at_home(&node) + friends::waiting(&node))
+        (mine, servers, waiting, talks::unread_at_home(&node) + friends::waiting(&node))
     };
 
     let mut list = div().id("servers").flex_1().min_h_0().w_full().overflow_y_scroll().flex().flex_col().gap_2().pb_2();
-    for (index, (id, name, new, view)) in servers.iter().enumerate() {
+    for (index, (id, name, new)) in servers.iter().enumerate() {
         let id = *id;
+        let hue = colour_among(&id, &mine);
         let inside = div()
-            .bg(colour(&id))
+            .bg(hue)
             .text_color(rgb(0xFFFFFF))
             .text_size(px(17.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -255,7 +259,7 @@ pub fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
             .aria_label(format!("Server {name}"))
             .test_support()
             .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));
-        list = list.child(menus::on_server(movable(tile, id, name, *view, cx), id, cx));
+        list = list.child(menus::on_server(movable(tile, id, name, Dragged::Colour(hue), cx), id, cx));
     }
     for (index, id) in waiting.into_iter().enumerate() {
         let inside = div().bg(p.bg).child(Icon::new(IconName::Hourglass).size_5().text_color(p.muted));
@@ -308,16 +312,14 @@ pub fn column(
     let call = voice::panel(app, cx);
     let corner = corner(app, cx);
     div()
-        .w(px(COLUMN))
-        .h_full()
+        .size_full()
         .flex()
         .flex_col()
-        .rounded_tl(px(8.))
         .bg(p.sidebar)
         .child(header)
         .child(list)
         .child(
-            div().flex_none().m_2().mt_0().rounded(px(8.)).bg(p.panel).flex().flex_col().children(call).child(corner),
+            div().flex_none().m_2().mt_0().rounded(px(14.)).bg(p.panel).flex().flex_col().children(call).child(corner),
         )
         .into_any_element()
 }
@@ -359,6 +361,20 @@ pub fn pages(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let heading = if ours { "SETTINGS" } else { "SERVER SETTINGS" };
     let list = list.child(group(heading, None, cx).pl_2()).children(rows);
     column(app, header.child(back), list, cx)
+}
+
+/// Our own face alone, for where there is no room for more.
+pub fn own_face(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+    let me = Who::me(&app.client.node());
+    let key = me.key;
+    div()
+        .id("me")
+        .aria_label("Your profile")
+        .test_support()
+        .cursor_pointer()
+        .reachable(cx)
+        .on_click(cx.listener(move |app, _, window, cx| profile::show(app, key, app.server, window, cx)))
+        .child(face_and_sign(app, &me, 40., false, palette(cx).rail, cx))
 }
 
 /// Who we are, our microphone, and the way to our profile and the settings.
@@ -427,26 +443,11 @@ struct May {
     delete: bool,
 }
 
-/// The server's name, which opens what can be done with it.
-fn server_menu(server: ServerId, name: String, new: bool, may: May, cx: &mut Context<Earlybird>) -> AnyElement {
+/// What can be done with a server, behind a button.
+fn server_menu(server: ServerId, new: bool, may: May, cx: &mut Context<Earlybird>) -> AnyElement {
     type Act = fn(&mut Earlybird, ServerId, &mut Window, &mut Context<Earlybird>);
-    let p = palette(cx);
     let app = cx.entity();
-    let name = div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.bright)
-        .child(name);
-    let button = Button::new("server-menu")
-        .ghost()
-        .w_full()
-        .px_2()
-        .accessibility_label("Server menu")
-        .child(name)
-        .child(Icon::new(IconName::ChevronDown).small().text_color(p.secondary));
+    let button = tool("server-menu", IconName::ChevronDown, "Server menu").small();
     let button = button.dropdown_menu(move |menu, _, _| {
         let item = |label: &'static str, icon: IconName, act: Act| {
             let app = app.clone();
@@ -532,29 +533,24 @@ fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Early
     let line = place(("channel", index), icon, name, open, new > 0, cx)
         .aria_label(label)
         .test_support()
-        .on_click(cx.listener(move |app, _, window, cx| {
+        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
             // A group or private channel shown here may be what is open.
-            app.open_channel(server, id, window, cx);
+            app.go_or_beside(server, id, event, window, cx);
         }))
         .when(quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
         .when(tagged, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count_badge(new, cx)));
-    row.when(new > 0 && !open, |this| this.child(mark(8., 32., cx))).child(menus::on_channel(line, server, id, cx))
+    row.child(menus::on_channel(line, server, id, cx))
 }
 
-pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
-    let p = palette(cx);
-    let header =
-        div().h(px(HEADER)).flex_none().px_2().flex().items_center().gap_1().border_b_1().border_color(p.shade);
+/// What is on a server, for below its name in the list: the menu for beside the name, and the channels.
+pub fn inside(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Option<(AnyElement, Div)> {
     let in_use = channels::rooms_in_use(app, server);
     let (leave, delete) = (may_leave(app, &server), may_delete(app, &server));
     let new = reading::anything_on(app, &server);
     let node = app.client.node();
     let me = node.me();
-    let Some(state) = node.server(&server).filter(|s| s.members.contains_key(&me)) else {
-        drop(node);
-        return column(app, header, div().flex_1(), cx);
-    };
+    let state = node.server(&server).filter(|s| s.members.contains_key(&me))?;
     let may = May {
         roles: roles::may(&node, app.sight, &server, Power::Roles),
         rules: roles::may(&node, app.sight, &server, Power::Rules),
@@ -562,7 +558,6 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         leave,
         delete,
     };
-    let title = state.name.clone();
     let public = channels::listed(&node, state, app.channel).into_iter().map(|c| Line {
         server,
         id: c.id,
@@ -588,10 +583,11 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         channels::rooms(state, |room| in_use.contains(room)).into_iter().map(|c| (c.id, c.name.clone())).collect();
     drop(node);
 
+    let p = palette(cx);
     // Shown once there is something: until then it is in the menu.
     let ahead = events::ahead(app, &server);
     let events = (ahead > 0).then(|| {
-        div().mt_3().px_2().child(
+        div().px_2().child(
             place("events", IconName::Calendar, "Events".into(), false, false, cx)
                 .aria_label("Events")
                 .test_support()
@@ -601,46 +597,23 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
                 .child(div().text_size(px(12.)).text_color(p.muted).child(ahead.to_string())),
         )
     });
-    let new_channel = may.channels.then(|| {
-        tool("new-channel", IconName::Plus, "Add a channel")
-            .xsmall()
-            .on_click(cx.listener(|app, _, window, cx| channels::create(app, false, window, cx)))
-    });
-    let mut list = div()
-        .id("channels")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .pb_2()
-        .children(roles::sight_banner(app, server, cx))
-        .children(events)
-        .child(group("TEXT CHANNELS", new_channel, cx));
+    let mut list =
+        div().flex().flex_col().gap(px(2.)).pt(px(2.)).children(roles::sight_banner(app, server, cx)).children(events);
     for (index, line) in rows.into_iter().enumerate() {
         list = list.child(channel_row(app, index, line, cx));
     }
-    // Shown even with no voice channel to those who can add one.
-    if may.channels || !rooms.is_empty() {
-        let new_room = may.channels.then(|| {
-            tool("new-voice-channel", IconName::Plus, "Add a voice channel")
-                .xsmall()
-                .on_click(cx.listener(|app, _, window, cx| channels::create(app, true, window, cx)))
-        });
-        list = list.child(group("VOICE CHANNELS", new_room, cx));
-        list = list.children(voice::channel_rows(app, server, rooms, cx));
+    list = list.children(voice::channel_rows(app, server, rooms, cx)).children(talks::list(app, Some(server), cx));
+    if may.channels {
+        let channel = place("new-channel", IconName::Plus, "Add a channel".into(), false, false, cx)
+            .flex_1()
+            .aria_label("Add a channel")
+            .test_support()
+            .on_click(cx.listener(|app, _, window, cx| channels::create(app, false, window, cx)));
+        let room = tool("new-voice-channel", IconName::Volume2, "Add a voice channel")
+            .small()
+            .text_color(p.muted)
+            .on_click(cx.listener(|app, _, window, cx| channels::create(app, true, window, cx)));
+        list = list.child(div().px_2().flex().items_center().child(channel).child(room));
     }
-
-    let groups = talks::list(app, Some(server), cx);
-    if !groups.is_empty() {
-        list = list.child(group("PRIVATE GROUPS", None, cx)).children(groups);
-    }
-
-    let menu = server_menu(server, title, new, may, cx);
-    let header = header.child(div().flex_1().min_w_0().child(menu)).child(
-        tool("invite", IconName::UserPlus, "Invite people")
-            .on_click(cx.listener(move |app, _, window, cx| dialogs::invite(app, server, window, cx))),
-    );
-    column(app, header, menus::beside_channels(list, server, cx), cx)
+    Some((server_menu(server, new, may, cx), list))
 }

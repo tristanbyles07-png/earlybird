@@ -100,6 +100,8 @@ actions!(
         ToggleShare,
         LeaveCall,
         PopOut,
+        ShowPlaces,
+        OpenBeside,
         FillScreen,
         LeaveFullScreen,
         NextNew,

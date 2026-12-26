@@ -120,3 +120,7 @@ required-features = ["driver"]
 [[test]]
 name = "search"
 required-features = ["driver"]
+
+[[test]]
+name = "simple"
+required-features = ["driver"]

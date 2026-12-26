@@ -261,7 +261,7 @@ pub fn view(app: &Earlybird, cx: &App) -> Option<AnyElement> {
 pub fn room(app: &Earlybird) -> f32 {
     let beside = match app.design {
         Design::Skies => skies::side::WIDE + 16.,
-        Design::Simple => sidebar::RAIL + sidebar::COLUMN,
+        Design::Simple => sidebar::COLUMN,
     };
     app.room.width.as_f32() - beside - 56.
 }

@@ -130,6 +130,25 @@ impl Earlybird {
 
     /// Takes the keyboard to the next part of the window that has anything in it, or the one before.
     pub fn next_part(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let writes = self.composer.read(cx).focus_handle(cx).contains_focused(window, cx);
+        let reads = self.regions.messages.contains_focused(window, cx);
+        if self.is_column() {
+            // On to the next column, or back to the one before.
+            if back && writes && self.pick(self.newest(), window, cx) {
+                return;
+            }
+            if !back && !writes {
+                return self.focus_composer(window, cx);
+            }
+            let place = self.server.zip(self.channel);
+            self.tell_main(cx, move |app, window, cx| {
+                app.leave_column(place, back, window, cx);
+            });
+            return;
+        }
+        if !back && writes && !reads && self.leave_column(None, false, window, cx) {
+            return;
+        }
         let regions = &self.regions;
         // Where one writes is none of these.
         let parts = [

@@ -10,7 +10,7 @@ use crate::design::{Design, is_skies};
 use crate::gallery::Clock;
 use crate::profile::Pointed;
 use crate::skies::{self, Skies};
-use crate::{chat, home, members, sidebar};
+use crate::{chat, members, sidebar, simple};
 
 type Draw = fn(&mut Earlybird, &mut Context<Earlybird>) -> AnyElement;
 
@@ -66,11 +66,10 @@ impl Parts {
             left: Part::new(
                 app,
                 "left",
-                |app, cx| match (app.design, app.beside()) {
-                    (Design::Skies, _) => skies::side::left(app, cx),
-                    (Design::Simple, _) if app.pages.is_some() => sidebar::pages(app, cx),
-                    (Design::Simple, Some(server)) => sidebar::channels(app, server, cx),
-                    (Design::Simple, None) => home::people(app, cx),
+                |app, cx| match app.design {
+                    Design::Skies => skies::side::left(app, cx),
+                    Design::Simple if app.pages.is_some() => sidebar::pages(app, cx),
+                    Design::Simple => simple::places::list(app, cx),
                 },
                 cx,
             ),

@@ -17,7 +17,7 @@ use gpui_kit::*;
 use crate::app::Earlybird;
 use crate::design::{corner, is_skies, letters, style};
 use crate::files;
-use crate::format::{colour, initials, local, moment};
+use crate::format::{colour_among, initials, local, moment};
 use crate::model::{Who, in_words};
 use crate::pages::{Draft, Inside, head, note, part, warning};
 use crate::profile::{face, small_heading};
@@ -173,7 +173,7 @@ pub fn look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .flex()
         .items_center()
         .justify_center()
-        .bg(colour(&server))
+        .bg(colour_among(&server, &app.client.node().my_servers()))
         .text_color(rgb(0xFFFFFF))
         .text_size(px(24.))
         .font_weight(FontWeight::SEMIBOLD)

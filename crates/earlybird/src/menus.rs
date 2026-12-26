@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
 use crate::chat::QUICK_REACTIONS;
-use crate::design::corner;
+use crate::design::{Design, corner};
 use crate::hush::{self, SPANS, Tell};
 use crate::pages::{Page, Place};
 use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
@@ -231,6 +231,8 @@ pub fn on_channel<E: InteractiveElement + ParentElement + Styled>(
                 let home = if talk.is_some() { talks::home_of(&node, &server) } else { Some(server) };
                 (new, looks_after, with, home, talking)
             };
+            // Side by side is how Simple shows more than one.
+            let plain_design = app.read(cx).design == Design::Simple;
             let read = item(app, "Mark as read", move |app, window, cx| {
                 app.read_places(&[(server, channel)], window, cx);
             });
@@ -239,6 +241,11 @@ pub fn on_channel<E: InteractiveElement + ParentElement + Styled>(
                 .separator()
                 .when_some(with, |menu, key| {
                     menu.item(item(app, "Profile", move |app, window, cx| profile::show(app, key, None, window, cx)))
+                })
+                .when(plain_design, |menu| {
+                    menu.item(item(app, "Open beside", move |app, window, cx| {
+                        app.open_beside(server, channel, window, cx);
+                    }))
                 })
                 .item(item(app, "Open in its own window", move |app, window, cx| {
                     app.open_channel(server, channel, window, cx);

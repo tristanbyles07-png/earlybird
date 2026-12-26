@@ -207,7 +207,9 @@ fn line(app: &Earlybird, n: usize, line: Line, cx: &mut Context<Earlybird>) -> A
         .when(open, |this| this.bg(p.active))
         .when(quiet && !open, |this| this.opacity(QUIET))
         .hover(|s| s.bg(p.hover).text_color(p.bright).opacity(1.))
-        .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)))
+        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+            app.go_or_beside(id, id, event, window, cx);
+        }))
         .child(picture)
         .child(div().flex_1().min_w_0().child(div().truncate().line_height(px(18.)).child(name)).children(below))
         .when(tagged, |this| this.child(tag_badge(cx)))

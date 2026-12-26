@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use earlybird_core::{EventId, Key, Node, ServerId};
+use earlybird_core::{ChannelKind, EventId, Key, Node, ServerId};
 use earlybird_voice::keys::{self, KeyCode};
 use earlybird_voice::{
     Audio, Chime, Cuts, DeviceInfo, Noise, SILENCE, ScreenLinks, Session, SoundCheck, Status, Volumes,
@@ -26,8 +26,9 @@ use crate::profile::{self, face};
 use crate::screen::{self, Sharing, Watching};
 use crate::settings::Section;
 use crate::sidebar::{place, tool};
+use crate::skies::wire::{Seat, faces};
 use crate::theme::palette;
-use crate::{dialogs, extras, menus, pages};
+use crate::{dialogs, extras, menus, pages, talks};
 
 /// Settings holding the chosen devices. Empty means the system's default.
 pub const INPUT: &str = "voice/input";
@@ -641,6 +642,117 @@ pub fn small(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .into_any_element()
 }
 
+/// The voice channel that is most alive on a server, or on the one a conversation belongs to: the first of those with
+/// the most people.
+pub fn to_join(app: &Earlybird, server: ServerId) -> Option<(ServerId, EventId, String)> {
+    let node = app.client.node();
+    let home = if node.talk(&server).is_some() { talks::home_of(&node, &server) } else { Some(server) }?;
+    let rooms = node.server(&home)?.channels_of(ChannelKind::Voice).map(|room| (home, room.id, room.name.clone()));
+    let rooms: Vec<_> = rooms.collect();
+    drop(node);
+    rooms.into_iter().rev().max_by_key(|(_, id, _)| app.client.voice_members(home, *id).len())
+}
+
+/// The voice channel we are in, and on which server.
+fn where_we_are(app: &Earlybird) -> Option<String> {
+    let spot = app.client.voice()?;
+    if let Some(place) = app.client.visiting() {
+        return Some(format!("{} · {}, as a guest", place.channel_name, place.server_name));
+    }
+    let node = app.client.node();
+    let state = node.server(&spot.server)?;
+    Some(format!("{} · {}", state.channel(&spot.channel)?.name, state.name))
+}
+
+/// The call we are in, in one line across the window: for Simple, while the list with the panel is away.
+pub fn strip(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement> {
+    /// Tells its birds apart from others.
+    const HERE: usize = 50_000;
+    let p = palette(cx);
+    let call = app.call.as_ref()?;
+    let spot = app.client.voice()?;
+    let place = where_we_are(app)?;
+    let there = occupants(app, spot.server, &[(spot.channel, String::new())]).into_iter().flatten();
+    let there: Vec<_> = there.map(Seat::in_voice).collect();
+    let problem = call.status.problem.clone();
+    let sharing = call.sharing.is_some();
+    let visiting = app.client.visiting().is_some();
+    let screens = screen::status(app, cx);
+    let faces = faces(app, 32., 232., p.bright, there, HERE, cx);
+    let words = div()
+        .id("voice-status")
+        .aria_label(format!("Voice connected: {place}"))
+        .test_support()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.online)
+                .child(Icon::new(IconName::SignalHigh).size(px(16.)).text_color(p.online))
+                .child("In a call"),
+        )
+        .child(div().truncate().text_size(px(13.)).text_color(p.secondary).child(place));
+    let share = if sharing {
+        tool("share", IconName::ScreenShareOff, hint("Stop sharing", Does::Share, cx)).text_color(p.danger)
+    } else {
+        tool("share", IconName::ScreenShare, hint("Share screen", Does::Share, cx))
+    };
+    let more = [
+        tool("small-call", IconName::PictureInPicture2, "Small window that stays on top")
+            .on_click(cx.listener(|app, _, window, cx| app.toggle_small_call(window, cx))),
+        tool("devices", IconName::AudioLines, "Microphone and speakers")
+            .on_click(cx.listener(|app, _, window, cx| app.open_page(pages::Place::App(Section::Voice), window, cx))),
+        tool("leave-voice", IconName::PhoneOff, "Leave voice")
+            .text_color(p.danger)
+            .on_click(cx.listener(|app, _, window, cx| app.leave_voice(window, cx))),
+    ];
+    let controls = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(microphone(app, cx))
+        .child(headphones(app, cx))
+        .child(share.on_click(cx.listener(|app, _, window, cx| app.toggle_share(window, cx))))
+        .when(!visiting, |this| {
+            this.child(
+                tool("soundboard", IconName::Music, "Soundboard")
+                    .on_click(cx.listener(move |_, _, window, cx| extras::soundboard(spot.server, window, cx))),
+            )
+            .child(
+                tool("guest", IconName::UserPlus, "Invite a guest")
+                    .on_click(cx.listener(|app, _, window, cx| dialogs::invite_guest(app, window, cx))),
+            )
+        })
+        .children(more);
+    Some(
+        div()
+            .pl_4()
+            .pr_2()
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(18.))
+            .bg(p.panel)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(words)
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(faces))
+                    .child(controls),
+            )
+            .children(problem.map(|problem| div().text_size(px(13.)).text_color(p.danger).child(problem)))
+            .when(!screens.is_empty(), |this| this.child(div().flex().gap_4().children(screens)))
+            .into_any_element(),
+    )
+}
+
 /// Those listed in the panel are numbered from here on, to be told apart from those beside it.
 const IN_PANEL: usize = 10_000;
 
@@ -650,14 +762,7 @@ pub fn panel(app: &Earlybird, cx: &mut Context<Earlybird>) -> Option<AnyElement>
     let call = app.call.as_ref()?;
     let spot = app.client.voice()?;
     let visiting = app.client.visiting();
-    let place = match &visiting {
-        Some(place) => format!("{} · {}, as a guest", place.channel_name, place.server_name),
-        None => {
-            let node = app.client.node();
-            let state = node.server(&spot.server)?;
-            format!("{} · {}", state.channel(&spot.channel)?.name, state.name)
-        }
-    };
+    let place = where_we_are(app)?;
     // The channel is not beside us, so who is there is said here.
     let there: Vec<_> = visiting
         .iter()

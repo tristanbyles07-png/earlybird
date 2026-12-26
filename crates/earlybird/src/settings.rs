@@ -178,7 +178,9 @@ impl Settings {
         let p = palette(cx);
         let (name, about) = match design {
             Design::Skies => ("Skies", "Every server has a view, and people in voice sit on its wire."),
-            Design::Simple => ("Simple", "Plain colours and small lists, with your servers down the side."),
+            Design::Simple => {
+                ("Simple", "One conversation at a time or several side by side, and what is new when you come home.")
+            }
         };
         let picture = self.app.update(cx, |app, cx| match design {
             Design::Skies => looks::small_skies(app, cx),
@@ -236,7 +238,12 @@ impl Settings {
                 let light = part("LIGHT", cx).child(div().flex().gap_2().children(lights));
                 div().flex().flex_col().gap_6().child(light).child(self.own_messages(cx))
             }
-            Design::Simple => part("THEME", cx).child(looks::chooser(&self.app, cx)),
+            Design::Simple => div()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(part("THEME", cx).child(looks::chooser(&self.app, cx)))
+                .child(self.simple(cx)),
         };
         let motion = |id: &'static str, label: &'static str, on: bool, value: bool| {
             choice(id, label, on, cx).on_click(cx.listener(move |this, _, window, cx| {
@@ -256,6 +263,40 @@ impl Settings {
                     .child(div().flex().gap_2().children(motions))
                     .child(note("In lists and messages. On a profile they always play.", cx)),
             )
+    }
+
+    /// What can be chosen about Simple.
+    fn simple(&self, cx: &mut Context<Self>) -> Div {
+        type Change = fn(&mut Earlybird, bool, &mut Window, &mut Context<Earlybird>);
+        let (kept, colourful) = {
+            let simple = &self.app.read(cx).simple;
+            (simple.kept, simple.colourful)
+        };
+        let line = |id: &'static str, label: &'static str, on: bool, about: &'static str, change: Change| {
+            let switch = Switch::new(id).checked(on).accessibility_label(label);
+            let switch = switch.on_click(cx.listener(move |this, on: &bool, window, cx| {
+                let on = *on;
+                this.act(|app, window, cx| change(app, on, window, cx), window, cx);
+            }));
+            let words = div().flex_1().min_w_0().child(div().child(label)).child(note(about, cx));
+            div().flex().items_center().gap_4().child(words).child(switch)
+        };
+        part("CONVERSATIONS", cx)
+            .child(line(
+                "keep-list",
+                "Keep the list of places open",
+                kept,
+                "Beside every conversation. Without it, one click or Ctrl+B brings it, and so does writing the name of a \
+                 place.",
+                Earlybird::keep_list,
+            ))
+            .child(line(
+                "server-colours",
+                "Every server in its own colour",
+                colourful,
+                "Without it, conversations have the colours of the theme.",
+                Earlybird::use_colours,
+            ))
     }
 
     fn ease(&self, cx: &mut Context<Self>) -> Div {

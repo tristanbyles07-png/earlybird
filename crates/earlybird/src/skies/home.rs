@@ -16,7 +16,7 @@ use super::{GOLD, Ink, Kind, button, count, frame, link_on, side};
 use crate::app::Earlybird;
 use crate::ease::Reachable;
 use crate::friends::Tab;
-use crate::order::movable;
+use crate::order::{Dragged, movable};
 use crate::replies::{self, LINE, Last, WHO};
 use crate::voice::occupants;
 use crate::{channels, dialogs, hush, menus, talks};
@@ -283,7 +283,7 @@ fn panel(app: &Earlybird, n: usize, one: Panel, wide: f32, high: f32, cx: &mut C
         .cursor_pointer()
         .reachable(cx)
         .on_click(cx.listener(move |app, _, window, cx| app.select_server(server, window, cx)));
-    menus::on_server(movable(panel, server, &name, view, cx), server, cx).into_any_element()
+    menus::on_server(movable(panel, server, &name, Dragged::View(view), cx), server, cx).into_any_element()
 }
 
 /// A server that nobody could let us into yet.

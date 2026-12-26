@@ -18,13 +18,12 @@ How to do things, and what to expect. For who can see what, read [Privacy and se
 
 ## Finding your way
 
-This is how it goes in Skies, the usual look. In [Simple](#two-looks) your servers are a
-strip down the left side instead, and the rest is much the same.
+This is how it goes in Skies, the usual look. [Simple](#simple) has other ways to get
+around, and the rest is the same.
 
 **Home** has a panel for each of your servers: who is in voice, what is new, and
 what was said last, with a box to answer it from there. If something newer is said
-while you write, your answer still goes to what you began to answer. In Simple, this is
-on the page with your friends. The last panel has your private conversations and
+while you write, your answer still goes to what you began to answer. The last panel has your private conversations and
 friends. Drag a panel to put your servers in another order, which is yours alone.
 
 The **crow** at the top left has your servers: a click slides them out, with how much is
@@ -59,8 +58,7 @@ finds it behind the pin at the top. On a server, that is up to whoever looks aft
 
 A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
 the call's buttons below. Anywhere else, the top of the window says which one you are in,
-with the microphone and **Leave**. A click there goes back. In Simple, a bar at the bottom
-has the call, wherever you go.
+with the microphone and **Leave**. A click there goes back.
 
 **Alt+Left** goes back to where you were, and Alt+Right forward again, as in a browser. The
 buttons on the side of a mouse do the same, unless you give them something else to do.
@@ -96,14 +94,38 @@ which one you use. You can change at any time, also during a call.
   server's rules picks it in Server settings, under **Name and view**, and everyone
   there sees the same. It has a night and a day side; the sun or moon at the top
   switches, or it follows Windows.
-- **Simple** has plain colours and small lists, with your servers down the side.
-  Only here you can choose a theme, make your own, and send it to friends.
+- **Simple** has one conversation at a time, or several side by side, each in the colour of
+  its server. [Below](#simple) is how to get around in it. Only here you can choose a theme, make your own, and send it to friends.
 
 In Settings, **Look** also has the colour of your own messages in Skies: as the view behind
 them, as another view, or one plain colour. Only you see it.
 
 The little that moves answers something: a server you open, or a friend who joins a call.
 If *Animation effects* are off in Windows, nothing does.
+
+### Simple
+
+A conversation has the whole window, with one light **line** at the bottom. What you write
+there is sent with Enter, as anywhere. If it could be the name of a place, a small list
+shows above it: **Tab** goes to the first one, the arrow keys and Enter to another. Esc
+closes the list. Above the line is where else something is new, and at its end who is in
+voice, with **Join**. During a call, its buttons are there too.
+
+The three lines at the top, a click on the name, or **Ctrl+B** bring the **list** with your
+servers, channels and private conversations. It goes away once you have chosen. The button
+at its top keeps it there for good.
+
+To have conversations **side by side**, hold Ctrl while you click one, press **Ctrl+Shift+B**,
+or right-click one and choose **Open beside**. There can be six. Each has its own line, and
+keeps what you have begun to write. With more than fit, they scroll sideways. If somebody is
+in voice, they have a narrow column of their own. The cross closes a column, and those that
+are left are there again the next time.
+
+**Home**, a click on the crow, has what you have not read yet: the last messages of each
+place, and a box to answer. Answering marks the place as read, and so does **Mark as read**.
+Click a message to go there. At the top are the calls that are going on.
+
+In Settings, **Look** can keep the list open, and turn off the colours of the servers.
 
 ## Larger, clearer, or without a mouse
 
@@ -387,6 +409,8 @@ These are the usual ones:
 | Ctrl++, Ctrl+-, Ctrl+0 | Everything larger, smaller, or as usual |
 | Shift+Esc | Mark the whole server as read |
 | Ctrl+U | Show or hide the members |
+| Ctrl+B | In Simple: the list of all places |
+| Ctrl+Shift+B | In Simple: another conversation beside this |
 | Ctrl+Shift+M | Mute |
 | Ctrl+Shift+D | Deafen |
 | Ctrl+Shift+S | Share your screen, or stop |

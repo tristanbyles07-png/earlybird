@@ -139,6 +139,8 @@ impl Desk {
             .args(words)
             .env("EARLYBIRD_DATA_DIR", data.path())
             .env("EARLYBIRD_LOCAL_ONLY", "1")
+            // Most tests are about what is in the list of places. In Simple it only comes when asked for.
+            .env("EARLYBIRD_LIST", "kept")
             .env("GPUI_KIT_DRIVER", format!("socket:{pipe}"))
             .envs(fixed)
             .envs(settings.iter().map(|(key, value)| (key, value)))
@@ -523,6 +525,11 @@ impl Desk {
         if self.in_skies() {
             self.tell("click id:home count=2");
         } else {
+            // A page of the settings only has the way back.
+            if !self.shows("Home") {
+                self.key("escape");
+                until("the page has closed", || self.shows("Home"));
+            }
             self.click("Home");
         }
     }

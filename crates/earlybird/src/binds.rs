@@ -23,9 +23,9 @@ use crate::theme::palette;
 use crate::voice;
 use crate::{
     AnswerPicked, FillScreen, GoBack, GoForward, GoTo, LeaveCall, LeaveFullScreen, MakeLarger, MakeSmaller, MarkRead,
-    NextChannel, NextNew, NextPart, OpenSettings, PickAbove, PickBelow, PickFirst, PickLast, PopOut, PreviousChannel,
-    PreviousNew, PreviousPart, QuickSwitch, SearchMessages, ShowShortcuts, StopPicking, ToButtons, ToggleDeafen,
-    ToggleMembers, ToggleMute, ToggleShare, UsualSize,
+    NextChannel, NextNew, NextPart, OpenBeside, OpenSettings, PickAbove, PickBelow, PickFirst, PickLast, PopOut,
+    PreviousChannel, PreviousNew, PreviousPart, QuickSwitch, SearchMessages, ShowPlaces, ShowShortcuts, StopPicking,
+    ToButtons, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare, UsualSize,
 };
 
 /// What a key can be chosen for.
@@ -48,6 +48,8 @@ pub enum Does {
     NextPart,
     PreviousPart,
     Members,
+    Places,
+    Beside,
     PopOut,
     Full,
     Larger,
@@ -92,6 +94,8 @@ const AROUND: &[Bind] = &[
 ];
 const WINDOW: &[Bind] = &[
     bind(Does::Members, "members", "Show or hide members", &["ctrl-u"]),
+    bind(Does::Places, "places", "In Simple: show or hide the list of all places", &["ctrl-b"]),
+    bind(Does::Beside, "beside", "In Simple: open another conversation beside this", &["ctrl-shift-b"]),
     bind(
         Does::PopOut,
         "pop-out",
@@ -227,6 +231,8 @@ fn binding(does: Does, keys: &'static str, there: Option<&str>) -> KeyBinding {
         Does::NextPart => KeyBinding::new(keys, NextPart, there),
         Does::PreviousPart => KeyBinding::new(keys, PreviousPart, there),
         Does::Members => KeyBinding::new(keys, ToggleMembers, there),
+        Does::Places => KeyBinding::new(keys, ShowPlaces, there),
+        Does::Beside => KeyBinding::new(keys, OpenBeside, there),
         Does::PopOut => KeyBinding::new(keys, PopOut, there),
         Does::Full => KeyBinding::new(keys, FillScreen, there),
         Does::Larger => KeyBinding::new(keys, MakeLarger, there),

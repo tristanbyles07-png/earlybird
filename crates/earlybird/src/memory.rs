@@ -97,29 +97,34 @@ impl Earlybird {
         }
     }
 
+    /// Whether what is half written here is kept: not in a window of its own, which may show the same conversation.
+    fn keeps_written(&self) -> bool {
+        self.main.is_none() || self.is_column()
+    }
+
     /// Keeps what is in the message box, for when this channel is opened again. A window of its own keeps nothing.
     pub fn keep_half_written(&self, cx: &App) {
-        let Some(page) = self.page.filter(|_| self.main.is_none() && self.editing.is_none()) else { return };
+        let Some(page) = self.page.filter(|_| self.keeps_written() && self.editing.is_none()) else { return };
         let _ = self.client.node().keep_half_written(&page, &self.composer.read(cx).value());
     }
 
     /// Puts what was half written in this channel back into the message box.
     pub fn show_half_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = self.page.filter(|_| self.main.is_none());
+        let page = self.page.filter(|_| self.keeps_written());
         let text = page.and_then(|page| self.client.node().half_written(&page)).unwrap_or_default();
         self.set_composer(&text, window, cx);
     }
 
     /// Keeps all of this, once nothing has changed for a moment.
     pub fn remember_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.main.is_some() {
+        if !self.keeps_written() {
             return;
         }
         self.remembering = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SOON).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // A minimised window does not say whether it was large, nor does one that fills the screen for a while.
-                if window.is_visible() && !window.is_fullscreen() {
+                if this.main.is_none() && window.is_visible() && !window.is_fullscreen() {
                     this.window_at = Some(at_usual_size(window.window_bounds(), ease::shown(window)));
                 }
                 this.remember(cx);

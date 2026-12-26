@@ -5,7 +5,7 @@
 //! window can end up in the conversation of the other. Only the main window hears from the network. It passes on that
 //! something changed.
 
-use earlybird_core::{EventId, ServerId};
+use earlybird_core::{EventId, Node, ServerId};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -14,7 +14,8 @@ use crate::app::Earlybird;
 use crate::design::{is_skies, letters};
 use crate::part::Part;
 use crate::sidebar::COLUMN;
-use crate::theme::palette;
+use crate::simple::line::{self, Shape};
+use crate::theme::{coloured, palette};
 use crate::{chat, ease, skies, talks, voice};
 
 const SIZE: Size<Pixels> = size(px(520.), px(640.));
@@ -25,6 +26,24 @@ const SMALLEST: Size<Pixels> = size(px(380.), px(320.));
 pub struct Main {
     app: WeakEntity<Earlybird>,
     window: AnyWindowHandle,
+    /// Whether this is no window of its own, but a column in the main one: see `simple::beside`.
+    column: bool,
+}
+
+impl Main {
+    pub fn column(app: WeakEntity<Earlybird>, window: AnyWindowHandle) -> Self {
+        Self { app, window, column: true }
+    }
+
+    pub fn is_column(&self) -> bool {
+        self.column
+    }
+}
+
+/// Whether a conversation is still there for us to read.
+pub fn is_there(node: &Node, (server, channel): &(ServerId, EventId)) -> bool {
+    let ours = node.my_servers().contains(server) || node.talks().contains(server);
+    ours && node.server(server).is_some_and(|state| state.channel(channel).is_some())
 }
 
 /// A window with one conversation, for the main one.
@@ -59,7 +78,7 @@ impl Earlybird {
         {
             return;
         }
-        let main = Main { app: cx.weak_entity(), window: window.window_handle() };
+        let main = Main { app: cx.weak_entity(), window: window.window_handle(), column: false };
         let (client, data_dir, reach) = (self.client.clone(), self.data_dir.clone(), self.reach);
         let name = title(self);
         cx.spawn_in(window, async move |this, cx| {
@@ -110,7 +129,7 @@ impl Earlybird {
         cx: &mut Context<Self>,
         go: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
-        let Some(Main { app, window }) = self.main.clone() else { return false };
+        let Some(Main { app, window, .. }) = self.main.clone() else { return false };
         // Not now: this may come from something the main window itself is in the middle of.
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| app.update(cx, |app, cx| go(app, window, cx)));
@@ -118,15 +137,17 @@ impl Earlybird {
         true
     }
 
-    /// Has the other windows do something too. Those that were closed are forgotten.
+    /// Has the other windows, and the columns beside the first, do something too. Those that were closed are forgotten.
     pub fn tell_outside(
         &mut self,
         cx: &mut Context<Self>,
         go: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) {
         self.outside.retain(|outside| outside.app.upgrade().is_some());
-        for Outside { app, window, .. } in &self.outside {
-            let (app, window, go) = (app.clone(), *window, go.clone());
+        let outside = self.outside.iter().map(|outside| (outside.app.clone(), Some(outside.window)));
+        let columns = self.simple.columns.iter().map(|column| (column.app.downgrade(), self.window));
+        for (app, window) in outside.chain(columns) {
+            let (Some(window), go) = (window, go.clone()) else { continue };
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| app.update(cx, |app, cx| go(app, window, cx)));
             });
@@ -135,16 +156,15 @@ impl Earlybird {
 
     /// Whether the one conversation of this window can still be read.
     pub fn still_there(&self) -> bool {
-        let node = self.client.node();
-        let Some((server, channel)) = self.server.zip(self.channel) else { return false };
-        let ours = node.my_servers().contains(&server) || node.talks().contains(&server);
-        ours && node.server(&server).is_some_and(|state| state.channel(&channel).is_some())
+        self.server.zip(self.channel).is_some_and(|place| is_there(&self.client.node(), &place))
     }
 
     /// Everything in a window with one conversation.
     pub fn alone(&mut self, server: ServerId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let skies = is_skies(cx);
+        let colours = if skies { None } else { self.page_colours(&server, cx) };
+        let p = colours.unwrap_or(p);
         let behind = if skies { transparent_black() } else { p.rail };
         let bar = TitleBar::new().bg(behind).when(skies, |this| this.border_0()).child(
             div()
@@ -164,10 +184,11 @@ impl Earlybird {
                         .child(title(self)),
                 ),
         );
-        let body =
-            div().flex().flex_1().min_h_0().child(chat::view(self, server, cx)).when(self.show_members, |this| {
-                this.child(self.parts.members(&self.regions, if skies { skies::PEOPLE } else { COLUMN }))
-            });
+        let talk = if skies { chat::view(self, server, cx) } else { line::talk(self, server, Shape::Window, cx) };
+        let body = div().flex().flex_1().min_h_0().child(talk).when(self.show_members, |this| {
+            let wide = if skies { skies::PEOPLE } else { COLUMN };
+            this.child(coloured(colours, self.parts.members(&self.regions, wide)))
+        });
         if skies {
             return skies::alone(self, bar.into_any_element(), body, cx);
         }

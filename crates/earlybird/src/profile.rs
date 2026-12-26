@@ -109,7 +109,7 @@ pub fn badge(rank: Option<Rank>, cx: &App) -> Option<AnyElement> {
 
 pub fn small_heading(text: impl Into<SharedString>, cx: &App) -> Div {
     let (color, size) = (palette(cx).secondary, style(cx).label);
-    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label(text.into(), cx))
+    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label(text.into()))
 }
 
 /// A picture across the top of a profile.

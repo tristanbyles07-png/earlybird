@@ -205,42 +205,53 @@ pub fn small_skies(app: &Earlybird, cx: &mut App) -> Div {
         .children(people)
 }
 
-/// The plain design in the colours of a theme, drawn small.
+/// The plain design in the colours of a theme, drawn small: two servers beside each other, each in its own.
 pub fn small_simple(p: &Palette) -> Div {
-    let rail = [0x6B55D0, 0xB5493F, 0x2F66B3, 0x2E7D5B].into_iter().enumerate().map(|(n, colour)| {
+    let dark = p.bg.l < 0.5;
+    let column = |colour: u32, said: [(u32, f32, f32); 2]| {
+        let page = p.page_of(rgb(colour).into(), dark);
+        let line = p.bar_of(rgb(colour).into(), dark);
+        let said = said.into_iter().enumerate().map(|(n, (colour, name, words))| {
+            let row = div().absolute().left(px(12.)).top(px(52. + 36. * n as f32)).child(spot(0., 0., colour));
+            row.child(bar(34., 3., name, 6., page.bright)).child(bar(34., 15., words, 6., page.muted))
+        });
+        div()
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(page.bg)
+            .child(bar(12., 16., 76., 12., page.bright))
+            .child(bar(12., 34., 44., 5., page.muted))
+            .children(said)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .right(px(10.))
+                    .bottom(px(10.))
+                    .h(px(28.))
+                    .rounded(px(9.))
+                    .bg(line.field)
+                    .child(bar(10., 11., 70., 6., line.muted)),
+            )
+    };
+    let columns = [
+        column(0x0F7C78, [(0xB5493F, 34., 96.), (0x7B4FB8, 42., 70.)]),
+        column(0x8E4EC6, [(0x2F66B3, 40., 82.), (0xB5493F, 34., 104.)]),
+    ];
+    let rail = [0x0F7C78, 0x8E4EC6, 0xB3541E].into_iter().enumerate().map(|(n, colour)| {
         div().absolute().left(px(8.)).top(px(12. + 28. * n as f32)).size(px(20.)).rounded(px(6.)).bg(rgb(colour))
     });
-    let channels = [70., 54., 62., 40., 58.].into_iter().enumerate();
-    let channels = channels.map(|(n, wide)| bar(48., 18. + 22. * n as f32, wide, 7., p.muted));
-    let said = [(0xB5493F, 58., 150.), (0x7B4FB8, 58., 120.), (0x2F66B3, 58., 166.)].into_iter().enumerate();
-    let said = said.map(|(n, (colour, name, words))| {
-        // As long as there is room for.
-        let line = |wide: f32, colour: Hsla| bar(0., 0., wide, 7., colour).relative().max_w_full();
-        let lines = div()
-            .absolute()
-            .left(px(34.))
-            .right_0()
-            .top(px(2.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(line(name, p.bright))
-            .child(line(words, p.muted));
-        let row = div().absolute().left(px(152.)).right(px(12.)).top(px(16. + 40. * n as f32)).h(px(24.));
-        row.child(spot(0., 0., colour)).child(lines)
-    });
     div()
-        .relative()
         .h(px(PICTURE))
+        .flex()
+        .gap(px(2.))
         .rounded(px(16.))
         .overflow_hidden()
-        .bg(p.bg)
-        .child(div().absolute().left_0().top_0().w(px(138.)).h_full().bg(p.sidebar))
-        .child(div().absolute().left_0().top_0().w(px(36.)).h_full().bg(p.rail))
-        .children(rail)
-        .children(channels)
-        .children(said)
-        .child(div().absolute().left(px(150.)).right(px(12.)).bottom(px(12.)).h(px(24.)).rounded(px(6.)).bg(p.field))
+        .bg(p.rail)
+        .child(div().relative().flex_none().w(px(34.)).h_full().children(rail))
+        .children(columns)
 }
 
 /// The themes to choose from, for the settings.

@@ -4,6 +4,16 @@
 
 ### New
 
+- Simple is a new look, no longer a small copy of others. Each server has a colour of its own, and fills the window with it
+  - **One line.** A conversation has the whole window, and one large, light line below it. Write there, or write the first
+    letters of a place and press Tab to go there. What is new elsewhere, and who is in voice, is right beside it
+  - **Side by side.** Open up to six conversations beside each other, with Ctrl and a click, with Ctrl+Shift+B, or with
+    "Open beside" after a right-click. Each has its own line, and they are there again the next time. Whoever is in voice
+    sits in a column of their own
+  - **What is new.** Home greets you with everything you have not read yet, place by place, with a box to answer in each,
+    and with the calls that are going on
+  - The list of servers and channels comes with a click or Ctrl+B. If you would rather always see it, or have the
+    colours of your theme everywhere, both are in Settings, under Look
 - Six more views for your servers: a desert before evening, blossoms in spring, palms by a lagoon, cabins in the snow,
   balloons in autumn, and the Earth from the moon. In the server's settings, under Name and view, and when you start one.
   Friends with an older version see one of the views they know instead
@@ -46,6 +56,7 @@
 - Tall hats and feathers are seen in full where you choose them, in lists, and beside messages
 - All the colours for a part of your bird fit beside each other, and all the settings are in the list without scrolling
 - By day, your own conversations on Home can be read
+- In a wide window, the line above what is new is in the middle, like the messages
 - In small windows, nobody at the end of a wire is cut off, and neither are the hints where you write
 
 ## 0.3.0 - 2026-12-25

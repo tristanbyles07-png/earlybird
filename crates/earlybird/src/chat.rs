@@ -30,7 +30,7 @@ use crate::profile::{self, Pointed, badge, face};
 use crate::roles::tinted;
 use crate::search;
 use crate::shown;
-use crate::sidebar::{COLUMN, RAIL, find, tool};
+use crate::sidebar::tool;
 use crate::skies::view_here;
 use crate::tagging;
 use crate::talks;
@@ -43,23 +43,19 @@ const OVER_MESSAGE: usize = 3;
 const TOOL: f32 = 32.;
 
 /// Where words start: to the right of the photos.
-const INDENT: f32 = 72.;
+pub const INDENT: f32 = 72.;
 const PHOTO: f32 = 40.;
 
 /// The same in Skies, and how wide what is said there gets, and all of the conversation.
 const AWAY: f32 = 78.;
 const EDGE: f32 = 22.;
 const BUBBLE: f32 = 480.;
-const PAGE: f32 = 980.;
+pub const PAGE: f32 = 980.;
 
 /// The bar across the top of the middle column.
 pub fn header(title: impl IntoElement, tools: Option<AnyElement>, cx: &App) -> Div {
     let style = style(cx);
-    let bar = if style.design == Design::Skies {
-        div().pl(px(26.)).pr(px(14.))
-    } else {
-        div().px_4().border_b_1().border_color(palette(cx).shade)
-    };
+    let bar = if style.design == Design::Skies { div().pl(px(26.)).pr(px(14.)) } else { div().px(px(28.)) };
     bar.h(px(style.header))
         .flex_none()
         .flex()
@@ -75,27 +71,37 @@ pub fn is_ours(app: &Earlybird, server: &ServerId) -> bool {
     node.talks().contains(server) || node.my_servers().contains(server)
 }
 
+/// What is there instead of a conversation while we are not on its server: a look around, or waiting.
+pub fn not_ours(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Option<AnyElement> {
+    if is_ours(app, &server) {
+        return None;
+    }
+    let looking = app.client.node().looking_at(&server).is_some();
+    Some(if looking { about::look(app, server, cx) } else { waiting(server, cx) })
+}
+
+/// What is open: its name, whether it is a private conversation, and what stands before the name.
+pub fn named(app: &Earlybird, server: ServerId) -> (String, bool, IconName) {
+    let node = app.client.node();
+    let talk = node.talks().contains(&server);
+    let state = node.server(&server);
+    let channel = app.channel.and_then(|id| state?.channel(&id));
+    let from = channel.and_then(|c| state?.channel(&c.from?.0)).map(|from| format!("{} › ", from.name));
+    let name = channel.map(|c| format!("{}{}", from.unwrap_or_default(), c.name)).unwrap_or_default();
+    let icon = channel.filter(|_| !talk).map_or(IconName::Lock, channels::icon_of);
+    (if talk { talks::title(&node, &server) } else { name }, talk, icon)
+}
+
+/// A conversation in Skies. In Simple it is `simple::line::talk`.
 pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
+    if let Some(instead) = not_ours(app, server, cx) {
+        return instead;
+    }
     let p = palette(cx);
-    let (name, talk, icon) = {
-        let node = app.client.node();
-        let talk = node.talks().contains(&server);
-        if !talk && !node.my_servers().contains(&server) {
-            let here = node.looking_at(&server).is_some();
-            drop(node);
-            return if here { about::look(app, server, cx) } else { waiting(server, cx) };
-        }
-        let state = node.server(&server);
-        let channel = app.channel.and_then(|id| state?.channel(&id));
-        let from = channel.and_then(|c| state?.channel(&c.from?.0)).map(|from| format!("{} › ", from.name));
-        let name = channel.map(|c| format!("{}{}", from.unwrap_or_default(), c.name)).unwrap_or_default();
-        let icon = channel.filter(|_| !talk).map_or(IconName::Lock, channels::icon_of);
-        (if talk { talks::title(&node, &server) } else { name }, talk, icon)
-    };
+    let (name, talk, icon) = named(app, server);
     let style = style(cx);
-    let skies = style.design == Design::Skies;
     // There, a channel is told by its place in the list. Only what is locked or a thread says so.
-    let icon = (!skies || !matches!(icon, IconName::Hash)).then_some(icon);
+    let icon = (!matches!(icon, IconName::Hash)).then_some(icon);
     let title = div()
         .flex()
         .items_center()
@@ -106,11 +112,11 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 .min_w_0()
                 .truncate()
                 .text_size(px(style.title))
-                .font_weight(if skies { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
+                .font_weight(FontWeight::BOLD)
                 .text_color(p.bright)
                 .child(name),
         );
-    let next = (skies && !talk).then(|| events::next(&app.client.node(), &server)).flatten();
+    let next = (!talk).then(|| events::next(&app.client.node(), &server)).flatten();
     let next = next.map(|next| {
         div()
             .id("next-event")
@@ -141,7 +147,6 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 app.open_page(pages::Place::Server(server, pages::Page::Events), window, cx);
             }))
     });
-    let roomy = app.room.width >= px(RAIL + 2. * COLUMN + 440.);
     let members = if app.show_members {
         hint("Hide members", Does::Members, cx)
     } else {
@@ -161,7 +166,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .children(channels::tools(app, server, cx))
         .children(talks::tools(app, server, cx))
         // In Skies it is in the bar above, unless there is none.
-        .when(!skies || app.main.is_some(), |this| {
+        .when(app.main.is_some(), |this| {
             this.child(
                 tool("toggle-members", IconName::Users, members)
                     .text_color(if app.show_members { p.bright } else { p.muted })
@@ -174,12 +179,33 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 tool("pop-out", IconName::PictureInPicture2, hint("Open in its own window", Does::PopOut, cx))
                     .on_click(cx.listener(|app, _, window, cx| app.pop_out(window, cx))),
             )
-            // The channel's name comes first where there is little room. Ctrl+K is there all the same.
-            .when(!skies && (roomy || !app.show_members), |this| {
-                this.child(div().w(px(150.)).child(find("Jump to…", cx)))
-            })
         });
-    let drop_here = div()
+    div()
+        .id("chat")
+        .test_support()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .bg(style.sheet)
+        .child(header(title, Some(tools.into_any_element()), cx))
+        .child(div().flex_1().min_h_0().child(app.parts.messages()))
+        .child(match unwritable(app, server, cx) {
+            Some(why) => why,
+            None => composer(app, cx).into_any_element(),
+        })
+        .child(drop_here(cx))
+        .on_drop(cx.listener(|app, dropped: &ExternalPaths, window, cx| {
+            files::offer(app, dropped.paths().to_vec(), window, cx);
+        }))
+        .into_any_element()
+}
+
+/// Lies over a conversation while files are held over it.
+pub fn drop_here(cx: &App) -> Div {
+    let p = palette(cx);
+    div()
         .absolute()
         .size_full()
         .flex()
@@ -204,28 +230,11 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
                 .text_color(p.bright)
                 .child(Icon::new(IconName::FolderUp).size(px(24.)).text_color(p.accent))
                 .child("Drop it here to share it"),
-        );
-    div()
-        .id("chat")
-        .test_support()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .bg(style.sheet)
-        .child(header(title, Some(tools.into_any_element()), cx))
-        .child(div().flex_1().min_h_0().child(app.parts.messages()))
-        .child(writing(app, server, cx))
-        .child(drop_here)
-        .on_drop(cx.listener(|app, dropped: &ExternalPaths, window, cx| {
-            files::offer(app, dropped.paths().to_vec(), window, cx);
-        }))
-        .into_any_element()
+        )
 }
 
-/// Where one writes, or why one cannot.
-fn writing(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {
+/// Why one cannot write here, if so.
+pub fn unwritable(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Option<AnyElement> {
     let p = palette(cx);
     let (catching_up, closed) = {
         let node = app.client.node();
@@ -233,10 +242,10 @@ fn writing(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> An
         (node.is_catching_up(&server), closed)
     };
     if catching_up {
-        return about::catching_up(server, cx);
+        return Some(about::catching_up(server, cx));
     }
-    let Some(closed) = closed else { return composer(app, cx).into_any_element() };
-    div()
+    let closed = closed?;
+    let line = div()
         .id("closed")
         .aria_label(closed.clone())
         .test_support()
@@ -252,8 +261,8 @@ fn writing(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> An
         .bg(p.surface)
         .text_color(p.muted)
         .child(Icon::new(IconName::CalendarClock).size(px(18.)))
-        .child(closed)
-        .into_any_element()
+        .child(closed);
+    Some(line.into_any_element())
 }
 
 /// Something to click over the messages, for what is out of sight.
@@ -454,7 +463,7 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                     .pb_4()
                     .child(crate::design::heading(28., cx).child(title))
                     .child(div().mt_1().max_w(px(560.)).text_color(p.secondary).child(about));
-                return words.into_any_element();
+                return div().w_full().child(words).into_any_element();
             }
             let badge = div()
                 .size(px(68.))
@@ -464,9 +473,12 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .justify_center()
                 .bg(p.field)
                 .child(Icon::new(icon).size(px(36.)).text_color(p.bright));
-            div()
+            let start = div()
                 .w_full()
-                .px_4()
+                .max_w(px(PAGE))
+                .mx_auto()
+                .pl(px(INDENT))
+                .pr_4()
                 .pt_8()
                 .pb_2()
                 .child(badge)
@@ -479,8 +491,9 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                         .text_color(p.bright)
                         .child(title),
                 )
-                .child(div().text_color(p.secondary).child(about))
-                .into_any_element()
+                .child(div().text_color(p.secondary).child(about));
+            // What is not in something else as wide as the list does not end up in the middle.
+            div().w_full().child(start).into_any_element()
         }
         Some(Row::Day(day)) if is_skies(cx) => div()
             .w_full()
@@ -501,24 +514,18 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
             )
             .into_any_element(),
         Some(Row::Day(day)) => {
-            let line = || div().flex_1().h(px(1.)).bg(p.strong_border);
-            div()
+            // Where the words start, as if the day itself said it.
+            let day = div()
                 .w_full()
-                .px_4()
-                .pt_5()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(line())
-                .child(
-                    div()
-                        .text_size(letters(12., cx))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.muted)
-                        .child(day_label(*day)),
-                )
-                .child(line())
-                .into_any_element()
+                .max_w(px(PAGE))
+                .mx_auto()
+                .pl(px(INDENT))
+                .pt_6()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(day_label(*day));
+            div().w_full().child(day).into_any_element()
         }
         Some(Row::New(count)) => {
             let ink = palette(cx).danger;
@@ -530,14 +537,14 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 move |bounds, window, _| in_sight.set(window.content_mask().bounds.contains(&bounds.center())),
                 |_, (), _, _| {},
             );
-            div()
+            let new = div()
                 .relative()
                 .child(sight.absolute().inset_0())
                 .id("new-from-here")
                 .aria_label(words.clone())
                 .test_support()
                 .w_full()
-                .max_w(px(if is_skies(cx) { PAGE } else { f32::MAX }))
+                .max_w(px(PAGE))
                 .mx_auto()
                 .px(px(edge))
                 .pt_4()
@@ -546,8 +553,8 @@ fn row(app: &mut Earlybird, index: usize, cx: &mut Context<Earlybird>) -> AnyEle
                 .gap_3()
                 .child(line())
                 .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(ink).child(words))
-                .child(line())
-                .into_any_element()
+                .child(line());
+            div().w_full().child(new).into_any_element()
         }
         Some(Row::Message(message)) => {
             let skies = is_skies(cx);
@@ -575,16 +582,20 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
         .aria_label(format!("{}: {}", m.author.name, app.in_words(&m.text)))
         .test_support()
         .relative()
+        .w_full()
+        .max_w(px(PAGE))
+        .mx_auto()
+        .rounded(px(12.))
         .pl(px(INDENT))
-        .pr(px(48.))
+        .pr(px(28.))
         .py(px(2.))
         .when(m.tags_us, |this| {
-            let edge = div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(p.gold);
+            let edge = div().absolute().left_0().top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(p.gold);
             this.bg(p.gold.opacity(0.1)).child(edge)
         })
         .when(pointed, |this| this.bg(if m.tags_us { p.gold.opacity(0.16) } else { p.row }))
         .when(app.sought == Some(id), |this| this.bg(p.accent.opacity(0.2)))
-        .when(picked, |this| this.child(around_picked(6., cx)))
+        .when(picked, |this| this.child(around_picked(12., cx)))
         .on_hover(cx.listener(move |app, over, _, cx| app.point(at, *over, cx)));
 
     for (n, (who, said)) in m.replies.iter().enumerate() {
@@ -1020,7 +1031,8 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
         .child(more)
 }
 
-fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+/// What the message is about, over the box one writes it in: the one that is edited, or those answered.
+pub fn about_it(app: &Earlybird, corner: f32, cx: &mut Context<Earlybird>) -> Option<Div> {
     let p = palette(cx);
     let about = if app.editing.is_some() {
         Some(("Editing your message", None))
@@ -1035,11 +1047,8 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
         let what = if app.replying.len() > 1 { "Replying to several messages, by" } else { "Replying to" };
         (!whom.is_empty()).then(|| (what, Some(whom.join(", "))))
     };
-    let style = style(cx);
-    let skies = style.design == Design::Skies;
-    let corner = if skies { 20. } else { 8. };
-    let hint = || div().text_size(px(if skies { style.small } else { 11. })).text_color(p.muted);
-    let above = about.map(|(what, whom)| {
+    let small = style(cx).small;
+    about.map(|(what, whom)| {
         div()
             .h(px(36.))
             .pl_4()
@@ -1061,59 +1070,76 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                     .text_color(p.bright)
                     .children(whom),
             )
-            .child(hint().flex_none().child("Esc to cancel"))
+            .child(div().flex_none().text_size(px(small)).text_color(p.muted).child("Esc to cancel"))
             .child(tool("cancel", IconName::X, "Cancel").small().on_click(cx.listener(|app, _, window, cx| {
                 app.cancel(window, cx);
             })))
-    });
-    let (progress, talk) = {
-        let node = app.client.node();
-        let talk = app.server.filter(|id| node.talk(id).is_some());
-        let progress = match talk {
-            Some(id) => talks::progress(&node, &id, |who| app.client.has_mail_for(who)),
-            None => {
-                let leaving = app.server.is_some_and(|server| app.client.is_leaving(&server));
-                leaving.then(|| talks::NOT_LEFT_YET.into())
-            }
-        };
-        (progress, talk.is_some())
-    };
-    // Skies only says what somebody would want to know now.
-    let tips = progress.or_else(|| (!skies).then(|| "Shift+Enter: new line · ↑: edit your last".into()));
-    let locked = if talk { "End-to-end encrypted" } else { "Signed · encrypted in transit" };
-    let locked = (talk || !skies).then_some(locked);
-    let joined = above.is_some();
-    let send = tool("send", IconName::SendHorizontal, "Send")
-        .text_color(if app.writing { p.bright } else { p.muted })
-        .on_click(cx.listener(|app, _, window, cx| app.submit(window, cx)));
+    })
+}
 
-    let below = tips.is_some() || locked.is_some();
-    let place = if skies {
-        div().w_full().max_w(px(PAGE + 16.)).mx_auto().px(px(14.)).pb(px(if below { 8. } else { 14. }))
-    } else {
-        div().px_4().pb(px(6.))
+/// What is left to happen to what we said here, and whether this is a private conversation.
+pub fn on_its_way(app: &Earlybird) -> (Option<String>, bool) {
+    let node = app.client.node();
+    let talk = app.server.filter(|id| node.talk(id).is_some());
+    let progress = match talk {
+        Some(id) => talks::progress(&node, &id, |who| app.client.has_mail_for(who)),
+        None => {
+            let leaving = app.server.is_some_and(|server| app.client.is_leaving(&server));
+            leaving.then(|| talks::NOT_LEFT_YET.into())
+        }
     };
-    place
+    (progress, talk.is_some())
+}
+
+/// The box one writes in, with what the arrows and such do in the lists above it.
+pub fn typing_in(cx: &mut Context<Earlybird>) -> Div {
+    div()
+        .flex()
+        .items_end()
+        .gap_1()
+        .capture_action(cx.listener(Earlybird::on_up))
+        .capture_action(cx.listener(Earlybird::on_down))
+        .capture_action(cx.listener(Earlybird::on_enter))
+        .capture_action(cx.listener(Earlybird::on_tab))
+        .capture_action(cx.listener(Earlybird::on_escape))
+}
+
+pub fn send(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+    let p = palette(cx);
+    tool("send", IconName::SendHorizontal, "Send")
+        .text_color(if app.writing { p.bright } else { p.muted })
+        .on_click(cx.listener(|app, _, window, cx| app.submit(window, cx)))
+}
+
+fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + use<> {
+    let p = palette(cx);
+    let style = style(cx);
+    let corner = 20.;
+    let above = about_it(app, corner, cx);
+    let hint = || div().text_size(px(style.small)).text_color(p.muted);
+    // It only says what somebody would want to know now.
+    let (tips, talk) = on_its_way(app);
+    let locked = talk.then_some("End-to-end encrypted");
+    let joined = above.is_some();
+    let below = tips.is_some() || locked.is_some();
+    div()
+        .w_full()
+        .max_w(px(PAGE + 16.))
+        .mx_auto()
+        .px(px(14.))
+        .pb(px(if below { 8. } else { 14. }))
         .flex_none()
         .flex()
         .flex_col()
         .children(tagging::list(app, cx))
         .children(above)
         .child(
-            div()
-                .min_h(px(if skies { 56. } else { 44. }))
-                .map(|this| if skies { this.p(px(8.)) } else { this.pl_1().pr(px(6.)).py(px(6.)) })
-                .flex()
-                .items_end()
-                .gap_1()
+            typing_in(cx)
+                .min_h(px(56.))
+                .p(px(8.))
                 .rounded_b(px(corner))
                 .when(!joined, |this| this.rounded_t(px(corner)))
                 .bg(p.field)
-                .capture_action(cx.listener(Earlybird::on_up))
-                .capture_action(cx.listener(Earlybird::on_down))
-                .capture_action(cx.listener(Earlybird::on_enter))
-                .capture_action(cx.listener(Earlybird::on_tab))
-                .capture_action(cx.listener(Earlybird::on_escape))
                 .child(files::button(cx))
                 .child(
                     Textarea::new(&app.composer)
@@ -1123,13 +1149,13 @@ fn composer(app: &Earlybird, cx: &mut Context<Earlybird>) -> impl IntoElement + 
                         .on_paste(shown::paste(cx)),
                 )
                 .children(emoji::buttons(cx))
-                .child(send),
+                .child(send(app, cx)),
         )
         .when(below, |this| {
             this.child(
                 div()
                     .pt_1()
-                    .when(skies, |this| this.px(px(18.)))
+                    .px(px(18.))
                     .flex()
                     .justify_between()
                     .gap_3()

@@ -36,6 +36,7 @@ use crate::profile::Pointed;
 use crate::replies::Answers;
 use crate::roles::Sight;
 use crate::settings::Section;
+use crate::simple::Simple;
 use crate::skies::moves::Moves;
 use crate::skies::ours::Ours;
 use crate::skies::rail::Rail;
@@ -47,8 +48,8 @@ use crate::update::Updates;
 use crate::voice::Call;
 use crate::{
     FillScreen, GoBack, GoForward, GoTo, LeaveCall, LeaveFullScreen, MakeLarger, MakeSmaller, MarkRead, NextChannel,
-    NextNew, NextPart, OpenSettings, PopOut, PreviousChannel, PreviousNew, PreviousPart, QuickSwitch, SearchMessages,
-    ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare, UsualSize,
+    NextNew, NextPart, OpenBeside, OpenSettings, PopOut, PreviousChannel, PreviousNew, PreviousPart, QuickSwitch,
+    SearchMessages, ShowPlaces, ShowShortcuts, ToggleDeafen, ToggleMembers, ToggleMute, ToggleShare, UsualSize,
 };
 use crate::{
     channels, dialogs, ease, emoji, friends, looks, mirror, search, simple, skies, sounds, tags, talks, theme,
@@ -157,6 +158,10 @@ pub struct Earlybird {
     /// What everybody was when they were last drawn.
     pub moods: RefCell<Moods>,
     pub friends: friends::Page,
+    /// What only the plain design keeps.
+    pub simple: Simple,
+    /// The window this is in.
+    pub window: Option<AnyWindowHandle>,
     /// The boxes at home, to answer each server from there.
     pub answers: Answers,
     /// The picture of our profile, while it is made.
@@ -205,7 +210,7 @@ fn on_disk_full(full: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// When we last saw a channel, so later messages count as unread.
-fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
+pub fn read_up_to(node: &Node, server: &ServerId, channel: &EventId) -> u64 {
     let stored = |key: String| node.setting(&key).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     stored(format!("read/{}", hex(channel))).max(stored(format!("joined/{}", hex(server))))
 }
@@ -254,6 +259,7 @@ impl Earlybird {
         this.start_remembering(window, cx);
         this.go_back();
         this.refresh(window, cx);
+        this.restore_columns(window, cx);
         this.load_sounds(cx);
         if this.client.node().display_name().is_none() {
             this.name_input.update(cx, |s, cx| s.focus(window, cx));
@@ -307,17 +313,20 @@ impl Earlybird {
         // They play unless someone chose otherwise: a GIF that stays still looks broken to whoever picked it.
         let always_move = client.node().setting(ALWAYS_MOVE).as_deref() != Some("off");
         let ours = Ours::kept(&client.node());
+        let simple = Simple::kept(&client.node());
+        let column = main.as_ref().is_some_and(Main::is_column);
         let composer =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Message"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Your name"));
         let regions = Regions::new(cx);
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.on_focus_out(&regions.messages, window, |this, _, _, cx| this.forget_picked(cx)),
             cx.subscribe_in(&composer, window, |this, composer, event, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
                     this.remember_soon(window, cx);
                     this.look_for_tag(cx);
+                    this.look_for_place(cx);
                     let writing = !composer.read(cx).value().trim().is_empty();
                     if this.writing != writing {
                         this.writing = writing;
@@ -337,14 +346,17 @@ impl Earlybird {
                 eprintln!("turned: {}", window.is_window_active());
                 this.refresh(window, cx);
             }),
+        ];
+        // The window itself sees to that for its columns.
+        if !column {
             // What had the keyboard has gone from the screen. Without it, no shortcut would work.
-            cx.on_focus_lost(window, |this, window, cx| {
+            subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.focus_composer(window, cx);
                 }
-            }),
-        ];
-        ease::follow(window, main.is_some());
+            }));
+            ease::follow(window, main.is_some());
+        }
         let list = ListState::new(0, ListAlignment::Bottom, px(BEYOND));
         list.set_follow_mode(FollowMode::Tail);
         let stage = Stage::of(&client.node());
@@ -377,7 +389,8 @@ impl Earlybird {
             editing: None,
             replying: Vec::new(),
             sight: None,
-            show_members: true,
+            // In Simple they come when asked for, unless the list of places stays as well.
+            show_members: design == Design::Skies || simple.kept,
             members_over: false,
             design,
             light,
@@ -411,6 +424,8 @@ impl Earlybird {
             moves: Moves::default(),
             moods: RefCell::default(),
             friends: friends::Page::new(window, cx),
+            simple,
+            window: Some(window.window_handle()),
             answers: Answers::new(),
             making_card: None,
             main,
@@ -550,8 +565,11 @@ impl Earlybird {
     /// Brings the screen up to date with our copy.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.main.is_some() && !self.still_there() {
-            // The main window says why.
-            return window.remove_window();
+            // The main window says why. It also closes the columns.
+            if !self.is_column() {
+                window.remove_window();
+            }
+            return;
         }
         self.left_unread = self.left_unread.filter(|left| self.reading() == Some(*left));
         let client = self.client.clone();
@@ -603,7 +621,9 @@ impl Earlybird {
             }
         }
         self.keep_page();
+        self.keep_columns(cx);
         self.keep_answers(window, cx);
+        self.keep_news(window, cx);
         self.see_rooms();
         self.turn_page(window, cx);
         self.note_place();
@@ -626,6 +646,13 @@ impl Earlybird {
         let placeholder = match (talk, name) {
             // There is only little room, and its name is above it.
             _ if self.chat_beside() => "Message".to_owned(),
+            // It is right above this. While the list is away, its name goes there too.
+            (_, Some((_, name))) if self.design == Design::Simple && self.hints_at_finding() => {
+                format!(
+                    "Write to {}, or type where you want to go",
+                    talk.map_or(name, |id| talks::title(&client.node(), &id))
+                )
+            }
             (Some(id), _) => talks::hint(&client.node(), &id),
             (None, Some((ChannelKind::Thread, name))) => format!("Message in {name}"),
             (None, Some((_, name))) => format!("Message #{name}"),
@@ -745,6 +772,11 @@ impl Earlybird {
         if over { self.members_over } else { self.show_members }
     }
 
+    /// Whether the box says that one can go somewhere by writing its name.
+    fn hints_at_finding(&self) -> bool {
+        self.main.is_none() && !self.simple.kept && self.simple.columns.is_empty()
+    }
+
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.reading().is_some() {
             self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -783,6 +815,7 @@ impl Earlybird {
         self.leave_page(None, window, cx);
         (self.friends.open, self.menu_open) = (false, false);
         self.rail.close();
+        self.simple.open = false;
         (self.server, self.channel, self.at_home) = (None, None, true);
         self.refresh(window, cx);
         self.focus_composer(window, cx);
@@ -801,6 +834,7 @@ impl Earlybird {
         // What somebody shows is for the page of their voice channel, and nowhere else.
         self.clear_stage();
         self.rail.close();
+        self.simple.open = false;
         (self.friends.open, self.menu_open, self.members_over) = (false, false, false);
         self.at_home = self.client.node().talk(&server).is_some();
         if self.server != Some(server) {
@@ -818,6 +852,12 @@ impl Earlybird {
     pub fn open_channel(&mut self, server: ServerId, channel: EventId, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_main(cx, move |app, window, cx| app.open_channel(server, channel, window, cx)) {
             return;
+        }
+        // One that is open beside others is where it is.
+        if self.is_side_by_side() && self.pages.is_none() && self.go_to_column((server, channel), window, cx) {
+            self.simple.open = false;
+            self.clear_stage();
+            return cx.notify();
         }
         self.select_server(server, window, cx);
         self.select_channel(channel, window, cx);
@@ -965,7 +1005,7 @@ impl Earlybird {
 
     /// Up in an empty box edits your newest message.
     pub fn on_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
-        if self.step_tag(-1, cx) {
+        if self.step_tag(-1, cx) || self.step_found(-1, cx) {
             return cx.stop_propagation();
         }
         if !self.composer.read(cx).value().is_empty() {
@@ -983,7 +1023,7 @@ impl Earlybird {
     }
 
     pub fn on_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_tags(cx) || self.close_something(window, cx) || self.cancel(window, cx) {
+        if self.close_tags(cx) || self.stop_finding(cx) || self.close_something(window, cx) || self.cancel(window, cx) {
             cx.stop_propagation();
         }
     }
@@ -991,6 +1031,11 @@ impl Earlybird {
     /// Closes what lies over the rest of the window. False if nothing did.
     fn close_something(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let menu = std::mem::take(&mut self.menu_open) || self.rail.slide(false);
+        let list = std::mem::take(&mut self.simple.open);
+        if list {
+            self.focus_composer(window, cx);
+        }
+        let menu = menu || list;
         let over = !menu && !self.is_roomy() && std::mem::take(&mut self.members_over);
         if menu || over {
             cx.notify();
@@ -1205,6 +1250,18 @@ impl Render for Earlybird {
         let p = theme::palette(cx);
         self.gallery.scale = window.scale_factor();
         self.room = window.viewport_size();
+        if let Some(server) = self.server.filter(|_| self.is_column()) {
+            // The keys that are not for one conversation alone are for the window around it.
+            return div()
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|_, _: &SearchMessages, window, cx| search::open(window, cx)))
+                .on_key_down(cx.listener(|this, event, window, cx| this.type_anywhere(event, window, cx)))
+                .on_action(cx.listener(|this, _: &NextPart, window, cx| this.next_part(false, window, cx)))
+                .on_action(cx.listener(|this, _: &PreviousPart, window, cx| this.next_part(true, window, cx)))
+                .size_full()
+                .flex()
+                .child(self.as_column(server, cx));
+        }
         if let Some(server) = self.server.filter(|_| self.main.is_some()) {
             return div()
                 .key_context("Earlybird")
@@ -1293,6 +1350,8 @@ impl Render for Earlybird {
             .on_action(cx.listener(|this, _: &LeaveCall, window, cx| this.leave_by_key(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShare, window, cx| this.toggle_share(window, cx)))
             .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowPlaces, window, cx| this.toggle_list(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenBeside, window, cx| simple::beside::pick(this, window, cx)))
             .on_action(cx.listener(|this, _: &FillScreen, window, cx| this.toggle_full(window, cx)))
             .on_action(cx.listener(|this, _: &LeaveFullScreen, window, cx| {
                 if this.stage_is_full() {
