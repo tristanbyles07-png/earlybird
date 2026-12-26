@@ -85,7 +85,7 @@ fn person(
                         .child(doing)
                 })),
         );
-    menus::on_person(row, server, key, cx)
+    menus::on_person(row, Some(server), key, cx)
 }
 
 /// People listed under the same words.

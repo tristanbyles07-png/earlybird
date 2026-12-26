@@ -1,5 +1,6 @@
 //! People on a wire: whoever is in a voice channel, in the call at the bottom, or here at all.
 
+use earlybird_core::ServerId;
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -14,8 +15,8 @@ use crate::birds::drawing::{BOX, WIRE};
 use crate::design::style;
 use crate::ease::Reachable;
 use crate::model::Who;
-use crate::profile;
 use crate::voice::Person;
+use crate::{menus, profile};
 
 /// How much room there is beside a bird.
 const BESIDE: f32 = 3.;
@@ -51,6 +52,8 @@ pub struct Wire {
 /// One place on a wire.
 pub struct Seat {
     pub who: Who,
+    /// The server that they sit here for.
+    pub server: Option<ServerId>,
     pub label: String,
     /// What they do, in a word or two.
     pub doing: &'static str,
@@ -74,12 +77,13 @@ impl Seat {
             signs: signs.into_iter().filter(|(on, _)| *on).map(|(_, sign)| sign).collect(),
             landed: person.landed,
             who: person.who,
+            server: Some(person.server),
         }
     }
 
-    pub fn here(who: Who) -> Self {
+    pub fn here(who: Who, server: Option<ServerId>) -> Self {
         let label = format!("{} is here", who.name);
-        Self { label, doing: "Here", talking: false, signs: Vec::new(), landed: None, who }
+        Self { label, doing: "Here", talking: false, signs: Vec::new(), landed: None, who, server }
     }
 }
 
@@ -180,18 +184,14 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
         let signs = signs(&one, gold, size).bottom(px(size * 0.1)).right(px(-3.));
         let landed = one.landed;
         let shown = Shown { size, whole: true, over: true, moving: one.talking, ink: hang.ink, sun: Some(hang.sun) };
-        let outer = outer.child(
-            someone(&one, from + n, cx)
-                .test_support()
-                .size_full()
-                // A photo that moves does so while they speak.
-                .child(app.bird(&one.who, shown, cx))
-                .child(signs),
-        );
-        wire = wire.child(match landed {
-            Some(number) => moves::landing(outer, number, top),
-            None => outer.into_any_element(),
-        });
+        // A photo that moves does so while they speak.
+        let bird = div().relative().size_full().child(app.bird(&one.who, shown, cx)).child(signs);
+        let bird = match landed {
+            Some(number) => moves::landing(bird, number),
+            None => bird.into_any_element(),
+        };
+        let seat = someone(&one, from + n, cx).test_support().size_full().child(bird);
+        wire = wire.child(outer.child(menus::on_person(seat, one.server, one.who.key, cx)));
         if hang.plates {
             // Below the feet, wherever the wire hangs there.
             let wide = (step - 8.).clamp(size, 170.);
@@ -233,7 +233,7 @@ pub fn wire(app: &Earlybird, hang: Wire, people: Vec<Seat>, from: usize, cx: &mu
 
 /// Somebody to click on, for all there is to know and to set about them.
 fn someone(one: &Seat, number: usize, cx: &mut Context<Earlybird>) -> Stateful<Div> {
-    let (key, tip) = (one.who.key, one.who.name.clone());
+    let (key, server, tip) = (one.who.key, one.server, one.who.name.clone());
     div()
         .relative()
         .id(("voice-person", number))
@@ -245,7 +245,6 @@ fn someone(one: &Seat, number: usize, cx: &mut Context<Earlybird>) -> Stateful<D
         .on_click(cx.listener(move |app, _, window, cx| {
             // What they are in may be something to click as well.
             cx.stop_propagation();
-            let server = app.client.voice().map(|spot| spot.server).or(app.server);
             profile::show(app, key, server, window, cx);
         }))
 }
@@ -283,14 +282,17 @@ pub fn faces(
     let left_out = people.len() - fit;
     let mut row = div().flex().items_center().gap(px(FACES));
     for (n, one) in people.into_iter().take(fit).enumerate() {
-        row = row.child(
+        row = row.child(menus::on_person(
             someone(&one, from + n, cx)
                 .test_support()
                 .flex_none()
                 .size(px(size))
                 .child(profile::face(app, &one.who, size, one.talking, cx))
                 .child(signs(&one, gold, size).bottom(px(-3.)).right(px(-4.))),
-        );
+            one.server,
+            one.who.key,
+            cx,
+        ));
     }
     let more = (left_out > 0).then(|| {
         let more = div().flex_none().size(px(size)).rounded_full().flex().items_center().justify_center();

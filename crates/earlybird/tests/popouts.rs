@@ -99,7 +99,7 @@ fn a_conversation_has_its_own_window() {
     ada.click("Channel general");
     pause(300);
     ada.press("more-of-channel");
-    ada.choose("Remove");
+    ada.choose("Remove channel");
     until("she is asked", || ada.shows("Remove"));
     ada.click("Remove");
     until("the window goes", || ada.windows() == 1);

@@ -27,6 +27,7 @@ use windows::core::{HSTRING, IInspectable, h};
 use crate::app::{Earlybird, unread_there};
 use crate::format::hex;
 use crate::friends::Tab;
+use crate::hush::{self, Tell};
 use crate::pages::{Page, Place};
 use crate::tray::Asked;
 use crate::{channels, friends, model, tags, talks};
@@ -283,6 +284,11 @@ pub struct Noticed {
 }
 
 impl Noticed {
+    /// What there is to read now is no news.
+    pub fn take_note(&mut self, node: &Node) {
+        self.unread = Some(all_unread(node));
+    }
+
     fn compare(&mut self, now: HashMap<Spot, New>) -> Changes {
         let Some(before) = self.unread.replace(now.clone()) else { return Changes::default() };
         let (mut more, mut tagged) = (Vec::new(), Vec::new());
@@ -423,7 +429,14 @@ impl Earlybird {
         if let Some(new) = beside.and_then(|spot| now.get_mut(&spot)) {
             *new = New::default();
         }
-        self.tell_tray(now.values().map(|new| new.messages).sum::<usize>() + asking);
+        let to_read = {
+            let node = client.node();
+            let counted = |(spot, new): (&Spot, &New)| {
+                if hush::is_quiet(&node, &spot.0, &spot.1) { new.tags } else { new.messages }
+            };
+            now.iter().map(counted).sum::<usize>()
+        };
+        self.tell_tray(to_read + asking);
         let Changes { more, tagged, read } = self.noticed.compare(now.clone());
         read.iter().for_each(|spot| take_back(&tag(*spot)));
         self.take_down(read.into_iter().map(tag).collect(), window, cx);
@@ -434,10 +447,13 @@ impl Earlybird {
             let wanted = messages(&node);
             let is_ours =
                 |spot: &Spot| tagged.contains(spot) || node.talk(&spot.0).is_some_and(|talk| !talk.is_channel());
-            let shown = |spot: &&Spot| match wanted {
-                Messages::All => !for_window || is_ours(spot),
-                Messages::Private => is_ours(spot),
-                Messages::None => false,
+            // What was chosen for one place counts for more than what holds for all of them.
+            let shown = |spot: &&Spot| match (hush::told_about(&node, &spot.0, &spot.1), wanted) {
+                _ if hush::is_quiet(&node, &spot.0, &spot.1) => false,
+                (Some(Tell::Nothing), _) | (None, Messages::None) => false,
+                (Some(Tell::Tags), _) => tagged.contains(spot),
+                (Some(Tell::All), _) | (None, Messages::All) => !for_window || is_ours(spot),
+                (None, Messages::Private) => is_ours(spot),
             };
             let more: Vec<&Spot> = more.iter().filter(shown).collect();
             if more.len() > MOST {
@@ -470,6 +486,9 @@ impl Earlybird {
         // Whoever is in a call does not need to hear about another.
         if away && !undisturbed && ours.is_none() && calls(&client.node()) {
             for (server, room) in started {
+                if hush::is_quiet(&client.node(), &server, &room) {
+                    continue;
+                }
                 let people = client.voice_members(server, room);
                 let node = client.node();
                 let place = node.server(&server).and_then(|state| {

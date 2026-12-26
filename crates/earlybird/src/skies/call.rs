@@ -21,7 +21,7 @@ use crate::screen::Place;
 use crate::settings::Section;
 use crate::theme::palette;
 use crate::voice::{Person, mute_hint, occupants};
-use crate::{dialogs, extras, pages};
+use crate::{dialogs, extras, menus, pages};
 
 /// How high the bar is, and that with everybody on a wire in it.
 const LOW: f32 = 84.;
@@ -250,6 +250,7 @@ pub fn bar(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
                 .children(acts)
                 .child(leave),
         );
+    let bar = menus::on_our_sound(bar, cx);
     div()
         .size_full()
         .flex()
@@ -399,7 +400,7 @@ pub fn pill(app: &Earlybird, at_home: bool, roomy: bool, cx: &mut Context<Earlyb
         .children(preview)
         .children(stop)
         .child(leave);
-    Some(pill.into_any_element())
+    Some(menus::on_our_sound(pill, cx).into_any_element())
 }
 
 /// Our own screen while others see it, and the one we watch while it is not in front of us.

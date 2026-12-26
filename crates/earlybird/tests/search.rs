@@ -46,7 +46,7 @@ fn a_message_is_found_and_pinned() {
 
     assert!(ada.part("pins").is_none(), "nothing is pinned yet");
     ada.click("Ada: Dinner is on Friday");
-    ada.more("Ada: Dinner is on Friday", "Pin for everyone");
+    ada.more("Ada: Dinner is on Friday", "Pin message");
     until("it is pinned", || ada.part("pins").is_some());
     pause(300);
     ada.picture("pinned");

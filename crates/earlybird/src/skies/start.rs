@@ -52,7 +52,7 @@ pub fn first(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let sky = app.parts.skies.show(("behind", 0), Scenery::Open(View::Hills, sky::FIRST), cx);
     let bar = frame::bare_top();
     let name = app.name_input.read(cx).value().trim().to_owned();
-    let seats = if name.is_empty() { Vec::new() } else { vec![Seat::here(ourselves(app, Some(name.clone())))] };
+    let seats = if name.is_empty() { Vec::new() } else { vec![Seat::here(ourselves(app, Some(name.clone())), None)] };
     // A little below the middle, as long as the words above and the card below leave it that much room.
     let small = high < 700.;
     let hang = hang(View::Hills, if small { 48. } else { 64. }, wide, 16.);
@@ -205,7 +205,7 @@ impl Render for Starting {
         let high = SIZE.1.min(room.height.as_f32() - 40.);
         let (sky, line) = self.app.update(cx, |app, cx| {
             let sky = app.parts.skies.show(("start", 99), Scenery::Open(view, sky::LARGE), cx);
-            let me = Seat::here(ourselves(app, None));
+            let me = Seat::here(ourselves(app, None), None);
             (sky, wire(app, hang(view, 52., wide, 8.), vec![me], 41_000, cx))
         });
         let shown = if name.is_empty() { "Your server".to_owned() } else { name.clone() };
@@ -296,7 +296,7 @@ pub fn top_of_look(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird
         (_, 1) => "1 person".to_owned(),
         (here, all) => format!("{here} of {all} here now"),
     };
-    let seats = here.into_iter().map(Seat::here).collect();
+    let seats = here.into_iter().map(|who| Seat::here(who, None)).collect();
     let wire = wire(app, hang(view, 46., LOOK, 9.), seats, 42_000, cx);
     // In a low window the words below need the room more.
     let low = app.room.height < px(700.);

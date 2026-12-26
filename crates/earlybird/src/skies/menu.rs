@@ -172,7 +172,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         gold: rgb(GOLD).into(),
         plates: false,
     };
-    let wire = wire(app, hang, here.into_iter().map(Seat::here).collect(), 20_000, cx);
+    let wire = wire(app, hang, here.into_iter().map(|who| Seat::here(who, server)).collect(), 20_000, cx);
 
     let head = div()
         .id("close-menu")
@@ -215,7 +215,7 @@ pub fn menu(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
             let node = app.client.node();
             (roles::may(&node, app.sight, &server, Power::Channels), events::next(&node, &server))
         };
-        if reading::news_on(app, &server) > 0 {
+        if reading::anything_on(app, &server) {
             rows.push(
                 row(
                     "menu-read",

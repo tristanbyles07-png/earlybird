@@ -460,12 +460,21 @@ fn typing_draws_neither_the_view_nor_the_columns() {
     until("there is a server", || ada.shows("Channel general"));
     // Until the note about joining has gone, and all that moves is still.
     pause(7000);
-    ada.write_by_hand("h");
-    pause(500);
-    let before = ada.drawn();
-    ada.write_by_hand("ello there, who is up for a film?");
-    pause(500);
-    let drawn = ada.drawn().split_off(before.len());
-    assert_eq!(ada.half_written(), "hello there, who is up for a film?");
-    assert!(drawn.is_empty(), "typing drew: {drawn:?}");
+    // Somebody may be using this PC. A window that comes to the front, or no longer is, is drawn anew, and rightly so.
+    let mut written = String::new();
+    for attempt in 1.. {
+        ada.write_by_hand("h");
+        pause(500);
+        let (before, turns) = (ada.drawn(), ada.turned());
+        ada.write_by_hand("ello there, who is up for a film? ");
+        pause(500);
+        let drawn = ada.drawn().split_off(before.len());
+        written += "hello there, who is up for a film? ";
+        assert_eq!(ada.half_written(), written);
+        if ada.turned() == turns {
+            assert!(drawn.is_empty(), "typing drew: {drawn:?}");
+            break;
+        }
+        assert!(attempt < 5, "other windows keep getting in the way");
+    }
 }

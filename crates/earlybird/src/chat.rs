@@ -37,7 +37,8 @@ use crate::talks;
 use crate::theme::palette;
 use crate::{AnswerPicked, PickAbove, PickBelow, PickFirst, PickLast, StopPicking, ToButtons};
 
-const QUICK_REACTIONS: [&str; 3] = ["👍", "❤️", "😂"];
+pub const QUICK_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "😮"];
+const OVER_MESSAGE: usize = 3;
 /// How large the buttons over a message are.
 const TOOL: f32 = 32.;
 
@@ -645,6 +646,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             .test_support()
             .on_click(cx.listener(open))
             .child(face(app, &m.author, PHOTO, pointed, cx));
+        let photo = menus::on_person(photo, app.server, key, cx);
         let name = div()
             .id("author")
             .min_w_0()
@@ -656,6 +658,7 @@ fn message(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyE
             .hover(|s| s.underline())
             .on_click(cx.listener(open))
             .child(tinted(&m.author.name, m.author.tint, cx));
+        let name = menus::on_person(name, app.server, m.author.key, cx);
         block = block.child(photo).child(
             div()
                 .flex()
@@ -747,11 +750,12 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
             .hover(|s| s.underline())
             .on_click(cx.listener(open))
             .child(tinted(&m.author.name, m.author.tint, cx));
+        let name = menus::on_person(name, app.server, m.author.key, cx);
         let line = div().px(px(2.)).flex().items_center().gap(px(8.)).line_height(px(20.));
         line.child(name).children(badge(m.rank, cx)).child(said_at(moment(m.ts)))
     });
     let photo = (!nameless).then(|| {
-        div()
+        let photo = div()
             .id("photo")
             .aria_label(format!("Profile of {}", m.author.name))
             .absolute()
@@ -760,7 +764,8 @@ fn bubble(app: &Earlybird, m: &MessageRow, cx: &mut Context<Earlybird>) -> AnyEl
             .cursor_pointer()
             .test_support()
             .on_click(cx.listener(open))
-            .child(face(app, &m.author, 44., pointed, cx))
+            .child(face(app, &m.author, 44., pointed, cx));
+        menus::on_person(photo, app.server, m.author.key, cx)
     });
     let column = div().flex().flex_col().gap(px(4.));
     let column = if mine { column.items_end() } else { column.items_start() };
@@ -952,6 +957,7 @@ fn offered(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool) -> me
         may_start_thread: threads,
         may_edit: m.mine && can_edit,
         may_delete: m.can_delete,
+        theirs: !m.mine,
     }
 }
 
@@ -974,7 +980,7 @@ fn tools(app: &Earlybird, m: &MessageRow, can_edit: bool, threads: bool, cx: &mu
     let id = m.id;
     let at = Pointed::Tools(id);
     let large = |button: Button| button.w(px(TOOL)).h(px(TOOL)).p_0();
-    let quick = QUICK_REACTIONS.into_iter().enumerate().map(|(i, emoji)| {
+    let quick = QUICK_REACTIONS.into_iter().take(OVER_MESSAGE).enumerate().map(|(i, emoji)| {
         let button = Button::new(("quick", i)).ghost().cursor_pointer().tooltip(format!("React with {emoji}"));
         large(button.child(div().text_size(px(18.)).child(emoji)))
             .accessibility_label(format!("React with {emoji}"))

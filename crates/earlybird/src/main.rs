@@ -25,6 +25,7 @@ mod gallery;
 mod golive;
 mod guard;
 mod home;
+mod hush;
 mod install;
 #[cfg(feature = "driver")]
 mod larger;

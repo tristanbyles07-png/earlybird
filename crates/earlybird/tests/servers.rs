@@ -122,7 +122,7 @@ fn a_server_is_run_together() {
     ada.picture("answering");
     say(&ada, "both");
     until("Bo is answered", || bo.shows("Ada: both"));
-    bo.more("Bo: who is up for a film", "Start a thread");
+    bo.more("Bo: who is up for a film", "Create thread");
     bo.write("Which film");
     bo.key("enter");
     until("the thread is open", || bo.shows("Thread Which film"));
@@ -350,9 +350,20 @@ fn a_role_is_made_for_someone_and_changed() {
         let below = [0.75, 1.5];
         below.iter().any(|down| (0..200).filter(|x| green(shot.at(&heading, f64::from(*x) / 200., *down))).count() > 1)
     });
-    bo.more("Ada: baa", "Delete");
+    bo.more("Ada: baa", "Delete message");
     bo.key("enter");
     until("Bo may delete what Ada wrote", || !ada.shows("Ada: baa"));
+
+    // It can be taken and given with a right click too.
+    let sheep = |on: bool| {
+        ada.right_click("Member Bo");
+        ada.point_at("Roles");
+        ada.picture(if on { "roles-of-bo" } else { "roles-of-bo-again" });
+        ada.choose("Sheep");
+        until("it is as chosen", || bo.shows("SHEEP — 1") != on);
+    };
+    sheep(true);
+    sheep(false);
 
     // Another name, and everything an admin may do.
     menu(&ada, "Roles");

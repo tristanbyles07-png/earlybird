@@ -11,6 +11,7 @@ use earlybird_voice::{
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::ContextMenu;
 use gpui_kit::component::{Icon, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -307,6 +308,8 @@ impl Earlybird {
 /// Someone in a voice channel.
 pub struct Person {
     pub who: Who,
+    /// The server that the channel is on.
+    pub server: ServerId,
     pub muted: bool,
     pub deafened: bool,
     pub speaking: bool,
@@ -370,6 +373,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
             let ours = mine.is_some_and(|v| v.channel == *id);
             let us = who(&me).filter(|_| ours).map(|who| Person {
                 who,
+                server,
                 muted: app.muted || app.deafened,
                 deafened: app.deafened,
                 speaking: status.is_some_and(|s| s.talking),
@@ -380,6 +384,7 @@ pub fn occupants(app: &Earlybird, server: ServerId, channels: &[(EventId, String
             let others = others.into_iter().filter_map(|m| {
                 Some(Person {
                     who: who(&m.key)?,
+                    server,
                     muted: m.muted,
                     deafened: m.deafened,
                     // We only hear the channel we are in.
@@ -415,7 +420,9 @@ pub fn channel_rows(
         rows.push(div().px_2().child(menus::on_room(line, server, id, cx)).into_any_element());
         for person in people {
             person_index += 1;
-            rows.push(occupant(app, server, person, here, person_index, cx).into_any_element());
+            let key = person.who.key;
+            let row = occupant(app, server, person, here, person_index, cx);
+            rows.push(menus::on_person(row, Some(server), key, cx).into_any_element());
         }
     }
     rows
@@ -428,7 +435,7 @@ fn occupant(
     here: bool,
     index: usize,
     cx: &mut Context<Earlybird>,
-) -> impl IntoElement + use<> {
+) -> impl InteractiveElement + ParentElement + Styled + IntoElement + use<> {
     let p = palette(cx);
     let label = person.label();
     let Person { who, muted, deafened, speaking, sharing, guest, .. } = person;
@@ -503,23 +510,23 @@ pub fn mute_hint(app: &Earlybird, cx: &App) -> String {
 }
 
 /// Turns our microphone off, or on again.
-pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+pub fn microphone(app: &Earlybird, cx: &mut Context<Earlybird>) -> ContextMenu<Button> {
     let button = if app.muted || app.deafened {
         tool("mute", IconName::MicOff, hint("Unmute", Does::Mute, cx)).text_color(palette(cx).danger)
     } else {
         tool("mute", IconName::Mic, hint("Mute", Does::Mute, cx)).tooltip(mute_hint(app, cx))
     };
-    button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx)))
+    menus::on_our_sound(button.on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))), cx)
 }
 
 /// Stops us hearing anyone, or has us hear them again.
-pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> Button {
+pub fn headphones(app: &Earlybird, cx: &mut Context<Earlybird>) -> ContextMenu<Button> {
     let button = if app.deafened {
         tool("deafen", IconName::HeadphoneOff, hint("Undeafen", Does::Deafen, cx)).text_color(palette(cx).danger)
     } else {
         tool("deafen", IconName::Headphones, hint("Deafen", Does::Deafen, cx))
     };
-    button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx)))
+    menus::on_our_sound(button.on_click(cx.listener(|app, _, _, cx| app.toggle_deafen(cx))), cx)
 }
 
 /// How high a person is in the small window, and everything else in it.

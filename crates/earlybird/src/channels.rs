@@ -17,6 +17,7 @@ use crate::design::{corner, letters};
 use crate::dialogs;
 use crate::ease::Reachable;
 use crate::format::moment;
+use crate::hush;
 use crate::menus;
 use crate::profile::small_heading;
 use crate::roles;
@@ -84,7 +85,7 @@ pub fn rooms_in_use(app: &Earlybird, server: ServerId) -> Vec<EventId> {
 
 /// How much is new on a server, in what is listed.
 pub fn news(node: &Node, state: &ServerState) -> usize {
-    listed(node, state, None).into_iter().map(|c| unread(node, &state.id, &c.id)).sum()
+    listed(node, state, None).into_iter().map(|c| hush::news(node, &state.id, &c.id)).sum()
 }
 
 /// Why nobody can write in a channel now, if that is so.

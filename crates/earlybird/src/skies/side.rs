@@ -11,17 +11,17 @@ use gpui_kit::*;
 
 use super::wire::{Seat, faces, named};
 use super::{Ink, below, count};
-use crate::app::{Earlybird, tagged, unread};
+use crate::app::{Earlybird, tagged};
 use crate::binds::{Does, hint};
 use crate::design::style;
 use crate::ease::Reachable;
 use crate::model::{self, Who};
 use crate::profile::{self, Pointed, face_and_sign};
 use crate::settings::Section;
-use crate::sidebar::{tag_badge, tool};
+use crate::sidebar::{QUIET, tag_badge, tool};
 use crate::theme::palette;
 use crate::voice::{Person, occupants};
-use crate::{birds, channels, events, friends, menus, pages, roles, talks, voice};
+use crate::{birds, channels, events, friends, hush, menus, pages, roles, talks, voice};
 
 /// How wide it is, up to where the conversation begins, and how much of that stays free on both sides.
 pub const WIDE: f32 = 284.;
@@ -33,12 +33,17 @@ const GAP: f32 = 7.;
 const FACE: f32 = 36.;
 
 pub fn left(app: &mut Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
+    let server = app.beside().filter(|_| app.pages.is_none());
     let list = match (pages::list(app), app.beside()) {
         (Some((back, lines)), _) => all_pages(back, lines, cx),
         (None, Some(server)) => places(app, server, cx),
         (None, None) => conversations(app, cx),
     };
     let list = div().id("channels").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pb_3().children(list);
+    let list = match server {
+        Some(server) => menus::beside_channels(list, server, cx).into_any_element(),
+        None => list.into_any_element(),
+    };
     let corner = corner(app, cx);
     div().w(px(WIDE)).h_full().flex().flex_col().child(list).child(corner).into_any_element()
 }
@@ -138,6 +143,7 @@ struct Line {
     icon: Option<IconName>,
     new: usize,
     tagged: bool,
+    quiet: bool,
     thread: bool,
 }
 
@@ -152,8 +158,9 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         id: c.id,
         name: c.name.clone(),
         icon: c.gathering.map(|_| IconName::CalendarClock),
-        new: unread(&node, &server, &c.id),
+        new: hush::news(&node, &server, &c.id),
         tagged: tagged(&node, &server, &c.id),
+        quiet: hush::is_quiet(&node, &server, &c.id),
         thread: c.from.is_some(),
     });
     let private = talks::channels_beside(&node, &server, app.sight).into_iter().map(|id| Line {
@@ -161,8 +168,9 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
         id,
         name: talks::title(&node, &id),
         icon: Some(IconName::Lock),
-        new: unread(&node, &id, &id),
+        new: hush::news(&node, &id, &id),
         tagged: tagged(&node, &id, &id),
+        quiet: hush::is_quiet(&node, &id, &id),
         thread: false,
     });
     let lines: Vec<Line> = public.chain(private).collect();
@@ -216,7 +224,7 @@ fn places(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> Vec
 }
 
 fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> AnyElement {
-    let Line { server, id, name, icon, new, tagged, thread } = line;
+    let Line { server, id, name, icon, new, tagged, quiet, thread } = line;
     let open = app.reading() == Some(id);
     let new = if open { 0 } else { new };
     let said = (new > 0).then(|| last_said(app, &server, &id)).flatten();
@@ -231,6 +239,7 @@ fn channel(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird
         })
         .child(words(name, said, new > 0 || open, ink))
         .children(icon.map(|icon| Icon::new(icon).size(px(16.)).text_color(ink.soft)))
+        .when(quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
         .when(tagged && !open, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count(new, cx)))
         .on_click(cx.listener(move |app, _, window, cx| app.open_channel(server, id, window, cx)));
@@ -399,6 +408,7 @@ pub fn talks_beside(
                 .test_support()
                 .child(picture)
                 .child(words(talk.name, said, open || talk.new > 0, ink))
+                .when(talk.quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
                 .when(talk.tagged, |this| this.child(tag_badge(cx)))
                 .when(talk.new > 0, |this| this.child(count(talk.new, cx)))
                 .on_click(cx.listener(move |app, _, window, cx| app.select_server(id, window, cx)));

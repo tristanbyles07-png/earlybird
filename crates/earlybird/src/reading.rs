@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use crate::app::{Earlybird, unread};
 use crate::format::hex;
+use crate::hush;
 use crate::{channels, talks};
 
 /// Somewhere to write, and how much is new there.
@@ -19,7 +20,7 @@ pub struct Spot {
 /// Everywhere there is, in the order in which it is listed: server by server, then our own conversations.
 pub fn places(app: &Earlybird) -> Vec<Spot> {
     let node = app.client.node();
-    let spot = |server: ServerId, channel: EventId| Spot { server, channel, new: unread(&node, &server, &channel) };
+    let spot = |server: ServerId, channel: EventId| Spot { server, channel, new: hush::news(&node, &server, &channel) };
     let talks = node.talks();
     let beside = |home: Option<ServerId>| {
         let ours = talks.iter().filter(|id| talks::home_of(&node, id) == home);
@@ -35,11 +36,19 @@ pub fn places(app: &Earlybird) -> Vec<Spot> {
     all
 }
 
-/// How much is new on a server, with what is private there.
-pub fn news_on(app: &Earlybird, server: &ServerId) -> usize {
+/// Whether anything is new at all, in what is muted too.
+pub fn anything(app: &Earlybird) -> bool {
+    let places = places(app);
     let node = app.client.node();
-    let theirs = node.server(server).map_or(0, |state| channels::news(&node, state));
-    theirs + talks::unread_beside(&node, server)
+    places.iter().any(|spot| unread(&node, &spot.server, &spot.channel) > 0)
+}
+
+/// Whether anything is new on a server, with what is private there, and with what is muted.
+pub fn anything_on(app: &Earlybird, server: &ServerId) -> bool {
+    let places = places(app);
+    let node = app.client.node();
+    let ours = |spot: &Spot| spot.server == *server || talks::home_of(&node, &spot.server) == Some(*server);
+    places.iter().filter(|spot| ours(spot)).any(|spot| unread(&node, &spot.server, &spot.channel) > 0)
 }
 
 /// The next place with something new after `at`, going around. None if there is nothing new but here.
@@ -53,12 +62,29 @@ fn next(new: &[usize], at: Option<usize>, back: bool) -> Option<usize> {
 impl Earlybird {
     /// Counts everything said in these places so far as read.
     pub fn read_places(&mut self, places: &[(ServerId, EventId)], window: &mut Window, cx: &mut Context<Self>) {
+        self.left_unread = self.left_unread.filter(|left| !places.iter().any(|(_, channel)| channel == left));
         let result = {
             let node = self.client.node();
             let mut latest = places
                 .iter()
                 .filter_map(|(server, channel)| Some((channel, node.server(server)?.messages(channel).last()?.ts)));
             latest.try_for_each(|(channel, ts)| node.set_setting(&format!("read/{}", hex(channel)), &ts.to_string()))
+        };
+        self.report(result, window, cx);
+    }
+
+    /// Makes a message new again, with all that came after it. It stays so for as long as one does not leave and come
+    /// back.
+    pub fn mark_unread(&mut self, message: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((server, channel)) = self.server.zip(self.channel) else { return };
+        let result = {
+            let node = self.client.node();
+            let Some(ts) = node.server(&server).and_then(|state| state.message(&message)).map(|m| m.ts) else { return };
+            let before = ts.saturating_sub(1);
+            (self.left_unread, self.new_after, self.saw_new) = (Some(channel), Some(before), true);
+            let kept = node.set_setting(&format!("read/{}", hex(&channel)), &before.to_string());
+            self.noticed.take_note(&node);
+            kept
         };
         self.report(result, window, cx);
     }

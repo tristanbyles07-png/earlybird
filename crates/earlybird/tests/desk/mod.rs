@@ -252,6 +252,11 @@ impl Desk {
         self.log().lines().filter_map(|line| line.strip_prefix("drew: ")).map(str::to_owned).collect()
     }
 
+    /// How often its windows have come to the front or gone from there.
+    pub fn turned(&self) -> usize {
+        self.log().lines().filter(|line| line.starts_with("turned: ")).count()
+    }
+
     pub fn click(&self, label: &str) {
         self.tell(&format!("click label:{}", Value::from(label)));
     }
@@ -397,6 +402,34 @@ impl Desk {
         pause(150);
         self.tell(&format!("click {item}"));
         pause(300);
+    }
+
+    /// Clicks something with the right button, near its top left: what is in the middle may have a menu of its own.
+    pub fn right_click(&self, label: &str) {
+        let there = self.called(label).unwrap_or_else(|| panic!("{} does not show {label}", self.name));
+        let (x, y) = (there.left + there.width.min(80.) / 2., there.top + (there.height / 2.).min(24.));
+        self.tell(&format!("click {x} {y} right"));
+        until("there is a menu", || self.part("popup-menu").is_some());
+        pause(250);
+    }
+
+    /// The same with a message, clear of who wrote it.
+    pub fn right_click_message(&self, message: &str) {
+        let there = self.called(message).unwrap_or_else(|| panic!("{} does not show {message}", self.name));
+        self.tell(&format!("click {} {} right", there.left + 100., there.top + there.height - 20.));
+        until("there is a menu", || self.part("popup-menu").is_some());
+        pause(250);
+    }
+
+    /// Whether the menu that is open has this.
+    pub fn offers(&self, item: &str) -> bool {
+        !self.select(&format!("label:{} within=popup-menu", Value::from(item))).is_empty()
+    }
+
+    /// Opens what is behind something in the menu that is open.
+    pub fn point_at(&self, item: &str) {
+        self.tell(&format!("move label:{} within=popup-menu", Value::from(item)));
+        pause(400);
     }
 
     /// How wide and high the window is.

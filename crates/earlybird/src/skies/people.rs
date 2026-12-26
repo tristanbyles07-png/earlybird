@@ -97,7 +97,7 @@ fn person(
                 )
                 .children(doing.map(|doing| super::below(doing, ink).text_size(px(13.)).line_height(px(18.)))),
         );
-    menus::on_person(row, server, key, cx)
+    menus::on_person(row, Some(server), key, cx)
 }
 
 pub fn panel(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> AnyElement {

@@ -39,7 +39,14 @@ channel, or go straight to another server. **Server settings** has the rest, eac
 thing on a page of its own. Everybody can read the roles, the people and the rules there.
 
 **Right-click** a server, a channel, somebody or a message to see what can be done with it:
-mark it as read, open it in a window of its own, rename it, reply, and so on.
+mark it as read or unread, open it in a window of its own, rename it, reply, and so on. On a
+voice channel, you also find your microphone, your headphones and the noise cancelling. On
+somebody you are in a call with, how loud they are for you.
+
+**Mute** a server, a channel or a conversation there, for a while or until you turn it back
+on. It is paler then and no longer counted, unless somebody tags you. **Notification
+settings** has what lies between: all messages, only when you are tagged, or nothing. Both
+are only for you, on this PC. Nobody is told.
 
 **Ctrl+K** finds anything by a part of its name: a server, a channel, a person, or a
 page of the settings. Before you type, what is new comes first, with how much there is.
@@ -47,7 +54,7 @@ page of the settings. Before you type, what is new comes first, with how much th
 **Ctrl+F** searches what was said, on every server and in every conversation you are in.
 What was said where you are comes first. It only looks on your PC.
 
-To keep a message at hand, point at it, click the three dots and then **Pin for everyone**. Everyone in the channel
+To keep a message at hand, point at it, click the three dots and then **Pin message**. Everyone in the channel
 finds it behind the pin at the top. On a server, that is up to whoever looks after messages.
 
 A **voice channel** has a page of its own: everybody on a wire, what they do, and all of
@@ -209,7 +216,8 @@ A new server has a voice channel called Lounge. Owners and admins add more
 with **+** next to the voice channels. Click one to join. Ctrl+Shift+M mutes and
 Ctrl+Shift+D deafens. Your voice is sent when Earlybird hears you talk, or, if you
 like that better, while you hold a key.
-Pick your microphone and headphones in Settings, under Voice and screen.
+Pick your microphone and headphones in Settings, under Voice and screen, or with a
+right-click on a voice channel or on your microphone.
 
 - Your voice takes about 0.3 Mbit/s of upload for each person listening, and
   only while you talk.

@@ -23,7 +23,7 @@ use crate::notices::{Notice, Target};
 use crate::profile::{self, Pointed, face_and_sign, small_heading};
 use crate::sidebar::{count_badge, heading, tool};
 use crate::theme::palette;
-use crate::{chat, home, replies, skies};
+use crate::{chat, home, menus, replies, skies};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -388,12 +388,15 @@ fn list_of_friends(app: &Earlybird, all: bool, cx: &mut Context<Earlybird>) -> A
                 cx.stop_propagation();
                 profile::show(app, key, None, window, cx);
             }));
-        list = list.child(
+        list = list.child(menus::on_person(
             person(app, n, who, doing(app, &key), vec![message, profile], cx)
                 .cursor_pointer()
                 .test_support()
                 .on_click(cx.listener(move |app, _, window, cx| app.message(key, window, cx))),
-        );
+            None,
+            key,
+            cx,
+        ));
     }
     list.into_any_element()
 }
@@ -455,7 +458,12 @@ fn list_of_requests(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement 
         list = list.child(section(title, people.len(), cx));
         for (who, friend) in people {
             let (below, actions) = waiting_for(app, &friend, cx);
-            list = list.child(person(app, n, &who, below, actions, cx).test_support());
+            list = list.child(menus::on_person(
+                person(app, n, &who, below, actions, cx).test_support(),
+                None,
+                who.key,
+                cx,
+            ));
             n += 1;
         }
     }
@@ -576,7 +584,8 @@ fn adding(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
     let known = (!known.is_empty()).then(|| {
         let rows = known.iter().enumerate().map(|(n, who)| {
             let add = add_known(who, cx);
-            person(app, n, who, doing(app, &who.key), vec![add], cx).test_support().into_any_element()
+            let row = person(app, n, who, doing(app, &who.key), vec![add], cx).test_support();
+            menus::on_person(row, None, who.key, cx).into_any_element()
         });
         let rows: Vec<_> = rows.collect();
         div().flex().flex_col().gap_1().child(small_heading("ON YOUR SERVERS", cx)).children(rows)

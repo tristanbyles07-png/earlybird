@@ -80,9 +80,11 @@ pub struct Earlybird {
     pub picked: Option<EventId>,
     pub held: Option<EventId>,
     /// What was said later than this was new when we came. A line above it says so.
-    new_after: Option<u64>,
+    pub new_after: Option<u64>,
     /// Whether we have been at that line.
     pub saw_new: bool,
+    /// The channel where a message was marked as unread. Looking at it does not count as reading until one comes back.
+    pub left_unread: Option<EventId>,
     /// Whether it was on screen when it was last drawn.
     pub new_in_sight: Rc<Cell<bool>>,
     /// Whether what is said now is seen at once.
@@ -329,7 +331,12 @@ impl Earlybird {
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }),
-            cx.observe_window_activation(window, |this, window, cx| this.refresh(window, cx)),
+            cx.observe_window_activation(window, |this, window, cx| {
+                // Tests see in the log that it was this which had everything drawn.
+                #[cfg(feature = "driver")]
+                eprintln!("turned: {}", window.is_window_active());
+                this.refresh(window, cx);
+            }),
             // What had the keyboard has gone from the screen. Without it, no shortcut would work.
             cx.on_focus_lost(window, |this, window, cx| {
                 if !window.has_active_dialog(cx) {
@@ -358,6 +365,7 @@ impl Earlybird {
             held: None,
             new_after: None,
             saw_new: false,
+            left_unread: None,
             new_in_sight: Rc::default(),
             looking: false,
             seen: 0,
@@ -545,6 +553,7 @@ impl Earlybird {
             // The main window says why.
             return window.remove_window();
         }
+        self.left_unread = self.left_unread.filter(|left| self.reading() == Some(*left));
         let client = self.client.clone();
         let lost: Vec<String>;
         {
@@ -690,7 +699,11 @@ impl Earlybird {
 
     /// Whether there was anything new.
     fn mark_read(&self, window: &Window) -> bool {
-        let Some((server, channel)) = self.server.zip(self.reading()).filter(|_| self.is_looked_at(window)) else {
+        let Some((server, channel)) = self
+            .server
+            .zip(self.reading())
+            .filter(|(_, channel)| self.is_looked_at(window) && self.left_unread != Some(*channel))
+        else {
             return false;
         };
         let node = self.client.node();
@@ -860,6 +873,7 @@ impl Earlybird {
         if text.is_empty() {
             return;
         }
+        self.left_unread = None;
         // Tags first: a name may have what looks like an emoji in it.
         let text = tags::encode(&text, &tags::people(&self.client.node(), &server));
         let text = emoji::encode(&text, &self.typed_emoji(self.server));

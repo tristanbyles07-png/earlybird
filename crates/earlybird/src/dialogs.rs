@@ -13,7 +13,7 @@ use gpui_kit::component::{Disableable, Icon, WindowExt};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{BACKED_UP, Earlybird, unread};
+use crate::app::{BACKED_UP, Earlybird};
 use crate::design::{corner, is_skies, letters};
 use crate::home::way;
 use crate::model::Who;
@@ -21,7 +21,7 @@ use crate::pages::{Page, Place};
 use crate::settings::Section;
 use crate::skies::start;
 use crate::theme::palette;
-use crate::{about, channels, sidebar, talks};
+use crate::{about, channels, hush, sidebar, talks};
 
 /// What a dialog's button does, shared with its Enter key. `bool`: close the dialog.
 type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -626,7 +626,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
             name: c.name.clone(),
             on: state.name.clone(),
             icon: channels::icon_of(c),
-            new: unread(&node, server, &c.id),
+            new: hush::news(&node, server, &c.id),
         })
     });
     let talks = node.talks().into_iter().map(|id| Found {
@@ -634,7 +634,7 @@ fn everything(app: &Earlybird) -> Vec<Found> {
         name: talks::title(&node, &id),
         on: "Private".into(),
         icon: IconName::Lock,
-        new: unread(&node, &id, &id),
+        new: hush::news(&node, &id, &id),
     });
     let mut found: Vec<_> = channels.chain(talks).collect();
     // Whoever has a conversation with us is among those already.

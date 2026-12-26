@@ -11,7 +11,12 @@
 - An owner can delete a server for everyone, from its menu or its settings. You type its name first, as this cannot be
   undone. Friends who are away lose it when they are next online. Those with 0.3.0 or older keep seeing it until they
   update
-- Right-click a server, a channel, a voice channel, somebody or a message for what can be done with it
+- Right-click a server, a channel, a voice channel, somebody, a message, your microphone or the space beside the channels
+  for what can be done with it. In a call, that is where you turn one person up, down or off for yourself, and choose
+  your microphone, your headphones and the noise cancelling
+- Mute a server, a channel or a conversation, for 15 minutes up to for good, or choose which of its messages are worth a
+  notification. What is muted is paler and no longer counted, unless you are tagged. Nobody is told
+- Mark a message as unread to come back to it later
 - Mark a server, a channel or everything as read without opening it. Shift+Esc does it for the server you are on
 - Everything can be larger or smaller, from 80 to 200 %: with Ctrl++ and Ctrl+-, or in Settings, under Ease of use. There
   you can also have words and buttons stand out more, and nothing slide or grow. At first, all three are as you have set

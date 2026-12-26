@@ -329,34 +329,11 @@ pub fn card(
             }
         }
         if may_remove {
-            for (id, label, ban, question, explanation) in [
-                (
-                    "kick",
-                    "Kick",
-                    false,
-                    "Kick this member?",
-                    "They can come back with a new invite. They see why, if you say so here.",
-                ),
-                (
-                    "ban",
-                    "Ban",
-                    true,
-                    "Ban this member?",
-                    "They cannot come back unless someone unbans them. They see why, if you say so here.",
-                ),
-            ] {
+            for (id, label, ban) in [("kick", "Kick", false), ("ban", "Ban", true)] {
                 actions.push(Button::new(id).small().danger().label(label).on_click(cx.listener(
                     move |_, _, window, cx| {
                         window.close_dialog(cx);
-                        dialogs::form(
-                            question,
-                            explanation,
-                            "Why, if you like",
-                            label,
-                            move |app, why, window, cx| app.remove_member(server, key, ban, why.trim(), window, cx),
-                            window,
-                            cx,
-                        );
+                        ask_to_remove(server, key, ban, window, cx);
                     },
                 )));
             }
@@ -404,6 +381,28 @@ pub fn card(
                 .when(!actions.is_empty(), |this| this.child(div().flex().flex_wrap().gap_2().children(actions))),
         )
         .into_any_element()
+}
+
+/// Asks why, and then kicks or bans a member.
+pub fn ask_to_remove(server: ServerId, key: Key, ban: bool, window: &mut Window, cx: &mut Context<Earlybird>) {
+    let (question, about, label) = if ban {
+        (
+            "Ban this member?",
+            "They cannot come back unless someone unbans them. They see why, if you say so here.",
+            "Ban",
+        )
+    } else {
+        ("Kick this member?", "They can come back with a new invite. They see why, if you say so here.", "Kick")
+    };
+    dialogs::form(
+        question,
+        about,
+        "Why, if you like",
+        label,
+        move |app, why, window, cx| app.remove_member(server, key, ban, why.trim(), window, cx),
+        window,
+        cx,
+    );
 }
 
 /// Asks which file to use. A build that tests can drive takes the one it was told: it cannot work the system's window.

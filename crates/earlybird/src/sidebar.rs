@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{Earlybird, tagged, unread};
+use crate::app::{Earlybird, tagged};
 use crate::binds::{Does, hint, key_for};
 use crate::design::{is_skies, label, style};
 use crate::ease::Reachable;
@@ -24,7 +24,7 @@ use crate::server::{confirm_deleting, confirm_leaving, may_delete, may_leave};
 use crate::settings::Section;
 use crate::skies::view::View;
 use crate::theme::palette;
-use crate::{about, channels, dialogs, events, friends, menus, reading, roles, talks, voice};
+use crate::{about, channels, dialogs, events, friends, hush, menus, reading, roles, talks, voice};
 
 /// How high the bar across the top of each column is.
 pub const HEADER: f32 = 48.;
@@ -503,6 +503,9 @@ fn server_menu(server: ServerId, name: String, new: bool, may: May, cx: &mut Con
     button.into_any_element()
 }
 
+/// How much is left to see of what is muted.
+pub const QUIET: f32 = 0.55;
+
 /// The words above some channels, with a way for admins to add another.
 pub fn group(text: &'static str, add: Option<Button>, cx: &App) -> Div {
     div().h(px(28.)).pl_4().pr_2().mt_3().flex().items_center().child(heading(text, cx)).children(add)
@@ -517,11 +520,12 @@ struct Line {
     name: String,
     new: usize,
     tagged: bool,
+    quiet: bool,
     thread: bool,
 }
 
 fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Earlybird>) -> Div {
-    let Line { server, id, icon, name, new, tagged, thread } = line;
+    let Line { server, id, icon, name, new, tagged, quiet, thread } = line;
     let open = app.reading() == Some(id);
     let label = format!("{} {name}", if thread { "Thread" } else { "Channel" });
     let row = div().relative().px_2().when(thread, |this| this.pl_6());
@@ -532,6 +536,7 @@ fn channel_row(app: &Earlybird, index: usize, line: Line, cx: &mut Context<Early
             // A group or private channel shown here may be what is open.
             app.open_channel(server, id, window, cx);
         }))
+        .when(quiet && !open, |this| this.opacity(QUIET).hover(|s| s.opacity(1.)))
         .when(tagged, |this| this.child(tag_badge(cx)))
         .when(new > 0, |this| this.child(count_badge(new, cx)));
     row.when(new > 0 && !open, |this| this.child(mark(8., 32., cx))).child(menus::on_channel(line, server, id, cx))
@@ -543,7 +548,7 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         div().h(px(HEADER)).flex_none().px_2().flex().items_center().gap_1().border_b_1().border_color(p.shade);
     let in_use = channels::rooms_in_use(app, server);
     let (leave, delete) = (may_leave(app, &server), may_delete(app, &server));
-    let new = reading::news_on(app, &server) > 0;
+    let new = reading::anything_on(app, &server);
     let node = app.client.node();
     let me = node.me();
     let Some(state) = node.server(&server).filter(|s| s.members.contains_key(&me)) else {
@@ -563,8 +568,9 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         id: c.id,
         icon: channels::icon_of(c),
         name: c.name.clone(),
-        new: unread(&node, &server, &c.id),
+        new: hush::news(&node, &server, &c.id),
         tagged: tagged(&node, &server, &c.id),
+        quiet: hush::is_quiet(&node, &server, &c.id),
         thread: c.from.is_some(),
     });
     let private = talks::channels_beside(&node, &server, app.sight).into_iter().map(|id| Line {
@@ -572,8 +578,9 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         id,
         icon: IconName::Lock,
         name: talks::title(&node, &id),
-        new: unread(&node, &id, &id),
+        new: hush::news(&node, &id, &id),
         tagged: tagged(&node, &id, &id),
+        quiet: hush::is_quiet(&node, &id, &id),
         thread: false,
     });
     let rows: Vec<Line> = public.chain(private).collect();
@@ -635,5 +642,5 @@ pub fn channels(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) 
         tool("invite", IconName::UserPlus, "Invite people")
             .on_click(cx.listener(move |app, _, window, cx| dialogs::invite(app, server, window, cx))),
     );
-    column(app, header, list, cx)
+    column(app, header, menus::beside_channels(list, server, cx), cx)
 }

@@ -13,13 +13,13 @@ use super::sky::{self, Crop, Scenery};
 use super::view::View;
 use super::wire::{Seat, Wire, named, wire};
 use super::{GOLD, Ink, Kind, button, count, frame, link_on, side};
-use crate::app::{Earlybird, unread};
+use crate::app::Earlybird;
 use crate::ease::Reachable;
 use crate::friends::Tab;
 use crate::order::movable;
 use crate::replies::{self, LINE, Last, WHO};
 use crate::voice::occupants;
-use crate::{channels, dialogs, menus, talks};
+use crate::{channels, dialogs, hush, menus, talks};
 
 const GAP: f32 = 12.;
 /// How wide our own panel is.
@@ -54,7 +54,7 @@ fn gather(app: &Earlybird, server: ServerId) -> Option<Panel> {
     let state = node.server(&server)?;
     let listed: Vec<_> = channels::listed(&node, state, None)
         .into_iter()
-        .map(|channel| (unread(&node, &server, &channel.id), channel))
+        .map(|channel| (hush::news(&node, &server, &channel.id), channel))
         .collect();
     let new_in = listed.iter().filter(|(new, _)| *new > 0).max_by_key(|(new, _)| *new);
     Some(Panel {
