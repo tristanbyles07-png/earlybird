@@ -68,13 +68,21 @@ pub struct Clock {
     part: Cell<Option<EntityId>>,
     /// What to draw again when due. `None` is everything.
     waiting: RefCell<HashSet<Option<EntityId>>>,
+    /// Whether what is drawn now does not move.
+    rests: Cell<bool>,
 }
 
 impl Global for Clock {}
 
 impl Default for Clock {
     fn default() -> Self {
-        Self { start: Instant::now(), due: Cell::default(), part: Cell::default(), waiting: RefCell::default() }
+        Self {
+            start: Instant::now(),
+            due: Cell::default(),
+            part: Cell::default(),
+            waiting: RefCell::default(),
+            rests: Cell::default(),
+        }
     }
 }
 
@@ -88,6 +96,15 @@ impl Clock {
         let before = cx.global::<Self>().part.replace(Some(part));
         let drawn = draw(cx);
         cx.global::<Self>().part.set(before);
+        drawn
+    }
+
+    /// Draws something that does not move. For small faces beside what is no part of its own: all of the window would be
+    /// drawn again for each of their pictures.
+    pub fn resting<T>(cx: &mut Context<Earlybird>, draw: impl FnOnce(&mut Context<Earlybird>) -> T) -> T {
+        let before = cx.global::<Self>().rests.replace(true);
+        let drawn = draw(cx);
+        cx.global::<Self>().rests.set(before);
         drawn
     }
 
@@ -251,6 +268,7 @@ pub fn draw_once(reel: &Reel, since: Instant, cx: &App) -> Option<AnyElement> {
 
 /// Fills the space it is given. `shape` rounds its corners; a GIF plays only if `moving`.
 pub fn draw(reel: &Reel, moving: bool, shape: impl FnOnce(Img) -> Img, cx: &App) -> Option<AnyElement> {
+    let moving = moving && !cx.global::<Clock>().rests.get();
     let picture = if moving && reel.0.len() > 1 && !cx.reduce_motion() {
         let (picture, left) = reel.at(cx.global::<Clock>().start.elapsed())?;
         Clock::wake_in(left, cx);

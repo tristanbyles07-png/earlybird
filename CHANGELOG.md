@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+### Changed
+
+- Simple has the colours of your theme everywhere. Whoever wants every server in a colour of its own turns that on in
+  Settings, under Look
+
+### Fixed
+
+- Simple no longer flickers. The lists and the messages lost the colour of the server for a moment, over and over
+- The conversation no longer jumps in Simple as a message is on its way, or as something new comes in elsewhere
+- A moving photo no longer has the whole window drawn again for each of its pictures in Simple
+- In a large window, the line to write in is as wide as the conversation above it, and its buttons are level
+
 ## 0.4.0 - 2026-12-26
 
 Works together with 0.3.0, 0.2.1, 0.2.0 and 0.1.1.

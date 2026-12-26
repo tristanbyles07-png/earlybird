@@ -41,10 +41,10 @@ They slide in at the right edge, and everything else makes room. Stay in your se
 wrote, you see who has read it, and when.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/simple.png" alt="The look called Simple: a purple window with a conversation, and one light line to write in">
+<img src="docs/images/simple.png" alt="The look called Simple: a window with one conversation, and one line to write in">
 <h3>Simple has ideas of its own</h3>
-Each server fills the window with its colour. One line to write in, up to six conversations side by side, and a Home that
-shows all you have not read, to answer right there.
+A conversation has the window to itself, with one line to write in. Up to six fit side by side, and Home shows all you
+have not read, to answer right there.
 </td>
 </tr>
 <tr>

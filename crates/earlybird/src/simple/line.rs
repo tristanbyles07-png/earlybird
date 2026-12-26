@@ -16,6 +16,7 @@ use crate::binds::{Does, hint};
 use crate::chat::{self, INDENT, PAGE};
 use crate::design::style;
 use crate::ease::Reachable;
+use crate::gallery::Clock;
 use crate::model::Who;
 use crate::sidebar::tool;
 use crate::skies::wire::{Seat, faces};
@@ -32,8 +33,11 @@ pub enum Shape {
 
 /// Tells the birds of who is here apart from those in lists.
 const HERE: usize = 20_000;
-/// How many places with something new are named above the line.
+/// How many places with something new are named below the line.
 const NAMED: usize = 6;
+/// The room below the line. It is there whether anything is said in it or not: if it came and went, everything above it
+/// would jump each time.
+const BELOW: f32 = 30.;
 
 /// Who is there, in a few words below the name, and their faces.
 fn who_is_here(app: &Earlybird, server: ServerId) -> (String, Vec<Seat>) {
@@ -93,8 +97,9 @@ fn head(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlyb
     let words = words.when(has_list, |this| {
         this.cursor_pointer().on_click(cx.listener(|app, _, window, cx| app.toggle_list(window, cx)))
     });
-    let faces = (whole && app.wide() >= 1000. && !here.is_empty())
-        .then(|| div().flex_none().mr_2().child(faces(app, 30., 190., p.bright, here, HERE, cx)));
+    let faces = (whole && app.wide() >= 1000. && !here.is_empty()).then(|| {
+        div().flex_none().mr_2().child(Clock::resting(cx, |cx| faces(app, 30., 190., p.bright, here, HERE, cx)))
+    });
     let tools = tools(app, server, shape, cx);
     let bar = div().flex_none().flex().items_center().gap_1();
     if whole {
@@ -182,7 +187,7 @@ fn elsewhere(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
         return None;
     }
     let more = new.len().saturating_sub(NAMED);
-    let mut row = div().px(px(8.)).pb(px(10.)).flex().items_center().gap(px(20.)).overflow_hidden();
+    let mut row = div().flex_1().min_w_0().flex().items_center().gap(px(20.)).overflow_hidden();
     for (n, spot) in new.into_iter().take(NAMED).enumerate() {
         let (name, on, _) = news::called(app, &spot);
         let label = if on.is_empty() { name.clone() } else { format!("{name} on {on}") };
@@ -197,7 +202,7 @@ fn elsewhere(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> 
             .gap(px(7.))
             .cursor_pointer()
             .reachable(cx)
-            .text_size(px(15.))
+            .text_size(px(14.))
             .text_color(p.secondary)
             .hover(|s| s.text_color(p.bright))
             .child(div().min_w_0().truncate().child(name))
@@ -362,7 +367,10 @@ fn bar(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlybi
     let chip = if whole { voice_chip(app, server, cx) } else { None };
     // There is little room in a column: a sticker can be sent from the emoji as well.
     let emoji = emoji::buttons(cx).into_iter().skip(usize::from(shape == Shape::Column));
-    let emoji = emoji.map(|button| button.text_color(p.muted));
+    let high = if whole { 40. } else { 38. };
+    // What is written may get higher. The buttons stay beside its last line, all in the middle of that.
+    let level = || div().flex_none().h(px(high)).flex().items_center();
+    let emoji = emoji.map(|button| level().child(button.text_color(p.muted)));
     chat::typing_in(cx)
         .min_h(px(if whole { 58. } else { 50. }))
         .p(px(if whole { 9. } else { 6. }))
@@ -371,10 +379,10 @@ fn bar(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Earlybi
         .text_color(p.text)
         .when(whole, |this| this.shadow_md())
         .children(home)
-        .child(div().flex_none().text_color(p.muted).child(files::button(cx)))
-        .child(div().flex_1().min_w_0().child(box_))
+        .child(level().text_color(p.muted).child(files::button(cx)))
+        .child(div().flex_1().min_w_0().min_h(px(high)).flex().items_center().child(box_))
         .children(emoji)
-        .child(chat::send(app, cx))
+        .child(level().child(chat::send(app, cx)))
         .children(chip)
 }
 
@@ -389,13 +397,11 @@ pub fn foot(
     let p = palette(cx);
     let whole = shape == Shape::Whole;
     let aside = if whole { 30. } else { 12. };
-    // At the edge it stands level with the one of the rest.
-    let under = if app.is_aside() { 21. } else { aside * 0.7 };
     let (progress, private) = chat::on_its_way(app);
     let locked = (private && shape != Shape::Column).then_some("End-to-end encrypted");
-    let below = progress.is_some() || locked.is_some();
     let call = (whole && app.is_bare()).then(|| voice::strip(app, cx)).flatten();
-    let new = (whole && !app.list_shown()).then(|| elsewhere(app, server, cx)).flatten();
+    // What becomes of one's own words comes first.
+    let new = (whole && !app.list_shown() && progress.is_none()).then(|| elsewhere(app, server, cx)).flatten();
     let line = |cx: &mut Context<Earlybird>| {
         within(colours, || {
             let over = finder::list(app, cx).or_else(|| tagging::list(app, cx));
@@ -405,38 +411,40 @@ pub fn foot(
         })
     };
     let small = || div().text_size(px(13.)).text_color(p.muted);
+    let said = new.is_none().then(|| {
+        small()
+            .id("where-it-is")
+            .role(Role::Status)
+            .aria_label(progress.clone().unwrap_or_default())
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .children(progress)
+    });
+    let below = div()
+        .h(px(BELOW))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .children(new)
+        .children(said)
+        .children(locked.map(|locked| small().flex_none().child(locked)));
     div()
         .flex_none()
+        .w_full()
+        // As wide as what is said above it, on however wide a screen.
+        .max_w(px(PAGE))
+        .mx_auto()
         .px(px(aside))
         .pt(px(4.))
-        .pb(px(if below { 8. } else { under }))
         .children(call.map(|call| div().pb(px(10.)).child(call)))
-        .children(new)
         .child(match chat::unwritable(app, server, cx) {
             Some(why) => why,
             None => line(cx).into_any_element(),
         })
-        .when(below, |this| {
-            this.child(
-                div()
-                    .pt(px(6.))
-                    .px(px(10.))
-                    .flex()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        small()
-                            .id("where-it-is")
-                            .role(Role::Status)
-                            .aria_label(progress.clone().unwrap_or_default())
-                            .test_support()
-                            .min_w_0()
-                            .truncate()
-                            .children(progress),
-                    )
-                    .children(locked.map(|locked| small().flex_none().child(locked))),
-            )
-        })
+        .child(below)
 }
 
 /// A conversation in the colours of its server.
@@ -458,7 +466,7 @@ pub fn talk(app: &Earlybird, server: ServerId, shape: Shape, cx: &mut Context<Ea
             .bg(palette(cx).bg)
             .text_color(palette(cx).text)
             .child(head(app, server, shape, cx))
-            .child(div().flex_1().min_h_0().child(app.parts.messages()))
+            .child(div().flex_1().min_h_0().child(app.parts.messages(cx)))
             .child(foot(app, server, shape, line, cx))
             .child(chat::drop_here(cx))
             .on_drop(cx.listener(|app, dropped: &ExternalPaths, window, cx| {

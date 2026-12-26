@@ -64,7 +64,7 @@ pub fn page(
         .flex_col()
         .gap(px(GAP))
         .child(div().flex_1().min_h_0().flex().gap(px(GAP)).child(above).children(beside))
-        .child(div().flex_none().h(px(bar)).child(app.parts.call()))
+        .child(div().flex_none().h(px(bar)).child(app.parts.call(cx)))
 }
 
 /// Everybody on a wire over the land of the server.
