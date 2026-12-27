@@ -319,7 +319,7 @@ pub fn beside(app: &Earlybird, rest: Div, cx: &mut Context<Earlybird>) -> Div {
         Some(talk) => talk.app.clone().into_any_element(),
         None => {
             let colours = app.home_colours(cx);
-            coloured(colours, app.parts.aside()).into_any_element()
+            within(colours, || app.parts.aside(cx))
         }
     };
     let sheet = div()
@@ -450,7 +450,7 @@ fn conversation(
         .when(!is_skies(cx), |this| this.bg(p.bg))
         .text_color(p.text)
         .child(head)
-        .child(div().flex_1().min_h_0().child(app.parts.messages()))
+        .child(div().flex_1().min_h_0().child(app.parts.messages(cx)))
         .child(foot)
         .child(chat::drop_here(cx))
         .id("private")

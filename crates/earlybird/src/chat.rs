@@ -191,7 +191,7 @@ pub fn view(app: &Earlybird, server: ServerId, cx: &mut Context<Earlybird>) -> A
         .flex_col()
         .bg(style.sheet)
         .child(header(title, Some(tools.into_any_element()), cx))
-        .child(div().flex_1().min_h_0().child(app.parts.messages()))
+        .child(div().flex_1().min_h_0().child(app.parts.messages(cx)))
         .child(match unwritable(app, server, cx) {
             Some(why) => why,
             None => composer(app, cx).into_any_element(),

@@ -112,8 +112,7 @@ which one you use. You can change at any time, also during a call.
   server's rules picks it in Server settings, under **Name and view**, and everyone
   there sees the same. It has a night and a day side; the sun or moon at the top
   switches, or it follows Windows.
-- **Simple** has one conversation at a time, or several side by side, each in the colour of
-  its server. [Below](#simple) is how to get around in it. Only here you can choose a theme, make your own, and send it to friends.
+- **Simple** has one conversation at a time, or several side by side. [Below](#simple) is how to get around in it. Only here you can choose a theme, make your own, and send it to friends.
 
 In Settings, **Look** also has the colour of your own messages in Skies: as the view behind
 them, as another view, or one plain colour. Only you see it.
@@ -143,7 +142,8 @@ are left are there again the next time.
 place, and a box to answer. Answering marks the place as read, and so does **Mark as read**.
 Click a message to go there. At the top are the calls that are going on.
 
-In Settings, **Look** can keep the list open, and turn off the colours of the servers.
+In Settings, **Look** can keep the list open, and give every server a colour of its own that
+fills the window.
 
 ## Larger, clearer, or without a mouse
 

@@ -81,9 +81,9 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
         .flex()
         .pr(px(EDGE))
         .pb(px(EDGE))
-        .child(app.parts.left(&app.regions, side::WIDE))
+        .child(app.parts.left(&app.regions, side::WIDE, cx))
         .child(middle)
-        .when(people && roomy, |this| this.child(app.parts.members(&app.regions, PEOPLE)))
+        .when(people && roomy, |this| this.child(app.parts.members(&app.regions, PEOPLE, cx)))
         // Where there is no room beside the conversation, they lie over it.
         .when(people && !roomy, |this| {
             this.child(
@@ -99,7 +99,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
                     .border_1()
                     .border_color(palette(cx).border)
                     .shadow_lg()
-                    .child(app.parts.members(&app.regions, PEOPLE)),
+                    .child(app.parts.members(&app.regions, PEOPLE, cx)),
             )
         });
     let body = aside::beside(app, body, cx);

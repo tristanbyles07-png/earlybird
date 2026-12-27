@@ -57,19 +57,18 @@ impl Simple {
     pub fn kept(node: &Node) -> Self {
         let list = node.setting(LIST);
         // Most tests are about what is in the list, and have it stay.
+        let colours = node.setting(COLOURS);
         #[cfg(feature = "driver")]
         let list = list.or_else(|| std::env::var("EARLYBIRD_LIST").ok());
-        Self {
-            kept: list.as_deref() == Some("kept"),
-            colourful: node.setting(COLOURS).as_deref() != Some("off"),
-            ..Self::default()
-        }
+        #[cfg(feature = "driver")]
+        let colours = colours.or_else(|| std::env::var("EARLYBIRD_COLOURS").ok());
+        Self { kept: list.as_deref() == Some("kept"), colourful: colours.as_deref() == Some("on"), ..Self::default() }
     }
 }
 
-/// The colour that private conversations have: that of paper.
-fn paper() -> Hsla {
-    rgb(0xA8814A).into()
+/// The colour that private conversations have: a quiet one, unlike that of any server. That of paper is mud in the dark.
+fn slate() -> Hsla {
+    rgb(0x71789C).into()
 }
 
 /// The colour of what is new, beside no server in particular.
@@ -87,7 +86,7 @@ impl Earlybird {
     fn hue_of(&self, server: &ServerId) -> Hsla {
         let node = self.client.node();
         let home = if node.talk(server).is_some() { talks::home_of(&node, server) } else { Some(*server) };
-        home.map_or_else(paper, |home| colour_among(&home, &node.my_servers()))
+        home.map_or_else(slate, |home| colour_among(&home, &node.my_servers()))
     }
 
     /// The colours of the page of a conversation, if not those of the theme.
@@ -175,23 +174,23 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     };
     let bar = (!full).then(|| within(around, || coloured(around, sidebar::top_bar(app, cx))));
     let body = div().relative().flex().flex_1().min_h_0();
-    let list = |app: &Earlybird| app.parts.left(&app.regions, places::WIDE);
+    let list = |app: &Earlybird, cx: &App| app.parts.left(&app.regions, places::WIDE, cx);
     let body = if let Some(stage) = stage {
         // With the list gone, the call is looked after below what we watch.
         let below = (!full && app.is_bare()).then(|| voice::strip(app, cx)).flatten();
         let below = below.map(|strip| div().flex_none().p_2().child(strip));
-        body.when(!full && app.list_stays(), |this| this.child(list(app)))
+        body.when(!full && app.list_stays(), |this| this.child(list(app, cx)))
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(stage).children(below))
     } else if on_page {
-        body.child(app.parts.left(&app.regions, COLUMN)).child(middle(app).children(page))
+        body.child(app.parts.left(&app.regions, COLUMN, cx)).child(middle(app).children(page))
     } else if let Some(server) = server {
-        let body = body.when(app.list_stays(), |this| this.child(coloured(around, list(app))));
+        let body = body.when(app.list_stays(), |this| this.child(within(around, || list(app, cx))));
         let body = if app.is_side_by_side() {
             body.child(beside::view(app, server, cx))
         } else {
             body.child(line::talk(app, server, line::Shape::Whole, cx))
                 .when(app.members_shown() && chat::is_ours(app, &server), |this| {
-                    this.child(coloured(around, app.parts.members(&app.regions, COLUMN)))
+                    this.child(within(around, || app.parts.members(&app.regions, COLUMN, cx)))
                 })
         };
         body.when(app.simple.open && !app.list_stays(), |this| {
@@ -200,7 +199,7 @@ pub fn frame(app: &mut Earlybird, stage: Option<AnyElement>, cx: &mut Context<Ea
     } else {
         let page = if app.friends.open { friends::view(app, cx) } else { news::page(app, cx) };
         let colours = app.home_colours(cx);
-        body.child(coloured(colours, list(app))).child(middle(app).child(page))
+        body.child(within(colours, || list(app, cx))).child(middle(app).child(page))
     };
     let body = aside::beside(app, body, cx);
     div().size_full().flex().flex_col().children(bar).child(body).into_any_element()
@@ -226,6 +225,6 @@ fn over(app: &Earlybird, cx: &mut Context<Earlybird>) -> [AnyElement; 2] {
         .occlude()
         .bg(p.sidebar)
         .shadow_lg()
-        .child(app.parts.left(&app.regions, places::WIDE));
+        .child(app.parts.left(&app.regions, places::WIDE, cx));
     [away.into_any_element(), list.into_any_element()]
 }

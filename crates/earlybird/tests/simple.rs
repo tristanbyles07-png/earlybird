@@ -5,7 +5,7 @@
 
 mod desk;
 
-use desk::{Desk, pause, until};
+use desk::{Desk, Found, pause, until};
 
 const SIZE: (u32, u32) = (1280, 800);
 
@@ -253,6 +253,47 @@ fn home_is_what_is_new() {
     ada.write("See you there");
     ada.click("Send to Friends");
     until("Bo has it", || bo.shows("Ada: See you there"));
+}
+
+/// What one reads and writes stays where it is, whatever happens elsewhere, and is as wide as it can be read. No server
+/// has a colour that was not asked for.
+#[test]
+#[ignore = "opens windows on this desktop"]
+fn nothing_jumps_and_nothing_is_coloured() {
+    let ada = Desk::open("steady", "ada", (2560, 1392), &plain());
+    let bo = open("steady", "bo");
+    meet(&ada, &bo);
+    channel(&ada, "film-club");
+    say(&ada, "Has anybody seen my umbrella?");
+    // Both ends of the line, and what was said above it.
+    let place = || {
+        ["Share a folder or files", "Send", "Ada: Has anybody seen my umbrella?"].map(|label| {
+            let found = ada.called(label).unwrap_or_else(|| panic!("there is no {label}"));
+            (found.left.round(), found.top.round())
+        })
+    };
+    // The note about joining is over the page for a while.
+    pause(6000);
+    let before = place();
+    let shot = ada.picture("quiet");
+    let grey = |left: f64, top: f64| {
+        let colour = shot.at(&Found { left, top, ..Default::default() }, 0., 0.);
+        assert!(
+            colour.iter().max().unwrap() - colour.iter().min().unwrap() < 12,
+            "a colour nobody asked for: {colour:?}"
+        );
+    };
+    grey(60., 700.);
+    grey(1280., 500.);
+    grey(1280., 4.);
+    say(&bo, "It is at my place.");
+    until("something is new elsewhere", || ada.shows("general on Friends, 1 new"));
+    pause(300);
+    let after = place();
+    ada.picture("new-elsewhere");
+    assert_eq!(before, after, "something jumped");
+    let [(files, _), (send, _), _] = after;
+    assert!(send - files < 980., "the line is too wide: {files} to {send}");
 }
 
 /// Everything at once: servers, a conversation in private, columns that do not fit, and little room.

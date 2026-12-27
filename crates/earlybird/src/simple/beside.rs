@@ -371,7 +371,7 @@ fn rail(app: &Earlybird, cx: &mut Context<Earlybird>) -> AnyElement {
         .items_center()
         .bg(p.rail)
         .child(div().flex_none().py_1().child(list))
-        .child(div().flex_1().min_h_0().child(app.parts.rail(&app.regions)))
+        .child(div().flex_1().min_h_0().child(app.parts.rail(&app.regions, cx)))
         .child(div().flex_none().py_3().child(own))
         .into_any_element()
 }

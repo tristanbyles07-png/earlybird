@@ -350,6 +350,66 @@ fn the_photo_and_what_is_behind_it_are_changed_one_at_a_time() {
     assert!(ada.part("remove-banner").is_none(), "the banner is changed with it");
 }
 
+/// A part with something that moves is drawn again by itself, without the colours of the server around it. It has to
+/// know them. What Windows shows is looked at, as asking the app for a picture draws all of it.
+#[test]
+#[ignore = "opens a copy of the app on the desktop"]
+fn what_moves_keeps_the_colours_of_its_server() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("blinking.gif");
+    blinking(&file);
+    let ada = Desk::open(
+        "keeps-colours",
+        "ada",
+        SIZE,
+        &[
+            ("EARLYBIRD_TEST_PICTURE", file.display().to_string()),
+            ("EARLYBIRD_DESIGN", "simple".to_owned()),
+            ("EARLYBIRD_LIST", "kept".to_owned()),
+            ("EARLYBIRD_COLOURS", "on".to_owned()),
+        ],
+    );
+    ada.go_by("Ada");
+    ada.add("add-create");
+    ada.write("Friends");
+    ada.key("enter");
+    until("the server is open", || ada.shows("Channel general"));
+    open_settings(&ada, "You");
+    until("her card is there", || ada.part("photo-here").is_some());
+    ada.press("change-photo");
+    until("it is chosen", || ada.part("remove-photo").is_some());
+    ada.press("save-profile");
+    until("it is saved", || ada.part("save-profile").is_some_and(|save| save.label == "Saved"));
+    ada.key("escape");
+    until("she is back", || ada.shows("Channel general"));
+    ada.in_front();
+    pause(1000);
+
+    let window = ada.window("Earlybird");
+    let (_, high) = ada.shape();
+    // Where there is nothing: the edge of the list, and the page beside it.
+    let (list, page) = (
+        Found { left: 4., top: high * 0.7, ..Default::default() },
+        Found { left: 300., top: high * 0.3, ..Default::default() },
+    );
+    let (before, mut lost) = (ada.drawn().len(), 0);
+    for _ in 0..20 {
+        let shot = ada.photo(window, "moving");
+        let ([red, green, blue], page) = (shot.at(&list, 0., 0.), shot.at(&page, 0., 0.));
+        assert!(page.iter().max().unwrap() - page.iter().min().unwrap() > 15, "the page has no colour: {page:?}");
+        // The greys of the theme are nearly the same in all three.
+        lost += usize::from(red.max(green).max(blue) - red.min(green).min(blue) < 12);
+        pause(100);
+    }
+    let drawn = ada.drawn().split_off(before);
+    let count = |name: &str| drawn.iter().filter(|part| *part == name).count();
+    let (alone, others) = (count("left"), count("messages"));
+    println!("the list was drawn {alone} times, and was grey in {lost} of 20 pictures");
+    assert!(alone > 2, "nothing moved: {drawn:?}");
+    assert!(others * 3 < alone, "all of the window is drawn again for one photo: {others} of {alone} times");
+    assert_eq!(lost, 0, "the list loses the colour of its server");
+}
+
 #[test]
 #[ignore = "opens two copies of the app on the desktop"]
 fn a_gif_moves_for_everyone_who_sees_it() {
