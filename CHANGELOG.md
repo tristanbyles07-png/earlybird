@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.4.1 - 2026-12-26
+
+Works together with 0.4.0, 0.3.0, 0.2.1, 0.2.0 and 0.1.1.
 
 ### Changed
 

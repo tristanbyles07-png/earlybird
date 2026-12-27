@@ -15,7 +15,7 @@ No account. No subscription. Nothing to rent or host.
 
 One file. Run it, pick a name, invite a friend.
 
-[New in 0.4.0](#new-in-040) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
+[New in 0.4](#new-in-04) · [Features](#everything-it-does) · [Compare](#how-it-compares) · [Get started](#get-started) ·
 [Guide](docs/guide.md) · [Privacy](docs/privacy.md)
 
 <img src="docs/images/home.png" width="860" alt="Home: a tall panel for each of three servers, each with a view of its own. In the one called Friends, two people sit on a wire at sunrise, because they are in voice">
@@ -30,7 +30,7 @@ picture. Only what a friend missed while they were away waits online, locked so 
 > This is an early version, made for small groups of friends. It has not had an independent security review.
 > [What is protected, and what is not](docs/privacy.md).
 
-## New in 0.4.0
+## New in 0.4
 
 <table>
 <tr>
@@ -79,8 +79,8 @@ where on a conversation is new.
 
 All that is new is in the [changelog](CHANGELOG.md).
 
-<sub>This page is about 0.4.0. The download badge at the top says which version you get. 0.4.0, 0.3.0, 0.2.1, 0.2.0 and 0.1.1
-work together, but older ones do not have what is new. Coming from 0.2.1 or older, what you have is locked on your disk at
+<sub>This page is about 0.4.1, which made Simple plain and steady. The download badge at the top says which version you get.
+All versions from 0.1.1 on work together, but older ones do not have what is new. Coming from 0.2.1 or older, what you have is locked on your disk at
 the first start, and older versions cannot open it after that.</sub>
 
 ## Everything it does

@@ -348,6 +348,8 @@ fn pictures_for_the_readme() {
     pause(500);
     ada.write("Chocolate. Not a word to Cleo 🤫");
     ada.key("enter");
+    // Only somebody who looks at it reads it, and this PC may be in use.
+    bo.in_front();
     until("Bo has read that", || ada.select("id:seen").iter().any(|seen| seen.label.starts_with("Seen today")));
     ada.tell("move 400 20");
     pause(1000);
